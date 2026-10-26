@@ -1,0 +1,164 @@
+package com.timeflow.controller;
+
+import com.timeflow.entity.*;
+import com.timeflow.repository.*;
+import com.timeflow.security.OwnedReferences;
+import jakarta.transaction.Transactional;
+import org.springframework.http.*;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.*;
+import java.util.*;
+
+@RestController
+@RequestMapping("/api/roadmaps")
+@Transactional
+public class RoadmapController extends ApiSupport {
+    final RoadmapRepository roadmaps;
+    final RoadmapTopicRepository topics;
+    final MonthlyRoadmapSelectionRepository selections;
+    final CategoryRepository categories;
+    final LearningAreaRepository areas;
+
+    public RoadmapController(RoadmapRepository r, RoadmapTopicRepository t, MonthlyRoadmapSelectionRepository s,
+            CategoryRepository c, LearningAreaRepository areas) {
+        roadmaps = r;
+        topics = t;
+        selections = s;
+        categories = c;
+        this.areas = areas;
+    }
+
+    @GetMapping
+    List<?> list(@AuthenticationPrincipal AppUser u) {
+        return roadmaps.findByUserIdOrderByCreatedAtDesc(me(u).id).stream().map(this::roadmap).toList();
+    }
+
+    @PostMapping
+    ResponseEntity<?> create(@AuthenticationPrincipal AppUser u, @RequestBody Map<String, Object> r) {
+        AppUser user = me(u);
+        Roadmap x = new Roadmap();
+        x.user = user;
+        x.title = req(r, "title");
+        x.description = str(r, "description");
+        x.learningAreaId = ownedArea(r.get("learningAreaId"), user);
+        x.month = str(r, "month");
+        return ResponseEntity.status(201).body(roadmap(roadmaps.save(x)));
+    }
+
+    @PutMapping("/{id}")
+    Map<String, Object> update(@AuthenticationPrincipal AppUser u, @PathVariable UUID id, @RequestBody Map<String, Object> r) {
+        AppUser user = me(u);
+        Roadmap x = roadmaps.findByIdAndUserId(id, user.id).orElseThrow();
+        if (r.containsKey("title")) x.title = req(r, "title");
+        if (r.containsKey("description")) x.description = str(r, "description");
+        if (r.containsKey("month")) x.month = str(r, "month");
+        if (r.containsKey("learningAreaId")) x.learningAreaId = ownedArea(r.get("learningAreaId"), user);
+        return roadmap(roadmaps.save(x));
+    }
+
+    @DeleteMapping("/{id}")
+    Map<String, Object> delete(@AuthenticationPrincipal AppUser u, @PathVariable UUID id) {
+        roadmaps.delete(roadmaps.findByIdAndUserId(id, me(u).id).orElseThrow());
+        return m("success", true);
+    }
+
+    @PostMapping("/{id}/topics")
+    ResponseEntity<?> addTopic(@AuthenticationPrincipal AppUser u, @PathVariable UUID id, @RequestBody Map<String, Object> r) {
+        Roadmap x = roadmaps.findByIdAndUserId(id, me(u).id).orElseThrow();
+        RoadmapTopic t = new RoadmapTopic();
+        t.roadmap = x;
+        t.title = req(r, "title");
+        t.month = req(r, "month");
+        t.originalMonth = t.month;
+        t.orderIndex = x.topics.size();
+        return ResponseEntity.status(201).body(topic(topics.save(t)));
+    }
+
+    @PutMapping("/topics/{id}")
+    Map<String, Object> updateTopic(@AuthenticationPrincipal AppUser u, @PathVariable UUID id, @RequestBody Map<String, Object> r) {
+        RoadmapTopic t = topics.findByIdAndRoadmapUserId(id, me(u).id).orElseThrow();
+        if (r.containsKey("title")) t.title = req(r, "title");
+        if (r.containsKey("month")) t.month = req(r, "month");
+        if (r.containsKey("status")) {
+            t.status = str(r, "status");
+            t.completedAt = "completed".equals(t.status) ? Instant.now() : null;
+        }
+        if (r.containsKey("notes")) t.notes = str(r, "notes");
+        if (r.containsKey("estimatedHours")) t.estimatedHours = Double.valueOf(r.get("estimatedHours").toString());
+        if (r.containsKey("actualHoursSpent")) t.actualHoursSpent = Double.valueOf(r.get("actualHoursSpent").toString());
+        if (r.containsKey("progressPercentage")) t.progressPercentage = number(r.get("progressPercentage"), 0);
+        if (r.containsKey("categoryId")) t.category = category(uuid(r.get("categoryId")), me(u), categories);
+        return topic(topics.save(t));
+    }
+
+    @DeleteMapping("/topics/{id}")
+    Map<String, Object> deleteTopic(@AuthenticationPrincipal AppUser u, @PathVariable UUID id) {
+        topics.delete(topics.findByIdAndRoadmapUserId(id, me(u).id).orElseThrow());
+        return m("success", true);
+    }
+
+    @GetMapping("/monthly-selections")
+    Map<String, String> getSelections(@AuthenticationPrincipal AppUser u) {
+        Map<String, String> x = new LinkedHashMap<>();
+        for (MonthlyRoadmapSelection s : selections.findByUserId(me(u).id)) x.put(s.month, id(s.roadmap.id));
+        return x;
+    }
+
+    @PostMapping("/monthly-selections")
+    Map<String, Object> setSelection(@AuthenticationPrincipal AppUser u, @RequestBody Map<String, Object> r) {
+        AppUser user = me(u);
+        String month = req(r, "month");
+        Roadmap roadmap = roadmaps.findByIdAndUserId(UUID.fromString(req(r, "roadmapId")), user.id).orElseThrow();
+        MonthlyRoadmapSelection s = selections.findByUserIdAndMonth(user.id, month)
+                .orElseGet(() -> new MonthlyRoadmapSelection(user, month, roadmap));
+        s.roadmap = roadmap;
+        selections.save(s);
+        return m("success", true, "month", month, "roadmapId", id(roadmap.id));
+    }
+
+    @PostMapping("/rollover-month")
+    Map<String, Object> rollover(@AuthenticationPrincipal AppUser u, @RequestBody Map<String, Object> r) {
+        AppUser user = me(u);
+        String from = req(r, "fromMonth"), to = Objects.toString(r.get("toMonth"), YearMonth.parse(from).plusMonths(1).toString());
+        int moved = 0;
+        for (RoadmapTopic t : topics.findByRoadmapUserIdAndMonthAndStatusNot(user.id, from, "completed")) {
+            if (topics.findByRoadmapUserIdAndMonthAndStatusNot(user.id, to, "__none__").stream()
+                    .noneMatch(x -> x.roadmap.id.equals(t.roadmap.id) && x.title.equalsIgnoreCase(t.title))) {
+                t.transferredFromMonth = from;
+                t.month = to;
+                moved++;
+            }
+        }
+        return m("success", true, "movedCount", moved, "fromMonth", from, "toMonth", to);
+    }
+
+    private UUID ownedArea(Object raw, AppUser u) {
+        return OwnedReferences.requireOwned(uuid(raw), id -> areas.findByIdAndUserId(id, u.id));
+    }
+
+    Map<String, Object> roadmap(Roadmap r) {
+        return m("id", id(r.id), "userId", id(r.user.id), "title", r.title, "description", r.description,
+                "learningAreaId", id(r.learningAreaId), "month", r.month,
+                "topics", r.topics.stream().map(this::topic).toList(), "createdAt", iso(r.createdAt));
+    }
+
+    Map<String, Object> topic(RoadmapTopic t) {
+        return m("id", id(t.id), "roadmapId", id(t.roadmap.id), "userId", id(t.roadmap.user.id), "title", t.title,
+                "month", t.month, "status", t.status, "completedAt", iso(t.completedAt), "originalMonth", t.originalMonth,
+                "orderIndex", t.orderIndex, "notes", t.notes, "estimatedHours", t.estimatedHours,
+                "actualHoursSpent", t.actualHoursSpent, "progressPercentage", t.progressPercentage,
+                "transferredFromMonth", t.transferredFromMonth, "categoryId", t.category == null ? null : id(t.category.id));
+    }
+
+    static String req(Map<String, Object> r, String k) {
+        String s = str(r, k);
+        if (s == null || s.isBlank()) throw new IllegalArgumentException(k + " is required");
+        return s;
+    }
+
+    static String str(Map<String, Object> r, String k) {
+        return r.get(k) == null ? null : r.get(k).toString();
+    }
+}

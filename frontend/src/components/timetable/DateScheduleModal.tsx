@@ -1,0 +1,600 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { Palmtree, Sparkles, Plus, Trash2, Edit2, RotateCcw, Calendar as CalendarIcon, Clock } from 'lucide-react';
+import { api } from '../../api.js';
+import { useTimeFlow } from '../../context/TimeFlowContext.js';
+import { appTodayStr } from '../../lib/appDate.js';
+import { formatTimeOfDay } from '../../lib/userPreferences.js';
+import type {
+  Timetable,
+  TimetableEntry,
+  HolidaySchedule,
+  HolidayOverride,
+  Category,
+  DayOfWeek,
+  AvailableTimeSlots
+} from '../../types.js';
+import { Alert, Badge, Button, CategoryChip, Dialog, EmptyState, Field, IconButton, Input, Select, useConfirm } from '../ui/index.js';
+
+interface Props {
+  isOpen: boolean;
+  date: string; // "YYYY-MM-DD" e.g. "2026-09-15"
+  month: string; // "YYYY-MM" e.g. "2026-09"
+  timetable: Timetable | null;
+  holidaySchedule: HolidaySchedule | null;
+  holidayOverride: HolidayOverride | null;
+  categories: Category[];
+  onClose: () => void;
+  onUpdated: () => void;
+  onPlanTask?: (date: string) => void;
+}
+
+const WEEKDAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+export const DateScheduleModal: React.FC<Props> = ({
+  isOpen,
+  date,
+  month,
+  timetable,
+  holidaySchedule,
+  holidayOverride,
+  categories,
+  onClose,
+  onUpdated,
+  onPlanTask,
+}) => {
+  const { showToast, appTimezone, timeFormat } = useTimeFlow();
+  const confirm = useConfirm();
+  const [loading, setLoading] = useState(false);
+  const [availableSlots, setAvailableSlots] = useState<AvailableTimeSlots | null>(null);
+
+  // Form states for adding a new activity
+  const [isAddingActivity, setIsAddingActivity] = useState(false);
+  const [title, setTitle] = useState('');
+  const [startTime, setStartTime] = useState('07:00');
+  const [endTime, setEndTime] = useState('08:00');
+  const [categoryId, setCategoryId] = useState(categories[0]?.id || '');
+  const [description, setDescription] = useState('');
+
+  // Form states for editing an existing activity
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editStartTime, setEditStartTime] = useState('');
+  const [editEndTime, setEditEndTime] = useState('');
+  const [editCategoryId, setEditCategoryId] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+
+  // Holiday confirmation prompt state
+  const [showHolidayConfirm, setShowHolidayConfirm] = useState(false);
+
+  // Date metadata. isTodayDate/isLocked below must agree with the backend's
+  // own notion of "today" (ensureDateIsEditable, LocalDate.now(zone)), not
+  // the browser's own clock (Issue 24) - this is the actual enforcement
+  // point for the today-lock rule's UI.
+  const { dayOfWeek, formattedDate, isTodayDate, isPastDate } = useMemo(() => {
+    if (!date) return { dayOfWeek: 0 as DayOfWeek, formattedDate: '', isTodayDate: false, isPastDate: false };
+    const [y, m, d] = date.split('-').map(Number);
+    const dateObj = new Date(y, m - 1, d);
+    const dow = dateObj.getDay() as DayOfWeek;
+    const todayStr = appTodayStr(appTimezone);
+
+    return {
+      dayOfWeek: dow,
+      formattedDate: `${WEEKDAY_NAMES[dow]}, ${MONTH_NAMES[m - 1]} ${d}, ${y}`,
+      isTodayDate: date === todayStr,
+      isPastDate: date < todayStr,
+    };
+  }, [date, appTimezone]);
+
+  const isLocked = isTodayDate;
+  const isHoliday = holidayOverride?.useHolidaySchedule === true;
+  const isOverride = timetable?.overriddenDates?.includes(date) || false;
+
+  // Entries currently active on this date
+  const dateEntries: TimetableEntry[] = useMemo(() => {
+    if (isHoliday) {
+      return (holidaySchedule?.entries || []).map(e => ({
+        ...e,
+        dayOfWeek,
+        date,
+        isOverride: true,
+      }));
+    }
+    return (timetable?.entries || [])
+      .filter(e => (e.date ? e.date === date : e.dayOfWeek === dayOfWeek))
+      .sort((a, b) => a.startTime.localeCompare(b.startTime));
+  }, [isHoliday, holidaySchedule, timetable, date, dayOfWeek]);
+
+  // Load available free slots
+  useEffect(() => {
+    if (isOpen && date) {
+      api.getAvailableSlots(date)
+        .then(setAvailableSlots)
+        .catch(() => setAvailableSlots(null));
+    }
+  }, [isOpen, date, timetable, holidayOverride]);
+
+  const catMap = useMemo(() => new Map<string, Category>(categories.map(c => [c.id, c])), [categories]);
+
+  if (!isOpen) return null;
+
+  // Handle setting holiday schedule for this date
+  const handleApplyHoliday = async (apply: boolean) => {
+    if (isLocked) {
+      showToast("Today's timetable is locked to preserve planned vs actual tracking.", 'warning');
+      return;
+    }
+    setLoading(true);
+    try {
+      await api.setHolidayOverride(date, apply);
+      setShowHolidayConfirm(false);
+      showToast(
+        apply
+          ? `Holiday Timetable applied for ${formattedDate}!`
+          : `Normal timetable kept for ${formattedDate}.`,
+        'success'
+      );
+      window.dispatchEvent(new CustomEvent('timeflow_timetable_updated'));
+      onUpdated();
+    } catch (err: any) {
+      showToast(err.message || 'Failed to update holiday schedule', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Add activity to this specific date only (Date-Specific Override)
+  const handleAddActivity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) {
+      showToast('Activity title is required', 'error');
+      return;
+    }
+    if (startTime >= endTime) {
+      showToast('End time must be after start time', 'error');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await api.addTimetableEntry(
+        month,
+        {
+          dayOfWeek,
+          date,
+          title: title.trim(),
+          startTime,
+          endTime,
+          categoryId: categoryId || (categories[0]?.id || ''),
+          description: description.trim() || undefined,
+          isOverride: true,
+        },
+        date
+      );
+
+      showToast(`Added "${title.trim()}" for ${formattedDate} only`, 'success');
+      setTitle('');
+      setDescription('');
+      setIsAddingActivity(false);
+      window.dispatchEvent(new CustomEvent('timeflow_timetable_updated'));
+      onUpdated();
+    } catch (err: any) {
+      showToast(err.message || 'Failed to add activity', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Start editing an activity
+  const handleStartEdit = (entry: TimetableEntry) => {
+    setEditingEntryId(entry.id);
+    setEditTitle(entry.title);
+    setEditStartTime(entry.startTime);
+    setEditEndTime(entry.endTime);
+    setEditCategoryId(entry.categoryId || '');
+    setEditDescription(entry.description || '');
+  };
+
+  // Save edit for this specific date
+  const handleSaveEdit = async () => {
+    if (!editingEntryId) return;
+    if (!editTitle.trim()) {
+      showToast('Title is required', 'error');
+      return;
+    }
+    if (editStartTime >= editEndTime) {
+      showToast('End time must be after start time', 'error');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      // Collect current entries for this date with the edited one
+      const updatedEntries = dateEntries.map(entry => {
+        if (entry.id === editingEntryId) {
+          return {
+            title: editTitle.trim(),
+            startTime: editStartTime,
+            endTime: editEndTime,
+            categoryId: editCategoryId,
+            description: editDescription.trim() || undefined,
+          };
+        }
+        return {
+          title: entry.title,
+          startTime: entry.startTime,
+          endTime: entry.endTime,
+          categoryId: entry.categoryId,
+          description: entry.description,
+        };
+      });
+
+      // Set date override for this date only
+      await api.setDateOverride(month, date, updatedEntries);
+      showToast(`Updated schedule for ${formattedDate} only`, 'success');
+      setEditingEntryId(null);
+      window.dispatchEvent(new CustomEvent('timeflow_timetable_updated'));
+      onUpdated();
+    } catch (err: any) {
+      showToast(err.message || 'Failed to save edit', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Delete activity from this specific date
+  const handleDeleteEntry = async (entryId: string) => {
+    if (isLocked) {
+      showToast("Today's timetable is locked to preserve planned vs actual tracking.", 'warning');
+      return;
+    }
+    const ok = await confirm({
+      title: 'Remove this activity from this date?',
+      message: `It will be removed from ${formattedDate} only. Other ${WEEKDAY_NAMES[dayOfWeek]}s are not affected.`,
+      confirmLabel: 'Remove activity',
+      tone: 'danger',
+    });
+    if (!ok) return;
+
+    setLoading(true);
+    try {
+      // Remaining entries for this date only
+      const remaining = dateEntries
+        .filter(e => e.id !== entryId)
+        .map(e => ({
+          title: e.title,
+          startTime: e.startTime,
+          endTime: e.endTime,
+          categoryId: e.categoryId,
+          description: e.description,
+        }));
+
+      await api.setDateOverride(month, date, remaining);
+      showToast(`Removed from ${formattedDate} only`, 'success');
+      window.dispatchEvent(new CustomEvent('timeflow_timetable_updated'));
+      onUpdated();
+    } catch (err: any) {
+      showToast(err.message || 'Failed to delete activity', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Reset this date override back to the normal weekday pattern
+  const handleResetOverride = async () => {
+    const ok = await confirm({
+      title: `Reset to the standard ${WEEKDAY_NAMES[dayOfWeek]} pattern?`,
+      message: `The custom schedule for ${formattedDate} will be discarded and the weekly pattern restored.`,
+      confirmLabel: 'Reset date',
+      tone: 'danger',
+    });
+    if (!ok) return;
+
+    setLoading(true);
+    try {
+      await api.resetDateOverride(month, date);
+      showToast(`Reset ${formattedDate} back to standard ${WEEKDAY_NAMES[dayOfWeek]} pattern`, 'success');
+      window.dispatchEvent(new CustomEvent('timeflow_timetable_updated'));
+      onUpdated();
+    } catch (err: any) {
+      showToast(err.message || 'Failed to reset override', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const canEditDate = !isHoliday && !isLocked && !isPastDate;
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="xl"
+      icon={<CalendarIcon />}
+      title={formattedDate}
+      description={
+        isHoliday
+          ? 'This date is currently running on your independent Holiday Timetable.'
+          : isOverride
+          ? `Custom schedule for this date only. Other ${WEEKDAY_NAMES[dayOfWeek]}s remain on the weekly pattern.`
+          : `Following the standard ${WEEKDAY_NAMES[dayOfWeek]} weekly pattern.`
+      }
+      footer={
+        <Button variant="secondary" onClick={onClose}>
+          Close
+        </Button>
+      }
+    >
+      <div className="space-y-4">
+        {(isTodayDate || isHoliday || (!isHoliday && isOverride)) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {isTodayDate && <Badge tone="brand">Today</Badge>}
+            {isHoliday && (
+              <Badge tone="warning" icon={<Palmtree aria-hidden="true" />}>
+                Holiday schedule
+              </Badge>
+            )}
+            {!isHoliday && isOverride && (
+              <Badge tone="info" icon={<Sparkles aria-hidden="true" />}>
+                Date-specific override
+              </Badge>
+            )}
+          </div>
+        )}
+
+        {/* Holiday confirmation prompt */}
+        {showHolidayConfirm && (
+          <Alert
+            tone="warning"
+            title={`${date} is marked as a holiday.`}
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" disabled={loading} onClick={() => handleApplyHoliday(true)}>
+                  Apply holiday timetable
+                </Button>
+                <Button size="sm" variant="secondary" disabled={loading} onClick={() => handleApplyHoliday(false)}>
+                  Keep normal timetable
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setShowHolidayConfirm(false)}>
+                  Cancel
+                </Button>
+              </div>
+            }
+          >
+            Do you want to apply your Holiday Timetable?
+          </Alert>
+        )}
+
+        {/* Action toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-surface-sunken/60 p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {!isLocked &&
+              (!isHoliday ? (
+                <Button variant="secondary" size="sm" leadingIcon={<Palmtree aria-hidden="true" className="h-3.5 w-3.5 text-amber-700" />} onClick={() => setShowHolidayConfirm(true)}>
+                  Make this day a holiday
+                </Button>
+              ) : (
+                <Button variant="secondary" size="sm" leadingIcon={<RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />} disabled={loading} onClick={() => handleApplyHoliday(false)}>
+                  Revert to normal timetable
+                </Button>
+              ))}
+
+            {!isHoliday && isOverride && !isLocked && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={loading}
+                title={`Discard custom override and restore ${WEEKDAY_NAMES[dayOfWeek]} pattern`}
+                leadingIcon={<RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />}
+                onClick={handleResetOverride}
+              >
+                Reset to {WEEKDAY_NAMES[dayOfWeek]} pattern
+              </Button>
+            )}
+          </div>
+
+          {canEditDate && (
+            <Button size="sm" leadingIcon={<Plus aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setIsAddingActivity(true)}>
+              Add activity to this date
+            </Button>
+          )}
+        </div>
+
+        {/* Locked notification */}
+        {isLocked && (
+          <Alert tone="warning" title="Today is locked">
+            Today&apos;s normal timetable is locked to preserve planned vs actual tracking. You can edit tomorrow and future dates.
+          </Alert>
+        )}
+
+        {/* Add activity inline form */}
+        {isAddingActivity && (
+          <form onSubmit={handleAddActivity} aria-label={`Add activity for ${formattedDate} only`} className="animate-fade-in space-y-3 rounded-card border border-brand-200 bg-brand-50/50 p-4">
+            <p className="text-sm font-semibold text-brand-950">Add activity for {formattedDate} only</p>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Title" required>
+                <Input placeholder="e.g. Project work, Java, DSA" value={title} onChange={e => setTitle(e.target.value)} />
+              </Field>
+              <Field label="Category">
+                <Select value={categoryId} onChange={e => setCategoryId(e.target.value)}>
+                  {categories.map(c => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Start time" required>
+                <Input type="time" value={startTime} onChange={e => setStartTime(e.target.value)} />
+              </Field>
+              <Field label="End time" required>
+                <Input type="time" value={endTime} onChange={e => setEndTime(e.target.value)} />
+              </Field>
+            </div>
+
+            <Field label="Description" optional>
+              <Input placeholder="Notes or details for this session…" value={description} onChange={e => setDescription(e.target.value)} />
+            </Field>
+
+            <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+              <Button variant="secondary" onClick={() => setIsAddingActivity(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={loading}>
+                {loading ? 'Saving…' : 'Add to this date only'}
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {/* Activities list */}
+        <section aria-labelledby="date-activities-title" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 id="date-activities-title" className="text-sm font-semibold text-ink-soft">
+              Scheduled activities ({dateEntries.length})
+            </h3>
+            <span className="text-xs text-ink-muted">{isHoliday ? 'Holiday plan' : isOverride ? 'Custom override' : `${WEEKDAY_NAMES[dayOfWeek]} pattern`}</span>
+          </div>
+
+          {dateEntries.length === 0 ? (
+            <EmptyState title="No scheduled activities for this date" description="This day is completely open for flexible task planning." />
+          ) : (
+            <ul className="space-y-2">
+              {dateEntries.map(entry => {
+                const cat = entry.categoryId ? catMap.get(entry.categoryId) : undefined;
+                const isEditingThis = editingEntryId === entry.id;
+
+                if (isEditingThis) {
+                  return (
+                    <li key={entry.id} className="animate-fade-in space-y-3 rounded-card border border-brand-300 bg-brand-50/40 p-3.5">
+                      <p className="text-sm font-semibold text-brand-950">Editing activity</p>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <Field label="Title" required>
+                          <Input size="sm" value={editTitle} onChange={e => setEditTitle(e.target.value)} placeholder="Title" />
+                        </Field>
+                        <Field label="Category">
+                          <Select size="sm" value={editCategoryId} onChange={e => setEditCategoryId(e.target.value)}>
+                            {categories.map(c => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
+                        <div className="grid grid-cols-2 gap-2">
+                          <Field label="Start time">
+                            <Input size="sm" type="time" value={editStartTime} onChange={e => setEditStartTime(e.target.value)} />
+                          </Field>
+                          <Field label="End time">
+                            <Input size="sm" type="time" value={editEndTime} onChange={e => setEditEndTime(e.target.value)} />
+                          </Field>
+                        </div>
+                        <Field label="Description" optional>
+                          <Input size="sm" value={editDescription} onChange={e => setEditDescription(e.target.value)} placeholder="Description" />
+                        </Field>
+                      </div>
+                      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                        <Button variant="secondary" size="sm" onClick={() => setEditingEntryId(null)}>
+                          Cancel
+                        </Button>
+                        <Button size="sm" loading={loading} onClick={handleSaveEdit}>
+                          Save for {formattedDate} only
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                }
+
+                return (
+                  <li key={entry.id} className="flex items-center justify-between gap-3 rounded-card border border-line bg-surface p-3 shadow-card transition-colors hover:border-line-strong">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="shrink-0 rounded-md border border-line bg-surface-sunken px-2 py-0.5 text-xs font-semibold tabular-nums text-ink-soft">
+                        {formatTimeOfDay(entry.startTime, timeFormat)} – {formatTimeOfDay(entry.endTime, timeFormat)}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <p className="break-words text-sm font-semibold text-ink">{entry.title}</p>
+                          {cat && <CategoryChip name={cat.name} color={cat.color} />}
+                        </div>
+                        {entry.description && <p className="mt-0.5 break-words text-xs text-ink-muted">{entry.description}</p>}
+                      </div>
+                    </div>
+
+                    {canEditDate && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <IconButton label={`Edit ${entry.title} for this date only`} size="sm" icon={<Edit2 aria-hidden="true" className="h-4 w-4" />} onClick={() => handleStartEdit(entry)} />
+                        <IconButton
+                          label={`Delete ${entry.title} from this date only`}
+                          size="sm"
+                          variant="ghost-danger"
+                          icon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
+                          onClick={() => handleDeleteEntry(entry.id)}
+                        />
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {/* Free time slots */}
+        {availableSlots && availableSlots.freeSlots.length > 0 && (
+          <section aria-labelledby="date-slots-title" className="border-t border-line pt-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 id="date-slots-title" className="flex items-center gap-2 text-sm font-semibold text-ink-soft">
+                <Clock aria-hidden="true" className="h-4 w-4 text-emerald-700" />
+                Available free slots on this date
+              </h3>
+              <Badge tone="success" className="tabular-nums">
+                {Math.floor(availableSlots.totalFreeMinutes / 60)}h {availableSlots.totalFreeMinutes % 60}m open
+              </Badge>
+            </div>
+
+            <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {availableSlots.freeSlots.map((slot, idx) => (
+                <li key={idx} className="flex items-center justify-between gap-2 rounded-card border border-line bg-surface-sunken/60 p-2.5">
+                  <div className="text-sm">
+                    <span className="font-semibold tabular-nums text-ink-soft">
+                      {formatTimeOfDay(slot.startTime, timeFormat)} – {formatTimeOfDay(slot.endTime, timeFormat)}
+                    </span>
+                    <span className="ml-2 text-xs tabular-nums text-ink-muted">({slot.durationMinutes}m)</span>
+                  </div>
+                  {onPlanTask && (
+                    <Button variant="subtle" size="sm" onClick={() => onPlanTask(date)}>
+                      Plan task
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+    </Dialog>
+  );
+};

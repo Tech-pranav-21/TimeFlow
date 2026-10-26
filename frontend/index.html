@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#4a54d8" />
+    <script>
+      (() => {
+        const preference = localStorage.getItem('timeflow-theme') || 'system';
+        const theme = preference === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : preference;
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+      })();
+    </script>
+    <title>TimeFlow - Personal Productivity & Time-Management System</title>
+    <meta name="description" content="Plan your time. Track your work. Improve your day. An integrated productivity system based on Plan, Do, Track, Analyze, and Improve." />
+    <meta property="og:title" content="TimeFlow - Personal Productivity & Time-Management System" />
+    <meta property="og:description" content="Plan your time. Track your work. Improve your day. An integrated productivity system based on Plan, Do, Track, Analyze, and Improve." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400;1,600&display=swap" rel="stylesheet">
+  </head>
+  <body class="font-sans antialiased bg-canvas text-ink">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

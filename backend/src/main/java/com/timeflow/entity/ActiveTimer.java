@@ -1,0 +1,3 @@
+package com.timeflow.entity;
+import jakarta.persistence.*; import java.time.Instant; import java.util.*;
+@Entity @Table(name="active_timers") public class ActiveTimer { @Id @GeneratedValue(strategy=GenerationType.UUID) public UUID id; @ManyToOne(optional=false) @JoinColumn(name="user_id",unique=true) public AppUser user; @Column(nullable=false) public String title; public UUID taskId,timetableEntryId; @ManyToOne @JoinColumn(name="category_id") public Category category; @Column(nullable=false) public int plannedMinutes; @Column(nullable=false) public Instant startTime=Instant.now(); public ActiveTimer(){} }

@@ -1,0 +1,1 @@
+package com.timeflow.repository; import com.timeflow.entity.ActiveTimer; import org.springframework.data.jpa.repository.JpaRepository; import java.util.*; public interface ActiveTimerRepository extends JpaRepository<ActiveTimer,UUID>{Optional<ActiveTimer> findByUserId(UUID u);}

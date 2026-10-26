@@ -1,0 +1,678 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  GraduationCap,
+  Plus,
+  BookOpen,
+  Award,
+  FolderGit2,
+  Sparkles,
+  Trash2,
+  Calendar,
+  Clock,
+  CheckCircle2,
+  RotateCcw,
+  Edit2,
+  Search,
+  Filter,
+  TrendingUp,
+} from 'lucide-react';
+import { api } from '../../api.js';
+import { useTimeFlow } from '../../context/TimeFlowContext.js';
+import type { LearningItem, LearningType } from '../../types.js';
+import {
+  Badge,
+  Button,
+  Card,
+  Dialog,
+  EmptyState,
+  ErrorState,
+  Field,
+  IconButton,
+  Input,
+  LoadingState,
+  PageHeader,
+  ProgressBar,
+  SectionHeading,
+  SegmentedControl,
+  Select,
+  Textarea,
+  useConfirm,
+} from '../ui/index.js';
+
+export const LearningView: React.FC = () => {
+  const { showToast } = useTimeFlow();
+  const [items, setItems] = useState<LearningItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const confirm = useConfirm();
+  const [showAddForm, setShowAddForm] = useState(false);
+
+  // Filter & Search states
+  const [statusFilter, setStatusFilter] = useState<'all' | 'in_progress' | 'completed'>('all');
+  const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Add form states
+  const [title, setTitle] = useState('');
+  const [type, setType] = useState<LearningType>('course');
+  const [targetDate, setTargetDate] = useState('');
+  const [notes, setNotes] = useState('');
+  const [totalHours, setTotalHours] = useState('');
+
+  // Edit modal states
+  const [editingItem, setEditingItem] = useState<LearningItem | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editType, setEditType] = useState<LearningType>('course');
+  const [editStatus, setEditStatus] = useState<'in_progress' | 'completed'>('in_progress');
+  const [editTargetDate, setEditTargetDate] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editHours, setEditHours] = useState('');
+  const [isUpdating, setIsUpdating] = useState(false);
+
+  // Local drag state for progress sliders: item.id -> number
+  const [draggingProgress, setDraggingProgress] = useState<Record<string, number>>({});
+
+  const loadLearning = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await api.getLearningItems();
+      setItems(data);
+      setLoadFailed(false);
+    } catch (e: any) {
+      setLoadFailed(true);
+      showToast('Failed to load learning items', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    loadLearning();
+  }, [loadLearning]);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+
+    try {
+      await api.createLearningItem({
+        title: title.trim(),
+        type,
+        status: 'in_progress',
+        progressPercentage: 0,
+        targetCompletionDate: targetDate || undefined,
+        totalHoursSpent: totalHours ? Number(totalHours) : undefined,
+        notes: notes.trim() || undefined,
+      });
+      showToast(`Added "${title}" to your learning curriculum`, 'success');
+      setTitle('');
+      setNotes('');
+      setTotalHours('');
+      setTargetDate('');
+      setShowAddForm(false);
+      loadLearning();
+    } catch (e: any) {
+      showToast(e.message || 'Failed to create item', 'error');
+    }
+  };
+
+  const handleUpdateProgress = async (item: LearningItem, progress: number) => {
+    const newStatus = progress >= 100 ? 'completed' : 'in_progress';
+    // Clear dragging state
+    setDraggingProgress(prev => {
+      const copy = { ...prev };
+      delete copy[item.id];
+      return copy;
+    });
+
+    try {
+      await api.updateLearningItem(item.id, {
+        progressPercentage: progress,
+        status: newStatus,
+      });
+      showToast(`Updated progress to ${progress}%`, 'success');
+      loadLearning();
+    } catch (e: any) {
+      showToast(e.message || 'Failed to update progress', 'error');
+    }
+  };
+
+  const handleToggleComplete = async (item: LearningItem) => {
+    const isDone = item.status === 'completed';
+    const nextProgress = isDone ? 50 : 100;
+    const nextStatus = isDone ? 'in_progress' : 'completed';
+
+    try {
+      await api.updateLearningItem(item.id, {
+        progressPercentage: nextProgress,
+        status: nextStatus,
+      });
+      showToast(isDone ? `Reopened "${item.title}"` : `Completed "${item.title}"! 🎉`, 'success');
+      loadLearning();
+    } catch (e: any) {
+      showToast(e.message || 'Failed to update goal', 'error');
+    }
+  };
+
+  const handleUpdateHours = async (item: LearningItem, hours: number | undefined) => {
+    if (hours === item.totalHoursSpent) return;
+    try {
+      await api.updateLearningItem(item.id, { totalHoursSpent: hours });
+      loadLearning();
+    } catch (e: any) {
+      showToast(e.message || 'Failed to update hours spent', 'error');
+    }
+  };
+
+  const handleDelete = async (id: string, itemTitle: string) => {
+    const ok = await confirm({
+      title: 'Delete this learning goal?',
+      message: `"${itemTitle}" and its progress will be permanently removed.`,
+      confirmLabel: 'Delete goal',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await api.deleteLearningItem(id);
+      showToast('Item deleted', 'success');
+      loadLearning();
+    } catch (e: any) {
+      showToast(e.message || 'Failed to delete item', 'error');
+    }
+  };
+
+  const openEditModal = (item: LearningItem) => {
+    setEditingItem(item);
+    setEditTitle(item.title);
+    setEditType(item.type);
+    setEditStatus(item.status === 'completed' ? 'completed' : 'in_progress');
+    setEditTargetDate(item.targetCompletionDate || '');
+    setEditNotes(item.notes || '');
+    setEditHours(item.totalHoursSpent !== undefined ? String(item.totalHoursSpent) : '');
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingItem || !editTitle.trim()) return;
+
+    setIsUpdating(true);
+    try {
+      await api.updateLearningItem(editingItem.id, {
+        title: editTitle.trim(),
+        type: editType,
+        status: editStatus,
+        targetCompletionDate: editTargetDate || undefined,
+        totalHoursSpent: editHours ? Number(editHours) : undefined,
+        notes: editNotes.trim() || undefined,
+        progressPercentage: editStatus === 'completed' ? 100 : editingItem.progressPercentage,
+      });
+      showToast('Goal updated successfully', 'success');
+      setEditingItem(null);
+      loadLearning();
+    } catch (e: any) {
+      showToast(e.message || 'Failed to update item', 'error');
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
+  const getTypeIcon = (t: LearningType) => {
+    switch (t) {
+      case 'course':
+        return BookOpen;
+      case 'certification':
+        return Award;
+      case 'project':
+        return FolderGit2;
+      default:
+        return Sparkles;
+    }
+  };
+
+  const inProgressCount = items.filter(i => i.status === 'in_progress').length;
+  const completedCount = items.filter(i => i.status === 'completed').length;
+  const totalHoursSpent = items.reduce((acc, i) => acc + (i.totalHoursSpent || 0), 0);
+  const avgProgress = items.length > 0
+    ? Math.round(items.reduce((acc, i) => acc + i.progressPercentage, 0) / items.length)
+    : 0;
+
+  const TYPE_LABEL: Record<string, string> = {
+    course: 'Online course',
+    certification: 'Certification',
+    project: 'Project',
+    skill: 'Skill',
+    book: 'Book / paper',
+  };
+
+  // Filtered items
+  const filteredItems = useMemo(() => {
+    return items.filter(item => {
+      // Status filter
+      if (statusFilter === 'in_progress' && item.status !== 'in_progress') return false;
+      if (statusFilter === 'completed' && item.status !== 'completed') return false;
+      // Type filter
+      if (typeFilter !== 'all' && item.type !== typeFilter) return false;
+      // Search query
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const matchTitle = item.title.toLowerCase().includes(q);
+        const matchNotes = item.notes?.toLowerCase().includes(q);
+        if (!matchTitle && !matchNotes) return false;
+      }
+      return true;
+    });
+  }, [items, statusFilter, typeFilter, searchQuery]);
+
+  return (
+    <div className="space-y-6 pb-12">
+      <PageHeader
+        title="Learning & skill tracker"
+        description="Track courses, certifications, and high-impact self-study projects."
+        actions={
+          <Button
+            variant={showAddForm ? 'secondary' : 'primary'}
+            aria-expanded={showAddForm}
+            aria-controls="add-learning-panel"
+            leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}
+            onClick={() => setShowAddForm(!showAddForm)}
+          >
+            {showAddForm ? 'Cancel' : 'Add learning goal'}
+          </Button>
+        }
+      />
+
+      {/* Summary stats */}
+      <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card>
+          <dt className="text-xs font-medium text-ink-muted">Active learning</dt>
+          <dd className="mt-1 text-2xl font-semibold tabular-nums text-brand-700">
+            {inProgressCount} {inProgressCount === 1 ? 'item' : 'items'}
+          </dd>
+        </Card>
+        <Card>
+          <dt className="text-xs font-medium text-ink-muted">Completed milestones</dt>
+          <dd className="mt-1 text-2xl font-semibold tabular-nums text-emerald-700">
+            {completedCount} {completedCount === 1 ? 'item' : 'items'}
+          </dd>
+        </Card>
+        <Card>
+          <dt className="text-xs font-medium text-ink-muted">Hours invested</dt>
+          <dd className="mt-1 text-2xl font-semibold tabular-nums text-ink">{totalHoursSpent}h total</dd>
+        </Card>
+        <Card>
+          <dt className="text-xs font-medium text-ink-muted">Average completion</dt>
+          <dd className="mt-1 flex items-baseline gap-2">
+            <span className="text-2xl font-semibold tabular-nums text-ink">{avgProgress}%</span>
+            <span className="text-xs text-ink-muted">across all goals</span>
+          </dd>
+        </Card>
+      </dl>
+
+      {/* Add form (collapsible) */}
+      {showAddForm && (
+        <Card as="section" id="add-learning-panel" aria-labelledby="add-learning-title" className="animate-fade-in">
+          <SectionHeading id="add-learning-title" title="Add a course, project, or certification" />
+          <form onSubmit={handleCreate} className="mt-4 space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Field label="Title" required className="sm:col-span-2">
+                <Input value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. AWS Certified Solutions Architect" />
+              </Field>
+              <Field label="Type">
+                <Select value={type} onChange={e => setType(e.target.value as LearningType)}>
+                  <option value="course">Online Course</option>
+                  <option value="certification">Certification</option>
+                  <option value="project">Project</option>
+                  <option value="skill">Skill</option>
+                  <option value="book">Book / Paper</option>
+                </Select>
+              </Field>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Field label="Target completion date" optional>
+                <Input type="date" value={targetDate} onChange={e => setTargetDate(e.target.value)} />
+              </Field>
+              <Field label="Total hours spent" optional>
+                <Input type="number" min={0} step={0.5} inputMode="decimal" className="tabular-nums" value={totalHours} onChange={e => setTotalHours(e.target.value)} placeholder="0" />
+              </Field>
+              <Field label="Notes / syllabus link" optional>
+                <Input value={notes} onChange={e => setNotes(e.target.value)} placeholder="Course outline or repository…" />
+              </Field>
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+              <Button variant="secondary" onClick={() => setShowAddForm(false)}>
+                Cancel
+              </Button>
+              <Button type="submit">Save learning item</Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {/* Filter and Search Bar */}
+      {items.length > 0 && (
+        <div className="flex flex-col gap-3 rounded-card border border-line bg-surface p-3.5 sm:flex-row sm:items-center sm:justify-between shadow-card">
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedControl<'all' | 'in_progress' | 'completed'>
+              label="Filter by status"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: 'all', label: `All (${items.length})` },
+                { value: 'in_progress', label: `In progress (${inProgressCount})` },
+                { value: 'completed', label: `Completed (${completedCount})` },
+              ]}
+            />
+
+            <div className="w-36">
+              <Select
+                value={typeFilter}
+                onChange={e => setTypeFilter(e.target.value)}
+                aria-label="Filter by learning type"
+              >
+                <option value="all">All types</option>
+                <option value="course">Courses</option>
+                <option value="certification">Certifications</option>
+                <option value="project">Projects</option>
+                <option value="skill">Skills</option>
+                <option value="book">Books</option>
+              </Select>
+            </div>
+          </div>
+
+          <div className="w-full sm:w-64">
+            <Input
+              type="search"
+              placeholder="Search goals…"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              aria-label="Search learning goals"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Items List */}
+      {loading && items.length === 0 ? (
+        <LoadingState label="Loading your learning goals…" />
+      ) : loadFailed && items.length === 0 ? (
+        <ErrorState title="We couldn't load your learning goals" description="Check your connection and try again." onRetry={loadLearning} />
+      ) : items.length === 0 ? (
+        <EmptyState
+          icon={<GraduationCap />}
+          title="No learning programs tracked yet"
+          description="Record the skills you are actively acquiring and watch your progress build."
+          action={
+            !showAddForm ? (
+              <Button size="sm" leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />} onClick={() => setShowAddForm(true)}>
+                Add learning goal
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : filteredItems.length === 0 ? (
+        <EmptyState
+          icon={<Filter />}
+          title="No matching goals found"
+          description="Try adjusting your status, type filter, or search keywords."
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setStatusFilter('all');
+                setTypeFilter('all');
+                setSearchQuery('');
+              }}
+            >
+              Reset filters
+            </Button>
+          }
+        />
+      ) : (
+        <>
+          <h2 className="sr-only">Learning goals</h2>
+          <ul className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+            {filteredItems.map(item => {
+              const Icon = getTypeIcon(item.type);
+              const isDone = item.status === 'completed';
+              const currentProgress = draggingProgress[item.id] !== undefined
+                ? draggingProgress[item.id]
+                : item.progressPercentage;
+
+              return (
+                <li key={item.id}>
+                  <Card className="flex h-full flex-col justify-between space-y-4 transition-shadow hover:shadow-lift">
+                    <div className="space-y-3">
+                      {/* Card Header */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <span aria-hidden="true" className="shrink-0 rounded-control bg-brand-50 p-2.5 text-brand-700">
+                            <Icon className="h-5 w-5" />
+                          </span>
+                          <div className="min-w-0">
+                            <h3 className="break-words text-sm font-semibold text-ink leading-snug">{item.title}</h3>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              <Badge tone="brand">{TYPE_LABEL[item.type] ?? item.type}</Badge>
+                              {isDone ? (
+                                <Badge tone="success">Completed</Badge>
+                              ) : (
+                                <Badge tone="neutral">In progress</Badge>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          <IconButton
+                            label={`Edit ${item.title}`}
+                            size="sm"
+                            variant="ghost"
+                            icon={<Edit2 aria-hidden="true" className="h-3.5 w-3.5" />}
+                            onClick={() => openEditModal(item)}
+                          />
+                          <IconButton
+                            label={`Delete ${item.title}`}
+                            size="sm"
+                            variant="ghost-danger"
+                            icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />}
+                            onClick={() => handleDelete(item.id, item.title)}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Notes snippet */}
+                      {item.notes && (
+                        <p className="break-words text-xs leading-relaxed text-ink-muted line-clamp-3">
+                          {item.notes}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-3 pt-2">
+                      {/* Progress Bar & Display */}
+                      <div className="space-y-1.5">
+                        <div className="flex justify-between text-xs font-semibold">
+                          <span className="text-ink-muted">Progress</span>
+                          <span className="tabular-nums text-brand-700">{currentProgress}%</span>
+                        </div>
+                        <ProgressBar value={currentProgress} label={`${item.title} progress`} tone={isDone ? 'success' : 'brand'} />
+                      </div>
+
+                      {/* Interactive Slider & Quick Toggle */}
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-line pt-3 text-xs">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={5}
+                            value={currentProgress}
+                            aria-label={`Update progress for ${item.title}`}
+                            aria-valuetext={`${currentProgress} percent`}
+                            onChange={e => {
+                              const val = Number(e.target.value);
+                              setDraggingProgress(prev => ({ ...prev, [item.id]: val }));
+                            }}
+                            onPointerUp={() => handleUpdateProgress(item, currentProgress)}
+                            onKeyUp={() => handleUpdateProgress(item, currentProgress)}
+                            className="w-24 sm:w-28 cursor-pointer accent-brand-600"
+                          />
+                          <span className="text-ink-subtle text-[11px] max-sm:hidden">Slide</span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleToggleComplete(item)}
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors"
+                          title={isDone ? 'Reopen goal' : 'Mark 100% complete'}
+                        >
+                          {isDone ? (
+                            <>
+                              <RotateCcw className="h-3 w-3 text-brand-600" />
+                              Reopen
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                              Complete
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      {/* Bottom Info: Target Date & Hours Spent */}
+                      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-ink-muted">
+                        {item.targetCompletionDate ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <Calendar aria-hidden="true" className="h-3.5 w-3.5" />
+                            Target: <span className="tabular-nums font-medium">{item.targetCompletionDate}</span>
+                          </span>
+                        ) : (
+                          <span className="text-ink-subtle text-[11px]">No target date set</span>
+                        )}
+
+                        <div className="flex items-center gap-1.5">
+                          <Clock aria-hidden="true" className="h-3.5 w-3.5" />
+                          <label htmlFor={`hours-${item.id}`} className="sr-only">Hours spent</label>
+                          <Input
+                            id={`hours-${item.id}`}
+                            key={item.totalHoursSpent ?? 'unset'}
+                            type="number"
+                            min={0}
+                            step={0.5}
+                            inputMode="decimal"
+                            size="sm"
+                            defaultValue={item.totalHoursSpent ?? ''}
+                            onBlur={e => handleUpdateHours(item, e.target.value === '' ? undefined : Number(e.target.value))}
+                            placeholder="0"
+                            className="w-16! tabular-nums h-7 text-xs"
+                          />
+                          <span aria-hidden="true" className="font-medium">h spent</span>
+                        </div>
+                      </div>
+                    </div>
+                  </Card>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+
+      {/* Edit Learning Goal Dialog */}
+      {editingItem && (
+        <Dialog
+          open={!!editingItem}
+          onClose={() => setEditingItem(null)}
+          title="Edit learning goal"
+          description={`Update details and progress for "${editingItem.title}"`}
+          icon={<GraduationCap className="h-5 w-5" />}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setEditingItem(null)} disabled={isUpdating}>
+                Cancel
+              </Button>
+              <Button onClick={handleSaveEdit} loading={isUpdating}>
+                Save changes
+              </Button>
+            </>
+          }
+        >
+          <form onSubmit={handleSaveEdit} className="space-y-4">
+            <Field label="Title" required>
+              <Input
+                value={editTitle}
+                onChange={e => setEditTitle(e.target.value)}
+                placeholder="Goal title"
+                disabled={isUpdating}
+              />
+            </Field>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Type">
+                <Select
+                  value={editType}
+                  onChange={e => setEditType(e.target.value as LearningType)}
+                  disabled={isUpdating}
+                >
+                  <option value="course">Online Course</option>
+                  <option value="certification">Certification</option>
+                  <option value="project">Project</option>
+                  <option value="skill">Skill</option>
+                  <option value="book">Book / Paper</option>
+                </Select>
+              </Field>
+
+              <Field label="Status">
+                <Select
+                  value={editStatus}
+                  onChange={e => setEditStatus(e.target.value as any)}
+                  disabled={isUpdating}
+                >
+                  <option value="in_progress">In progress</option>
+                  <option value="completed">Completed</option>
+                </Select>
+              </Field>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Target completion date" optional>
+                <Input
+                  type="date"
+                  value={editTargetDate}
+                  onChange={e => setEditTargetDate(e.target.value)}
+                  disabled={isUpdating}
+                />
+              </Field>
+
+              <Field label="Total hours spent" optional>
+                <Input
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  inputMode="decimal"
+                  value={editHours}
+                  onChange={e => setEditHours(e.target.value)}
+                  placeholder="0"
+                  disabled={isUpdating}
+                />
+              </Field>
+            </div>
+
+            <Field label="Notes / syllabus / links" optional>
+              <Textarea
+                rows={3}
+                value={editNotes}
+                onChange={e => setEditNotes(e.target.value)}
+                placeholder="Add notes, syllabus links, or key milestones…"
+                disabled={isUpdating}
+              />
+            </Field>
+          </form>
+        </Dialog>
+      )}
+    </div>
+  );
+};

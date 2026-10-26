@@ -1,0 +1,487 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { CheckSquare, Circle, CheckCircle2, Clock, Calendar, AlertTriangle, Play, Trash2, Plus, MoreVertical, ChevronUp, ChevronDown } from 'lucide-react';
+import { api } from '../../api.js';
+import { useTimeFlow } from '../../context/TimeFlowContext.js';
+import { appTodayStr } from '../../lib/appDate.js';
+import { formatTimeOfDay } from '../../lib/userPreferences.js';
+import type { Task, Priority, TaskStatus } from '../../types.js';
+import {
+  Badge,
+  Button,
+  CategoryChip,
+  Card,
+  EmptyState,
+  ErrorState,
+  Field,
+  IconButton,
+  LoadingState,
+  PageHeader,
+  PriorityBadge,
+  SearchInput,
+  Select,
+  SegmentedControl,
+  cn,
+  useConfirm,
+} from '../ui/index.js';
+
+type TaskFilterMode = 'all' | 'today' | 'upcoming' | 'completed';
+
+const PRIORITY_ORDER: Record<Priority, number> = { urgent: 4, high: 3, medium: 2, low: 1 };
+
+export const TasksView: React.FC = () => {
+  const { categories, startTimer, setIsAddTaskOpen, showToast, appTimezone, timeFormat } = useTimeFlow();
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const confirm = useConfirm();
+
+  // Filters
+  const [filterMode, setFilterMode] = useState<TaskFilterMode>('all');
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [selectedPriority, setSelectedPriority] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<'date' | 'priority' | 'estimated'>('date');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  const todayStr = appTodayStr(appTimezone);
+
+  const loadTasks = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await api.getTasks();
+      setTasks(data);
+      setLoadFailed(false);
+    } catch (e: any) {
+      setLoadFailed(true);
+      showToast('Failed to load tasks', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    loadTasks();
+    const handleRefresh = () => loadTasks();
+    window.addEventListener('timeflow_task_updated', handleRefresh);
+    return () => window.removeEventListener('timeflow_task_updated', handleRefresh);
+  }, [loadTasks]);
+
+  const catMap = useMemo(() => new Map(categories.map(c => [c.id, c])), [categories]);
+
+  const handleStatusChange = async (task: Task, newStatus: TaskStatus) => {
+    try {
+      await api.updateTaskStatus(task.id, newStatus);
+      showToast(
+        newStatus === 'completed'
+          ? `Completed "${task.title}"!`
+          : `Marked "${task.title}" as ${newStatus}`,
+        'success'
+      );
+      window.dispatchEvent(new CustomEvent('timeflow_task_updated'));
+      loadTasks();
+    } catch (e: any) {
+      showToast(e.message || 'Failed to update task', 'error');
+    }
+  };
+
+  const handleDeleteTask = async (id: string, title: string) => {
+    const ok = await confirm({
+      title: 'Delete this task?',
+      message: `"${title}" will be permanently removed. Time already tracked against it is kept in your history.`,
+      confirmLabel: 'Delete task',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await api.deleteTask(id);
+      showToast('Task removed', 'success');
+      window.dispatchEvent(new CustomEvent('timeflow_task_updated'));
+      loadTasks();
+    } catch (e: any) {
+      showToast(e.message || 'Failed to delete task', 'error');
+    }
+  };
+
+  // Real calculations
+  const totalCount = tasks.length;
+  const completedCount = tasks.filter(t => t.status === 'completed').length;
+  const pendingCount = tasks.filter(t => t.status === 'pending').length;
+  const inProgressCount = tasks.filter(t => t.status === 'in_progress').length;
+
+  // Filtered and sorted tasks
+  const filteredTasks = useMemo(() => {
+    return tasks
+      .filter(t => {
+        if (filterMode === 'today' && t.date !== todayStr) return false;
+        if (filterMode === 'upcoming' && t.date <= todayStr) return false;
+        if (filterMode === 'completed' && t.status !== 'completed') return false;
+
+        if (selectedCategory !== 'all' && t.categoryId !== selectedCategory) return false;
+        if (selectedPriority !== 'all' && t.priority !== selectedPriority) return false;
+
+        if (searchQuery.trim()) {
+          const q = searchQuery.toLowerCase();
+          const matchTitle = t.title.toLowerCase().includes(q);
+          const matchDesc = (t.description || '').toLowerCase().includes(q);
+          if (!matchTitle && !matchDesc) return false;
+        }
+
+        return true;
+      })
+      .sort((a, b) => {
+        let cmp = 0;
+        if (sortBy === 'date') cmp = a.date.localeCompare(b.date);
+        else if (sortBy === 'estimated') cmp = (b.estimatedTimeMinutes || 0) - (a.estimatedTimeMinutes || 0);
+        else if (sortBy === 'priority') cmp = PRIORITY_ORDER[b.priority] - PRIORITY_ORDER[a.priority];
+        return sortDir === 'desc' ? -cmp : cmp;
+      });
+  }, [tasks, filterMode, selectedCategory, selectedPriority, searchQuery, sortBy, sortDir, todayStr]);
+
+  const filtersActive = filterMode !== 'all' || selectedCategory !== 'all' || selectedPriority !== 'all' || searchQuery.trim() !== '';
+  const clearFilters = () => {
+    setFilterMode('all');
+    setSelectedCategory('all');
+    setSelectedPriority('all');
+    setSearchQuery('');
+  };
+
+  const toggleSort = (col: typeof sortBy) => {
+    if (sortBy === col) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    else { setSortBy(col); setSortDir('asc'); }
+  };
+
+  const SortIcon = ({ col }: { col: typeof sortBy }) => {
+    if (sortBy !== col) return <ChevronUp className="h-3 w-3 opacity-25" />;
+    return sortDir === 'asc'
+      ? <ChevronUp className="h-3 w-3 text-brand-600" />
+      : <ChevronDown className="h-3 w-3 text-brand-600" />;
+  };
+
+  return (
+    <div className="space-y-5 pb-12">
+      {/* Page Header */}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Tasks</h1>
+          <p className="mt-1 text-sm text-ink-muted">Organize and manage your tasks to stay productive.</p>
+        </div>
+        <Button
+          leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}
+          onClick={() => setIsAddTaskOpen(true)}
+          className="shrink-0 rounded-xl"
+        >
+          New task
+        </Button>
+      </div>
+
+      {loading && tasks.length === 0 ? (
+        <LoadingState label="Loading your tasks…" />
+      ) : loadFailed && tasks.length === 0 ? (
+        <ErrorState title="We couldn't load your tasks" description="Check your connection and try again." onRetry={loadTasks} />
+      ) : (
+        <>
+          {/* Tabs + Search row */}
+          <div className="flex flex-col gap-3">
+            <div role="group" aria-label="Task filter" className="flex items-center gap-1 overflow-x-auto rounded-xl border border-line bg-surface p-1 shadow-card">
+              {[
+                { value: 'all' as TaskFilterMode, label: `All (${totalCount})` },
+                { value: 'today' as TaskFilterMode, label: `Pending (${pendingCount})` },
+                { value: 'upcoming' as TaskFilterMode, label: `In Progress (${inProgressCount})` },
+                { value: 'completed' as TaskFilterMode, label: `Completed (${completedCount})` },
+              ].map(tab => (
+                <button
+                  key={tab.value}
+                  type="button"
+                  onClick={() => setFilterMode(tab.value)}
+                  aria-pressed={filterMode === tab.value}
+                  className={cn(
+                    'shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap',
+                    filterMode === tab.value
+                      ? 'bg-brand-600 text-white shadow-sm'
+                      : 'text-ink-muted hover:text-ink'
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Field label="Search tasks" hideLabel className="min-w-0 flex-1 sm:flex-none sm:w-56">
+                <SearchInput size="sm" placeholder="Search tasks…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
+              </Field>
+              <Field label="Category" hideLabel className="min-w-0">
+                <Select size="sm" value={selectedCategory} onChange={e => setSelectedCategory(e.target.value)}>
+                  <option value="all">All categories</option>
+                  {categories.map(c => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Priority" hideLabel className="min-w-0">
+                <Select size="sm" value={selectedPriority} onChange={e => setSelectedPriority(e.target.value)}>
+                  <option value="all">All priorities</option>
+                  <option value="urgent">Urgent</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </Select>
+              </Field>
+              {filtersActive && (
+                <Button variant="ghost" size="sm" onClick={clearFilters} className="shrink-0 text-xs">
+                  Clear
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Task Table */}
+          {filteredTasks.length === 0 ? (
+            <EmptyState
+              icon={<CheckSquare />}
+              title={totalCount === 0 ? 'No tasks yet' : 'No matching tasks found'}
+              description={
+                totalCount === 0
+                  ? 'Create your first task to start organizing your day.'
+                  : 'Try adjusting your filters, or create a new task.'
+              }
+              action={
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {filtersActive && (
+                    <Button variant="secondary" size="sm" onClick={clearFilters}>
+                      Clear filters
+                    </Button>
+                  )}
+                  <Button size="sm" leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />} onClick={() => setIsAddTaskOpen(true)}>
+                    Create new task
+                  </Button>
+                </div>
+              }
+            />
+          ) : (
+            <Card padding="none" className="overflow-hidden">
+              {/* Table header */}
+              <div className="hidden border-b border-line bg-surface-sunken/50 md:grid md:grid-cols-[auto_1fr_auto_auto_auto_auto_auto] md:items-center md:gap-4 md:px-4 md:py-2.5">
+                <div className="w-5" />
+                <button
+                  type="button"
+                  onClick={() => toggleSort('date')}
+                  className="flex items-center gap-1 text-xs font-semibold text-ink-muted hover:text-ink"
+                >
+                  Task name <SortIcon col="date" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleSort('priority')}
+                  className="flex w-20 items-center gap-1 text-xs font-semibold text-ink-muted hover:text-ink"
+                >
+                  Priority <SortIcon col="priority" />
+                </button>
+                <span className="w-24 text-xs font-semibold text-ink-muted">Category</span>
+                <span className="w-24 text-xs font-semibold text-ink-muted">Due date</span>
+                <button
+                  type="button"
+                  onClick={() => toggleSort('estimated')}
+                  className="flex w-14 items-center gap-1 text-xs font-semibold text-ink-muted hover:text-ink"
+                >
+                  Est. <SortIcon col="estimated" />
+                </button>
+                <span className="w-20 text-xs font-semibold text-ink-muted text-right">Actions</span>
+              </div>
+
+              {/* Table body */}
+              <h2 className="sr-only">Task list</h2>
+              <ul className="divide-y divide-line/60">
+                {filteredTasks.map(task => {
+                  const isCompleted = task.status === 'completed';
+                  const isOverdue = !isCompleted && task.date < todayStr;
+                  const cat = task.categoryId ? catMap.get(task.categoryId) : undefined;
+                  const estHours = task.estimatedTimeMinutes
+                    ? task.estimatedTimeMinutes >= 60
+                      ? `${Math.floor(task.estimatedTimeMinutes / 60)}h`
+                      : `${task.estimatedTimeMinutes}m`
+                    : '—';
+
+                  return (
+                    <li key={task.id} className={cn('transition-colors hover:bg-surface-sunken/30', isCompleted && 'opacity-70')}>
+                      {/* Mobile layout */}
+                      <div className="flex flex-col gap-2.5 p-4 md:hidden">
+                        <div className="flex items-start gap-3">
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={isCompleted}
+                            aria-label={task.title}
+                            onClick={() => handleStatusChange(task, isCompleted ? 'pending' : 'completed')}
+                            className={cn(
+                              'mt-0.5 shrink-0 rounded-full transition-colors',
+                              isCompleted ? 'text-emerald-600' : 'text-slate-300 hover:text-blue-600'
+                            )}
+                          >
+                            {isCompleted ? (
+                              <CheckCircle2 className="h-5 w-5 fill-emerald-100" />
+                            ) : (
+                              <Circle className="h-5 w-5" />
+                            )}
+                          </button>
+                          <div className="flex-1 min-w-0">
+                            <span className={cn('font-medium text-sm', isCompleted ? 'line-through text-ink-subtle' : 'text-ink')}>
+                              {task.title}
+                            </span>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                              <PriorityBadge priority={task.priority} />
+                              {cat && <CategoryChip name={cat.name} color={cat.color} />}
+                              {isOverdue && <Badge tone="danger" icon={<AlertTriangle aria-hidden="true" />}>Overdue</Badge>}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between pl-8">
+                          <div className="flex items-center gap-3 text-xs text-ink-muted">
+                            <span className="flex items-center gap-1">
+                              <Calendar className="h-3 w-3" />
+                              {task.date}
+                            </span>
+                            <span className="flex items-center gap-1">
+                              <Clock className="h-3 w-3" />
+                              {estHours}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {!isCompleted && (
+                              <Button
+                                variant="subtle"
+                                size="sm"
+                                aria-label={`Track time for ${task.title}`}
+                                leadingIcon={<Play aria-hidden="true" className="h-3 w-3 fill-current" />}
+                                onClick={() =>
+                                  startTimer({
+                                    title: task.title,
+                                    taskId: task.id,
+                                    categoryId: task.categoryId,
+                                    plannedMinutes: task.estimatedTimeMinutes || 30,
+                                  })
+                                }
+                              >
+                                Track
+                              </Button>
+                            )}
+                            <IconButton
+                              label={`Delete task ${task.title}`}
+                              size="sm"
+                              variant="ghost-danger"
+                              icon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
+                              onClick={() => handleDeleteTask(task.id, task.title)}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Desktop table row */}
+                      <div className="hidden md:grid md:grid-cols-[auto_1fr_auto_auto_auto_auto_auto] md:items-center md:gap-4 md:px-4 md:py-3">
+                        {/* Checkbox */}
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={isCompleted}
+                          aria-label={task.title}
+                          onClick={() => handleStatusChange(task, isCompleted ? 'pending' : 'completed')}
+                          className={cn(
+                            'shrink-0 rounded-full transition-colors',
+                            isCompleted ? 'text-emerald-600' : 'text-slate-300 hover:text-blue-600'
+                          )}
+                        >
+                          {isCompleted ? (
+                            <CheckCircle2 className="h-5 w-5 fill-emerald-100" />
+                          ) : (
+                            <Circle className="h-5 w-5" />
+                          )}
+                        </button>
+
+                        {/* Task name */}
+                        <div className="min-w-0">
+                          <span className={cn('block truncate text-sm font-medium', isCompleted ? 'line-through text-ink-subtle' : 'text-ink')}>
+                            {task.title}
+                          </span>
+                          {task.description && (
+                            <span className="block truncate text-xs text-ink-muted">{task.description}</span>
+                          )}
+                          {isOverdue && (
+                            <span className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-rose-600">
+                              <AlertTriangle className="h-3 w-3" /> Overdue
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Priority */}
+                        <div className="w-20">
+                          <PriorityBadge priority={task.priority} />
+                        </div>
+
+                        {/* Category */}
+                        <div className="w-24">
+                          {cat ? <CategoryChip name={cat.name} color={cat.color} /> : <span className="text-xs text-ink-subtle">—</span>}
+                        </div>
+
+                        {/* Due date */}
+                        <div className="w-24 text-xs text-ink-muted">
+                          {task.deadline ? (
+                            <span className="font-medium text-rose-600">{task.deadline}</span>
+                          ) : (
+                            <span className="flex items-center gap-1">
+                              <Calendar className="h-3 w-3" />
+                              {task.date}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Estimated */}
+                        <div className="w-14 text-xs font-medium tabular-nums text-ink-muted">
+                          {estHours}
+                        </div>
+
+                        {/* Actions */}
+                        <div className="flex w-20 items-center justify-end gap-1">
+                          {!isCompleted && (
+                            <IconButton
+                              label={`Track time for ${task.title}`}
+                              size="sm"
+                              variant="ghost"
+                              icon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
+                              onClick={() =>
+                                startTimer({
+                                  title: task.title,
+                                  taskId: task.id,
+                                  categoryId: task.categoryId,
+                                  plannedMinutes: task.estimatedTimeMinutes || 30,
+                                })
+                              }
+                              className="text-brand-600 hover:bg-brand-50 hover:text-brand-700"
+                            />
+                          )}
+                          <IconButton
+                            label={`Delete task ${task.title}`}
+                            size="sm"
+                            variant="ghost-danger"
+                            icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />}
+                            onClick={() => handleDeleteTask(task.id, task.title)}
+                          />
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {/* Table footer */}
+              <div className="border-t border-line bg-surface-sunken/30 px-4 py-2">
+                <p className="text-xs text-ink-muted" role="status" aria-live="polite">
+                  Showing {filteredTasks.length} of {totalCount} {totalCount === 1 ? 'task' : 'tasks'}
+                </p>
+              </div>
+            </Card>
+          )}
+        </>
+      )}
+    </div>
+  );
+};

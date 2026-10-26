@@ -1,0 +1,3 @@
+package com.timeflow.entity;
+import jakarta.persistence.*; import java.util.*;
+@Entity @Table(name="monthly_roadmap_selections",uniqueConstraints=@UniqueConstraint(columnNames={"user_id","month"})) public class MonthlyRoadmapSelection { @Id @GeneratedValue(strategy=GenerationType.UUID) public UUID id; @ManyToOne(optional=false) @JoinColumn(name="user_id") public AppUser user; @Column(nullable=false,length=7) public String month; @ManyToOne(optional=false) @JoinColumn(name="roadmap_id") public Roadmap roadmap; protected MonthlyRoadmapSelection(){} public MonthlyRoadmapSelection(AppUser u,String month,Roadmap r){user=u;this.month=month;roadmap=r;} }

@@ -1,0 +1,85 @@
+server:
+  port: ${PORT:8080}
+spring:
+  application:
+    name: timeflow-api
+  datasource:
+    # No localhost/dev credentials here. Local runs load backend/.env (see .env.example).
+    # Production must set these in the hosting environment.
+    url: ${DATABASE_URL}
+    username: ${DATABASE_USERNAME}
+    password: ${DATABASE_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+app:
+  # Timezone used to determine "today" for date-based rules (e.g. the timetable
+  # today-is-locked rule). Using a fixed zone instead of the server's default
+  # avoids the server's local date drifting from the user's actual date.
+  timezone: ${APP_TIMEZONE:Asia/Kolkata}
+  cors:
+    # Localhost defaults are for local UI only. Production must set the real frontend origin.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
+  jwt:
+    # TIMEFLOW_JWT_SECRET is required and has no default - set it to a distinct,
+    # random secret of at least 32 bytes before starting the app for real use.
+    # There is intentionally no fallback value here: if it's missing, JwtService
+    # fails fast at startup instead of silently running with a known secret.
+    secret: ${TIMEFLOW_JWT_SECRET:}
+    expiry-minutes: ${JWT_EXPIRY_MINUTES:1440}
+  demo-login:
+    # Disabled everywhere by default, including local development. The old
+    # shared demo pair (alex@example.com / password123) is rejected by
+    # AuthController unless this is explicitly set to true - e.g. to match
+    # the frontend's VITE_ENABLE_DEMO_LOGIN for local testing.
+    enabled: ${ALLOW_DEMO_LOGIN:false}
+  admin:
+    # TIMEFLOW-FIX-30 Stage 1: a single administrator account, configured entirely through
+    # these backend environment variables - never hard-coded, never stored in the database.
+    # Both are unset (blank) by default, including local development. Unset means admin login
+    # is disabled outright (every attempt gets the same generic "invalid credentials" response
+    # AdminAuthController would give for a genuinely wrong password) rather than the app
+    # failing to start - so an existing Fix-29 deployment upgrades cleanly before an operator
+    # has had a chance to configure an admin account.
+    email: ${ADMIN_EMAIL:}
+    # Must already be a BCrypt hash (e.g. "$2a$..."), never a plaintext password - see
+    # backend/.env.example and backend/README.md for how to generate one.
+    password-hash: ${ADMIN_PASSWORD_HASH:}
+    jwt:
+      # Deliberately shorter than app.jwt.expiry-minutes above: an admin token is
+      # higher-privilege, so a shorter-lived session is a reasonable default.
+      expiry-minutes: ${ADMIN_JWT_EXPIRY_MINUTES:480}
+  rate-limit:
+    # TIMEFLOW-FIX-30 Stage 4: fixed-window limits per client IP on the public/authentication
+    # endpoints only (see backend/RATE_LIMITING.md). Defaults are the required values; every one can
+    # be overridden through the environment. Windows are in MINUTES. Values below 1 fail startup.
+    login:
+      max-attempts: ${RATE_LIMIT_LOGIN_MAX_ATTEMPTS:5}
+      window-minutes: ${RATE_LIMIT_LOGIN_WINDOW_MINUTES:15}
+    admin-login:
+      max-attempts: ${RATE_LIMIT_ADMIN_LOGIN_MAX_ATTEMPTS:5}
+      window-minutes: ${RATE_LIMIT_ADMIN_LOGIN_WINDOW_MINUTES:1440}
+    signup:
+      max-attempts: ${RATE_LIMIT_SIGNUP_MAX_ATTEMPTS:5}
+      window-minutes: ${RATE_LIMIT_SIGNUP_WINDOW_MINUTES:60}
+    demo-start:
+      max-starts: ${RATE_LIMIT_DEMO_START_MAX_STARTS:10}
+      window-minutes: ${RATE_LIMIT_DEMO_START_WINDOW_MINUTES:60}
+    # Number of trusted reverse proxies in front of the app. 0 = ignore X-Forwarded-For and use the
+    # direct connection address. MUST be set correctly behind a proxy (e.g. Render) - see
+    # backend/RATE_LIMITING.md "Client IP detection".
+    trusted-proxy-hops: ${TIMEFLOW_TRUSTED_PROXY_HOPS:0}
+  health:
+    # TIMEFLOW-FIX-30 Stage 9: bounds for the Admin System Health database check (see SystemHealthService).
+    # database-timeout-ms: how long the check may take before the database is reported DOWN (TIMEOUT). Without it a
+    #   dead database would make the request wait for the connection pool's own timeout (30 s by default).
+    # database-slow-ms: a check that succeeds but takes longer than this reports DEGRADED (SLOW_RESPONSE).
+    # Both must be at least 1.
+    database-timeout-ms: ${HEALTH_DB_TIMEOUT_MS:3000}
+    database-slow-ms: ${HEALTH_DB_SLOW_MS:1000}

@@ -1,0 +1,15 @@
+
+!.env.example
+*.log
+.DS_Store
+.env
+.env.*.local
+.env.local
+backend/target/
+build/
+coverage/
+dist/
+frontend/dist/
+frontend/node_modules/
+node_modules/
+target/

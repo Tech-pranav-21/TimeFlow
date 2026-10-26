@@ -1,0 +1,465 @@
+import { apiUrl } from '../api.js';
+import { USER_MESSAGES, errorForResponse, parseJsonBody, safeFetch } from '../lib/apiErrors.js';
+import { auditLogQueryString } from './adminAuditLogs.js';
+import { settingsValidationErrorFrom } from './adminSettings.js';
+
+// Deliberately a different localStorage key from the normal user token ('timeflow_token' in
+// api.ts): a normal user session and an admin session must never read, overwrite, or clear each
+// other, and signing in on one must never grant a session on the other.
+const ADMIN_TOKEN_KEY = 'timeflow_admin_token';
+
+export const adminAuthStorage = {
+  getToken(): string | null {
+    return localStorage.getItem(ADMIN_TOKEN_KEY);
+  },
+  setToken(token: string) {
+    localStorage.setItem(ADMIN_TOKEN_KEY, token);
+  },
+  clearToken() {
+    localStorage.removeItem(ADMIN_TOKEN_KEY);
+  }
+};
+
+export interface AdminIdentity {
+  email: string;
+}
+
+// TIMEFLOW-FIX-30 Stage 2: Admin User Management types. status is always one of these three -
+// computed by the backend from disabled/bannedUntil, never stored as its own value (see
+// AppUser#effectiveStatus) - so the frontend never has to reconcile a stale stored status
+// against a ban that has quietly expired.
+export type AdminAccountStatus = 'ACTIVE' | 'TEMPORARILY_BANNED' | 'DISABLED';
+
+export interface AdminUserSummary {
+  id: string;
+  email: string;
+  username: string;
+  createdAt: string;
+  lastLoginAt?: string;
+  status: AdminAccountStatus;
+  bannedUntil?: string;
+}
+
+// TIMEFLOW-FIX-30 Stage 5: Admin Dashboard statistics - exactly the ten counts the backend's
+// GET /api/admin/dashboard/stats returns (AdminDashboardStatsCalculator.AdminDashboardStats), nothing
+// more. Every figure is computed by the backend from the real database on each request.
+export interface AdminDashboardStats {
+  totalUsers: number;
+  activeUsers: number;
+  temporarilyBannedUsers: number;
+  disabledUsers: number;
+  newUsersToday: number;
+  newUsersLast7Days: number;
+  newUsersLast30Days: number;
+  activeDemoSessions: number;
+  demoSessionsToday: number;
+  demoSessionsThisWeek: number;
+}
+
+// TIMEFLOW-FIX-30 Stage 6: Admin User Activity & Usage - exactly the JSON of
+// GET /api/admin/users/{id}/activity (AdminUserActivity on the backend), nothing more. There is
+// deliberately no password / token field and no "last activity": the backend does not have a
+// reliable value for it, so it neither sends nor invents one. lastLoginAt is absent for an account
+// that has never signed in; bannedUntil is present only while a ban is in force.
+export interface AdminUserInfo {
+  id: string;
+  username: string;
+  email: string;
+  createdAt: string;
+  lastLoginAt?: string;
+  status: AdminAccountStatus;
+  bannedUntil?: string;
+  /** True for a public demo session (Stage 3) rather than a registered account. */
+  demoSession: boolean;
+}
+
+export interface AdminUserUsage {
+  totalTasks: number;
+  completedTasks: number;
+  /** Every task that is not completed (pending + in progress). */
+  pendingTasks: number;
+  learningAreas: number;
+  roadmapTopics: number;
+  timeRecords: number;
+  /** Sum of the user's time records' actual minutes; format with formatTrackedMinutes. */
+  totalTrackedMinutes: number;
+}
+
+export interface AdminUserActivity {
+  user: AdminUserInfo;
+  usage: AdminUserUsage;
+}
+
+// TIMEFLOW-FIX-30 Stage 7: Admin Audit Logs - the JSON of GET /api/admin/audit-logs (AuditLogPage /
+// AuditLogEntry on the backend), nothing more. An entry has no password / hash / token field: the
+// audit table has no such column. targetUserId and targetUser are the user's id and email as they
+// were when the action happened - historical data, present even after the user has been deleted;
+// both are absent for the admin-login events. action and result are the stored text, typed loosely
+// because a newer backend may add actions.
+export type AuditAction =
+  | 'ADMIN_LOGIN_SUCCESS'
+  | 'ADMIN_LOGIN_FAILURE'
+  | 'USER_BANNED'
+  | 'USER_UNBANNED'
+  | 'USER_DISABLED'
+  | 'USER_ENABLED'
+  | 'USER_DELETED'
+  | 'USER_ACTIVITY_VIEWED'
+  | 'DEMO_SESSION_TERMINATED'
+  | 'DEMO_SESSIONS_CLEANED'
+  | 'ADMIN_SETTINGS_UPDATED';
+
+export type AuditResult = 'SUCCESS' | 'FAILURE';
+
+export interface AuditLogEntry {
+  id: string;
+  /** ISO-8601 UTC, set by the backend/database when the record was written. */
+  timestamp: string;
+  action: AuditAction | string;
+  result: AuditResult | string;
+  /** The administrator the action is attributed to (the configured admin email). */
+  admin: string;
+  targetUserId?: string;
+  targetUser?: string;
+  details?: string;
+}
+
+/** One server-side page, newest first. {@code page} is zero-based. */
+export interface AuditLogPage {
+  items: AuditLogEntry[];
+  page: number;
+  size: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+/** What the viewer asks the backend for; filtering and paging are done by the backend. */
+export interface AuditLogQuery {
+  action?: AuditAction;
+  result?: AuditResult;
+  /** Text contained in the target user's email, or a complete user id. */
+  target?: string;
+  page?: number;
+  size?: number;
+}
+
+// TIMEFLOW-FIX-30 Stage 8: Admin Demo Management - the JSON of GET /api/admin/demos (AdminDemoSession on the
+// backend). A demo session is a demo user row, so `id` is the session id; nothing else identifies it, and nothing
+// secret is in here (no email, username, token or hash). Times are ISO-8601 UTC. `remainingSeconds` is measured
+// when the response was made, so it is only as fresh as the last refresh.
+export type AdminDemoStatus = 'ACTIVE' | 'EXPIRING_SOON' | 'EXPIRED';
+
+export interface AdminDemoSession {
+  id: string;
+  createdAt?: string;
+  lastActivityAt?: string;
+  /** The fixed 2-hour maximum lifetime - the latest the session can ever end. */
+  maxLifetimeExpiresAt?: string;
+  /** When it will actually end: the earlier of the maximum lifetime and last activity + 30 minutes. */
+  expiresAt?: string;
+  remainingSeconds?: number;
+  status: AdminDemoStatus;
+}
+
+export interface AdminDemoSummary {
+  total: number;
+  /** Not expired; includes the expiring-soon ones. Equals the Dashboard's "Active Demo Sessions". */
+  active: number;
+  /** The still-valid sessions within five minutes of their end (a subset of active). */
+  expiringSoon: number;
+  /** Past a limit but not yet swept - what "Clean up expired" removes. */
+  expired: number;
+}
+
+export interface AdminDemoSessions {
+  summary: AdminDemoSummary;
+  /** Newest first, at most 200. */
+  sessions: AdminDemoSession[];
+  /** True when more sessions exist than are listed (the summary still counts them all). */
+  truncated: boolean;
+}
+
+// TIMEFLOW-FIX-30 Stage 9: Admin System Health - the JSON of GET /api/admin/system-health (AdminSystemHealth on the
+// backend), nothing more. There is no free text from the server: a component that is not healthy carries a fixed
+// `reason` code which the page words itself, and nothing here can hold a host, URL, user, token or stack trace.
+// `status` is UP (healthy), DEGRADED (working, but slower than expected) or DOWN (unhealthy). Typed loosely
+// (`| string`) because the page must treat a status or reason it does not recognise as "unknown", never as healthy.
+export type HealthStatus = 'UP' | 'DEGRADED' | 'DOWN';
+export type HealthReason = 'TIMEOUT' | 'CHECK_FAILED' | 'SLOW_RESPONSE';
+
+export interface AdminHealthComponent {
+  status: HealthStatus | string;
+  /** Present only when the component is not UP. */
+  reason?: HealthReason | string;
+  /** Milliseconds the completed check took; absent when the check did not complete. */
+  responseTimeMs?: number;
+}
+
+export interface AdminSystemHealth {
+  /** The worst of the components, as decided by the backend. */
+  status: HealthStatus | string;
+  /** When the backend finished the check (ISO-8601 UTC). */
+  checkedAt?: string;
+  /** The running application version; absent when the build did not record one. */
+  version?: string;
+  /** Seconds the server process has been running. */
+  uptimeSeconds?: number;
+  backend?: AdminHealthComponent;
+  database?: AdminHealthComponent;
+}
+
+// TIMEFLOW-FIX-30 Stage 10: Admin Settings - the JSON of GET and PATCH /api/admin/settings (AdminSettingsResponse on the
+// backend), nothing more. `settings` are the three values the backend enforces right now; `limits` are the bounds and
+// defaults the backend validates against (the page shows the server's rules, not its own copy); `updatedAt` is null when
+// nothing has ever been saved and the built-in defaults are in force; `readOnly` are facts that are displayed but cannot
+// be changed here. There is no secret, credential or configuration value anywhere in it.
+export interface AdminSettingsValues {
+  /** false = the backend refuses to create a new demo session. */
+  demoEnabled: boolean;
+  /** Lifetime given to demo sessions created from now on. */
+  demoMaxLifetimeMinutes: number;
+  /** Inactivity timeout given to demo sessions created from now on. */
+  demoInactivityTimeoutMinutes: number;
+}
+
+export type AdminSettingKey = keyof AdminSettingsValues;
+
+export interface AdminSettingRange {
+  min: number;
+  max: number;
+  defaultValue: number;
+}
+
+export interface AdminSettingsLimits {
+  demoMaxLifetimeMinutes: AdminSettingRange;
+  demoInactivityTimeoutMinutes: AdminSettingRange;
+  demoEnabledDefault: boolean;
+}
+
+export interface AdminSettingsReadOnly {
+  /** How often the background sweep removes expired demo sessions. */
+  demoCleanupIntervalMinutes?: number;
+  /** How close to its end a session is flagged "expiring soon" in Demo Management. */
+  demoExpiringSoonThresholdMinutes?: number;
+  /** The demo-start rate limit per visitor address (Stage 4) - not editable. */
+  demoStartMaxPerWindow?: number;
+  demoStartWindowMinutes?: number;
+}
+
+export interface AdminSettings {
+  settings: AdminSettingsValues;
+  limits: AdminSettingsLimits;
+  /** ISO-8601 UTC time of the last save, or null when nothing has ever been saved. */
+  updatedAt: string | null;
+  readOnly?: AdminSettingsReadOnly;
+}
+
+/** A partial update: a key that is present replaces that setting, an absent key leaves it alone. */
+export type AdminSettingsPatch = Partial<AdminSettingsValues>;
+
+/** The terminate endpoint answered 404: no demo session has that id (never existed, already ended, or swept). */
+export class AdminDemoNotFoundError extends Error {
+  constructor() {
+    super('That demo session no longer exists - it may have just ended or expired.');
+    this.name = 'AdminDemoNotFoundError';
+  }
+}
+
+/** The activity endpoint answered 404: no user has that id (never existed, or has been deleted). */
+export class AdminUserNotFoundError extends Error {
+  constructor() {
+    super('User not found');
+    this.name = 'AdminUserNotFoundError';
+  }
+}
+
+/**
+ * Same shape as api.ts's fetchApi, pointed at /api/admin and the admin token/event instead.
+ * notFoundError (Stage 6): lets one call turn a 404 into its own error type; every other call
+ * leaves it out and is unchanged.
+ * badRequestError (Stage 10): lets one call turn a 400 into its own error type built from the response body (the
+ * settings update uses it to keep the per-setting messages); every other call leaves it out and is unchanged.
+ */
+async function fetchAdminApi<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  rateLimitMessage?: string,
+  notFoundError?: () => Error,
+  badRequestError?: (res: Response) => Promise<Error>
+): Promise<T> {
+  const token = adminAuthStorage.getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string>),
+  };
+
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  // TIMEFLOW-FIX-30 Stage 4: same friendly-message handling as the normal API client (lib/apiErrors.ts).
+  const res = await safeFetch((input, init) => fetch(input, init), apiUrl(`/api/admin${endpoint}`), {
+    ...options,
+    headers,
+  });
+
+  if (res.status === 401) {
+    adminAuthStorage.clearToken();
+    window.dispatchEvent(new Event('timeflow_admin_unauthorized'));
+    throw new Error(token ? USER_MESSAGES.sessionExpired : 'Unauthorized');
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  if (res.status === 404 && notFoundError) {
+    throw notFoundError();
+  }
+
+  if (res.status === 400 && badRequestError) {
+    throw await badRequestError(res);
+  }
+
+  if (!res.ok) {
+    throw await errorForResponse(res, rateLimitMessage);
+  }
+
+  return parseJsonBody<T>(res);
+}
+
+export const adminApi = {
+  async login(email: string, password: string): Promise<{ token: string }> {
+    const data = await fetchAdminApi<{ token: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }, USER_MESSAGES.loginRateLimited);
+    adminAuthStorage.setToken(data.token);
+    return data;
+  },
+
+  async logout(): Promise<void> {
+    try {
+      await fetchAdminApi('/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore - the token is cleared client-side regardless, same as the normal user logout.
+    } finally {
+      adminAuthStorage.clearToken();
+    }
+  },
+
+  async getMe(): Promise<AdminIdentity> {
+    return fetchAdminApi<AdminIdentity>('/auth/me');
+  },
+
+  // ---- Stage 2: Admin User Management ----
+
+  async listUsers(q?: string): Promise<AdminUserSummary[]> {
+    const query = q && q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
+    return fetchAdminApi<AdminUserSummary[]>(`/users${query}`);
+  },
+
+  async banUser(id: string, minutes: number): Promise<AdminUserSummary> {
+    return fetchAdminApi<AdminUserSummary>(`/users/${id}/ban`, {
+      method: 'POST',
+      body: JSON.stringify({ minutes }),
+    });
+  },
+
+  async unbanUser(id: string): Promise<AdminUserSummary> {
+    return fetchAdminApi<AdminUserSummary>(`/users/${id}/unban`, { method: 'POST' });
+  },
+
+  async disableUser(id: string): Promise<AdminUserSummary> {
+    return fetchAdminApi<AdminUserSummary>(`/users/${id}/disable`, { method: 'POST' });
+  },
+
+  async enableUser(id: string): Promise<AdminUserSummary> {
+    return fetchAdminApi<AdminUserSummary>(`/users/${id}/enable`, { method: 'POST' });
+  },
+
+  async deleteUser(id: string): Promise<void> {
+    return fetchAdminApi<void>(`/users/${id}`, { method: 'DELETE' });
+  },
+
+  // ---- Stage 5: Admin Dashboard ----
+
+  async getDashboardStats(): Promise<AdminDashboardStats> {
+    return fetchAdminApi<AdminDashboardStats>('/dashboard/stats');
+  },
+
+  // ---- Stage 6: Admin User Activity & Usage ----
+
+  /** One user's account information and usage. A single request - never the whole user list. */
+  async getUserActivity(id: string): Promise<AdminUserActivity> {
+    return fetchAdminApi<AdminUserActivity>(
+      `/users/${encodeURIComponent(id)}/activity`,
+      {},
+      undefined,
+      () => new AdminUserNotFoundError()
+    );
+  },
+
+  // ---- Stage 8: Admin Demo Management ----
+
+  /** Every demo session still stored (newest first, capped by the backend) with counts over all of them. */
+  async getDemoSessions(): Promise<AdminDemoSessions> {
+    return fetchAdminApi<AdminDemoSessions>('/demos');
+  },
+
+  /** Ends one demo session now. Rejects with AdminDemoNotFoundError when it no longer exists. */
+  async terminateDemoSession(id: string): Promise<{ id: string; terminated: boolean }> {
+    return fetchAdminApi<{ id: string; terminated: boolean }>(
+      `/demos/${encodeURIComponent(id)}/terminate`,
+      { method: 'POST' },
+      undefined,
+      () => new AdminDemoNotFoundError()
+    );
+  },
+
+  /** Removes the demo sessions the existing rules already call expired. Resolves with how many were removed. */
+  async cleanupDemoSessions(): Promise<{ removed: number }> {
+    return fetchAdminApi<{ removed: number }>('/demos/cleanup', { method: 'POST' });
+  },
+
+  // ---- Stage 9: Admin System Health ----
+
+  /**
+   * A fresh health check, run by the backend on every call (it is never cached - the response is `no-store`). A 200
+   * means the check ran, whatever it found: an unhealthy database is a normal answer, not an error. A 401 (expired or
+   * missing admin session) clears the token and signs the admin out, like every other admin call.
+   */
+  async getSystemHealth(): Promise<AdminSystemHealth> {
+    return fetchAdminApi<AdminSystemHealth>('/system-health');
+  },
+
+  // ---- Stage 10: Admin Settings ----
+
+  /** The settings the backend is enforcing now, their limits and the read-only facts. Never cached (`no-store`). */
+  async getSettings(): Promise<AdminSettings> {
+    return fetchAdminApi<AdminSettings>('/settings');
+  },
+
+  /**
+   * Saves a partial update and resolves with the settings as the backend now holds them. A refused update (400) rejects
+   * with an AdminSettingsValidationError carrying the backend's message for each offending setting; a 401 (expired admin
+   * session) clears the token and signs the admin out, like every other admin call. Nothing has been saved unless this
+   * resolves.
+   */
+  async updateSettings(patch: AdminSettingsPatch): Promise<AdminSettings> {
+    return fetchAdminApi<AdminSettings>(
+      '/settings',
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      undefined,
+      undefined,
+      settingsValidationErrorFrom
+    );
+  },
+
+  // ---- Stage 7: Admin Audit Logs ----
+
+  /** One page of audit records, newest first, filtered and paged by the backend - never the whole table. */
+  async getAuditLogs(query: AuditLogQuery = {}): Promise<AuditLogPage> {
+    return fetchAdminApi<AuditLogPage>(`/audit-logs${auditLogQueryString(query)}`);
+  },
+};

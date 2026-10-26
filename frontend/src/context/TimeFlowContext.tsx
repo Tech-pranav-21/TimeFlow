@@ -1,0 +1,310 @@
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import type { Category, UserProfile, UserSettings, ActiveTimer, TimeRecord } from '../types.js';
+import { api } from '../api.js';
+import { useAuth } from './AuthContext.js';
+import { applyTheme, storedTheme } from '../lib/userPreferences.js';
+
+export type NavTab =
+  | 'dashboard'
+  | 'timetable'
+  | 'tasks'
+  | 'tracking'
+  | 'roadmap'
+  | 'learning'
+  | 'analytics'
+  | 'profile'
+  | 'settings';
+
+// Tracks the lifecycle of the settings fetch so consumers (e.g. SettingsView)
+// can tell "still loading" and "failed to load" apart from "loaded", instead
+// of treating a null `settings` value as if it were valid, empty data.
+export type SettingsStatus = 'idle' | 'loading' | 'loaded' | 'error';
+
+interface TimeFlowContextType {
+  activeTab: NavTab;
+  setActiveTab: (tab: NavTab) => void;
+  categories: Category[];
+  refreshCategories: () => Promise<void>;
+  profile: UserProfile | null;
+  refreshProfile: () => Promise<void>;
+  settings: UserSettings | null;
+  settingsStatus: SettingsStatus;
+  settingsError: string | null;
+  refreshSettings: () => Promise<void>;
+  // The application's configured timezone (see UserSettings.appTimezone),
+  // null until settings have loaded. Pass this to lib/appDate.ts's helpers
+  // instead of computing "today" from the browser's own clock (Issue 24).
+  appTimezone: string | null;
+  timeFormat: UserSettings['timeFormat'];
+  activeTimer: ActiveTimer | null;
+  elapsedSeconds: number;
+  startTimer: (payload: {
+    title: string;
+    taskId?: string;
+    timetableEntryId?: string;
+    categoryId?: string;
+    plannedMinutes: number;
+  }) => Promise<void>;
+  stopTimer: (notes?: string) => Promise<TimeRecord | null>;
+  refreshTimer: () => Promise<void>;
+  isAddActivityOpen: boolean;
+  setIsAddActivityOpen: (open: boolean) => void;
+  isAddTaskOpen: boolean;
+  setIsAddTaskOpen: (open: boolean) => void;
+  taskModalInitialDate?: string;
+  taskModalInitialTime?: string;
+  openAddTaskModal: (initialDate?: string, initialTime?: string) => void;
+  isCategoriesModalOpen: boolean;
+  setIsCategoriesModalOpen: (open: boolean) => void;
+  isMobileMenuOpen: boolean;
+  setIsMobileMenuOpen: (open: boolean) => void;
+  toastMessage: { id: number; text: string; type: 'success' | 'info' | 'warning' | 'error' } | null;
+  showToast: (text: string, type?: 'success' | 'info' | 'warning' | 'error') => void;
+  dismissToast: () => void;
+}
+
+const TimeFlowContext = createContext<TimeFlowContextType | undefined>(undefined);
+
+export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [settings, setSettings] = useState<UserSettings | null>(null);
+  const [settingsStatus, setSettingsStatus] = useState<SettingsStatus>('idle');
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [activeTimer, setActiveTimer] = useState<ActiveTimer | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  const appTimezone = settings?.appTimezone ?? null;
+  const timeFormat = settings?.timeFormat ?? '24h';
+
+  useEffect(() => {
+    const preference = settings?.theme ?? storedTheme(localStorage) ?? 'system';
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const apply = () => applyTheme(preference, media?.matches ?? false);
+    apply();
+    if (preference !== 'system' || !media) return;
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, [settings?.theme]);
+
+  const [isAddActivityOpen, setIsAddActivityOpen] = useState(false);
+  const [isAddTaskOpen, setIsAddTaskOpen] = useState(false);
+  const [taskModalInitialDate, setTaskModalInitialDate] = useState<string | undefined>(undefined);
+  const [taskModalInitialTime, setTaskModalInitialTime] = useState<string | undefined>(undefined);
+  const [isCategoriesModalOpen, setIsCategoriesModalOpen] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  const openAddTaskModal = useCallback((initialDate?: string, initialTime?: string) => {
+    setTaskModalInitialDate(initialDate);
+    setTaskModalInitialTime(initialTime);
+    setIsAddTaskOpen(true);
+  }, []);
+
+  const [toastMessage, setToastMessage] = useState<{
+    id: number;
+    text: string;
+    type: 'success' | 'info' | 'warning' | 'error';
+  } | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastSeq = useRef(0);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimer.current) {
+      clearTimeout(toastTimer.current);
+      toastTimer.current = null;
+    }
+    setToastMessage(null);
+  }, []);
+
+  // A new toast replaces the current one and restarts the clock (previously the first toast's timer could dismiss
+  // the second one early). Errors stay a little longer so they can be read; each toast has a new id so a repeated
+  // message is announced again by screen readers.
+  const showToast = useCallback(
+    (text: string, type: 'success' | 'info' | 'warning' | 'error' = 'info') => {
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+      toastSeq.current += 1;
+      setToastMessage({ id: toastSeq.current, text, type });
+      toastTimer.current = setTimeout(() => {
+        toastTimer.current = null;
+        setToastMessage(null);
+      }, type === 'error' ? 7000 : 4500);
+    },
+    []
+  );
+
+  useEffect(
+    () => () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    },
+    []
+  );
+
+  const refreshCategories = useCallback(async () => {
+    if (!user) return;
+    try {
+      const cats = await api.getCategories();
+      setCategories(cats);
+    } catch (e: any) {
+      console.error('Failed to load categories:', e);
+    }
+  }, [user]);
+
+  const refreshProfile = useCallback(async () => {
+    if (!user) return;
+    try {
+      const p = await api.getProfile();
+      setProfile(p);
+    } catch (e: any) {
+      console.error('Failed to load profile:', e);
+    }
+  }, [user]);
+
+  const refreshSettings = useCallback(async () => {
+    if (!user) return;
+    setSettingsStatus('loading');
+    setSettingsError(null);
+    try {
+      const s = await api.getSettings();
+      setSettings(s);
+      setSettingsStatus('loaded');
+    } catch (e: any) {
+      console.error('Failed to load settings:', e);
+      // Intentionally do NOT clear `settings` here: if we previously loaded
+      // real settings, a later failed refresh should not wipe them out from
+      // under an open Settings screen. Consumers use `settingsStatus` to
+      // decide whether it's safe to show/edit/save the settings form.
+      setSettingsStatus('error');
+      setSettingsError(e?.message || 'Failed to load settings');
+    }
+  }, [user]);
+
+  const refreshTimer = useCallback(async () => {
+    if (!user) {
+      setActiveTimer(null);
+      return;
+    }
+    try {
+      const { active } = await api.getActiveTimer();
+      setActiveTimer(active);
+    } catch (e: any) {
+      console.error('Failed to load active timer:', e);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (user) {
+      refreshCategories();
+      refreshProfile();
+      refreshSettings();
+      refreshTimer();
+    } else {
+      setCategories([]);
+      setProfile(null);
+      setSettings(null);
+      setSettingsStatus('idle');
+      setSettingsError(null);
+      setActiveTimer(null);
+      setElapsedSeconds(0);
+    }
+  }, [user, refreshCategories, refreshProfile, refreshSettings, refreshTimer]);
+
+  // Live timer tick
+  useEffect(() => {
+    if (!activeTimer) {
+      setElapsedSeconds(0);
+      return;
+    }
+
+    const calcElapsed = () => {
+      const start = new Date(activeTimer.startTime).getTime();
+      const now = Date.now();
+      const diffSec = Math.max(0, Math.floor((now - start) / 1000));
+      setElapsedSeconds(diffSec);
+    };
+
+    calcElapsed();
+    const interval = setInterval(calcElapsed, 1000);
+    return () => clearInterval(interval);
+  }, [activeTimer]);
+
+  const startTimer = async (payload: {
+    title: string;
+    taskId?: string;
+    timetableEntryId?: string;
+    categoryId?: string;
+    plannedMinutes: number;
+  }) => {
+    try {
+      const active = await api.startTimer(payload);
+      setActiveTimer(active);
+      showToast(`Started tracking: "${payload.title}"`, 'success');
+    } catch (e: any) {
+      showToast(e.message || 'Failed to start timer', 'error');
+      throw e;
+    }
+  };
+
+  const stopTimer = async (notes?: string): Promise<TimeRecord | null> => {
+    try {
+      const record = await api.stopTimer(notes);
+      setActiveTimer(null);
+      setElapsedSeconds(0);
+      showToast(`Logged ${record.actualMinutes}m for "${record.title}"`, 'success');
+      window.dispatchEvent(new CustomEvent('timeflow_record_updated'));
+      window.dispatchEvent(new CustomEvent('timeflow_task_updated'));
+      return record;
+    } catch (e: any) {
+      showToast(e.message || 'Failed to stop timer', 'error');
+      return null;
+    }
+  };
+
+  return (
+    <TimeFlowContext.Provider
+      value={{
+        activeTab,
+        setActiveTab,
+        categories,
+        refreshCategories,
+        profile,
+        refreshProfile,
+        settings,
+        settingsStatus,
+        settingsError,
+        refreshSettings,
+        appTimezone,
+        timeFormat,
+        activeTimer,
+        elapsedSeconds,
+        startTimer,
+        stopTimer,
+        refreshTimer,
+        isAddActivityOpen,
+        setIsAddActivityOpen,
+        isAddTaskOpen,
+        setIsAddTaskOpen,
+        taskModalInitialDate,
+        taskModalInitialTime,
+        openAddTaskModal,
+        isCategoriesModalOpen,
+        setIsCategoriesModalOpen,
+        isMobileMenuOpen,
+        setIsMobileMenuOpen,
+        toastMessage,
+        showToast,
+        dismissToast,
+      }}
+    >
+      {children}
+    </TimeFlowContext.Provider>
+  );
+}
+
+export function useTimeFlow(): TimeFlowContextType {
+  const context = useContext(TimeFlowContext);
+  if (!context) {
+    throw new Error('useTimeFlow must be used within a TimeFlowProvider');
+  }
+  return context;
+}

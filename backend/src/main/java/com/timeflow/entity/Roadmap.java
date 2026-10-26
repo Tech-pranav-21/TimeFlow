@@ -1,0 +1,3 @@
+package com.timeflow.entity;
+import jakarta.persistence.*; import java.time.Instant; import java.util.*;
+@Entity @Table(name="roadmaps") public class Roadmap { @Id @GeneratedValue(strategy=GenerationType.UUID) public UUID id; @ManyToOne(optional=false) @JoinColumn(name="user_id") public AppUser user; @Column(nullable=false) public String title; @Column(length=2000) public String description; public UUID learningAreaId; public String month; @Column(nullable=false) public Instant createdAt=Instant.now(); @OneToMany(mappedBy="roadmap",cascade=CascadeType.ALL,orphanRemoval=true) @OrderBy("orderIndex ASC") public List<RoadmapTopic> topics=new ArrayList<>(); public Roadmap(){} }

@@ -1,0 +1,1 @@
+package com.timeflow.repository; import com.timeflow.entity.WorkingDay; import org.springframework.data.jpa.repository.JpaRepository; import java.util.*; public interface WorkingDayRepository extends JpaRepository<WorkingDay,UUID>{List<WorkingDay> findByUserId(UUID userId);void deleteByUserId(UUID userId);}

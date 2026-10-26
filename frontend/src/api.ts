@@ -1,0 +1,728 @@
+import type {
+  User,
+  UserProfile,
+  UserSettings,
+  Category,
+  Timetable,
+  TimetableEntry,
+  TimetablePatternItem,
+  HolidaySchedule,
+  HolidayOverride,
+  Task,
+  TimeRecord,
+  ActiveTimer,
+  Roadmap,
+  RoadmapTopic,
+  LearningArea,
+  LearningType,
+  DashboardData,
+  DailyAnalytics,
+  WeeklyAnalytics,
+  MonthlyAnalytics,
+  ProductivityAnalytics,
+  LearningItem,
+  AvailableTimeSlots
+} from './types.js';
+import { USER_MESSAGES, errorForResponse, parseJsonBody, readServerMessage, safeFetch } from './lib/apiErrors.js';
+import { isDemoExpiredMessage } from './lib/demoSession.js';
+
+const TOKEN_KEY = 'timeflow_token';
+
+export const authStorage = {
+  getToken(): string | null {
+    return localStorage.getItem(TOKEN_KEY);
+  },
+  setToken(token: string) {
+    localStorage.setItem(TOKEN_KEY, token);
+  },
+  clearToken() {
+    localStorage.removeItem(TOKEN_KEY);
+  }
+};
+
+async function fetchApi<T>(endpoint: string, options: RequestInit = {}, rateLimitMessage?: string): Promise<T> {
+  const token = authStorage.getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string>),
+  };
+
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  // TIMEFLOW-FIX-30 Stage 4: safeFetch/errorForResponse/parseJsonBody (lib/apiErrors.ts) make sure
+  // a dropped connection, a rate-limit response, a server fault or a non-JSON proxy error page is
+  // always shown as a short human-readable message - never a TypeError/SyntaxError or backend text.
+  const res = await safeFetch((input, init) => fetch(input, init), apiUrl(`/api${endpoint}`), {
+    ...options,
+    headers,
+  });
+
+  if (res.status === 401) {
+    authStorage.clearToken();
+    // TIMEFLOW-FIX-30 Stage 3: read the body here so a demo session's specific expiry message
+    // (from JwtAuthenticationFilter) reaches AuthContext's timeflow_unauthorized listener instead
+    // of being replaced by a generic one. Stage 4: a 401 on a request that carried a token is
+    // otherwise an expired/invalid session - say so in plain words.
+    const serverMessage = await readServerMessage(res);
+    const message = isDemoExpiredMessage(serverMessage)
+      ? USER_MESSAGES.demoExpired
+      : token
+        ? USER_MESSAGES.sessionExpired
+        : 'Unauthorized';
+    window.dispatchEvent(new CustomEvent('timeflow_unauthorized', { detail: { message } }));
+    throw new Error(message);
+  }
+
+  if (!res.ok) {
+    throw await errorForResponse(res, rateLimitMessage);
+  }
+
+  return parseJsonBody<T>(res);
+}
+
+/** Same-origin `/api` by default (dev proxy or production reverse proxy). Set VITE_API_URL only when the API is on another origin. */
+export function apiUrl(path: string): string {
+  const base = (import.meta.env?.VITE_API_URL ?? '').replace(/\/$/, '');
+  return `${base}${path}`;
+}
+
+function assembleAnalytics(
+  timeframe: 'today' | 'week' | 'month',
+  src: {
+    completedTasks: number;
+    totalTasks: number;
+    totalPlannedMinutes: number;
+    totalActualMinutes: number;
+    mostProductiveDay?: string;
+    consistencyScore: number;
+    dailyComparison: ProductivityAnalytics['dailyComparison'];
+    categories: { name: string; color: string; minutes: number }[];
+  }
+): ProductivityAnalytics {
+  const completionRate = src.totalTasks > 0 ? Math.round((src.completedTasks / src.totalTasks) * 100) : 0;
+  const ratio = src.totalPlannedMinutes > 0 ? Math.round((src.totalActualMinutes / src.totalPlannedMinutes) * 100) : 0;
+  const catTotal = src.categories.reduce((acc, c) => acc + c.minutes, 0);
+  const insights: string[] = [];
+  const empty = src.totalPlannedMinutes === 0 && src.totalActualMinutes === 0 && src.totalTasks === 0;
+  if (empty) {
+    insights.push('No tasks or time records in this period yet.');
+  } else {
+    if (src.totalPlannedMinutes > 0 && ratio < 60) {
+      insights.push(`You planned ${(src.totalPlannedMinutes / 60).toFixed(1)}h but tracked ${(src.totalActualMinutes / 60).toFixed(1)}h (${ratio}%).`);
+    } else if (src.totalPlannedMinutes > 0 && ratio >= 80) {
+      insights.push(`You tracked ${(src.totalActualMinutes / 60).toFixed(1)}h against ${(src.totalPlannedMinutes / 60).toFixed(1)}h planned (${ratio}%).`);
+    }
+    if (src.totalTasks > 0) {
+      insights.push(`Task completion is ${completionRate}% (${src.completedTasks}/${src.totalTasks}) this ${timeframe}.`);
+    }
+    if (src.mostProductiveDay) {
+      insights.push(`Most productive day: ${src.mostProductiveDay}.`);
+    }
+    insights.push(`Consistency score is ${src.consistencyScore}% of days with logged time.`);
+  }
+
+  return {
+    timeframe,
+    summary: {
+      taskCompletionRate: completionRate,
+      completedTasks: src.completedTasks,
+      totalTasks: src.totalTasks,
+      totalPlannedMinutes: src.totalPlannedMinutes,
+      totalActualMinutes: src.totalActualMinutes,
+      plannedVsActualRatio: ratio,
+      mostProductiveDay: src.mostProductiveDay,
+      consistencyScore: src.consistencyScore,
+    },
+    dailyComparison: src.dailyComparison,
+    categoryDistribution: src.categories.map(c => ({
+      categoryName: c.name,
+      minutes: c.minutes,
+      percentage: catTotal > 0 ? Math.round((c.minutes / catTotal) * 100) : 0,
+      color: c.color,
+    })),
+    insights,
+  };
+}
+
+export const api = {
+  // Auth
+  async signup(email: string, username: string, password: string):Promise<{ user: User; token: string }> {
+    const data = await fetchApi<{ user: User; token: string }>('/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ email, username, password }),
+    }, USER_MESSAGES.signupRateLimited);
+    authStorage.setToken(data.token);
+    return data;
+  },
+
+  async login(emailOrUsername: string, password: string): Promise<{ user: User; token: string }> {
+    const data = await fetchApi<{ user: User; token: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ emailOrUsername, password }),
+    }, USER_MESSAGES.loginRateLimited);
+    authStorage.setToken(data.token);
+    return data;
+  },
+
+  // TIMEFLOW-FIX-30 Stage 3: the public "Try Demo" entry point - no email, password, or signup.
+  // Same shape and same token-storage as signup/login, so everywhere else in the app that
+  // already depends on a stored token + User (AuthContext, every other api.* call) keeps
+  // working for a demo session with no special-casing.
+  async startDemo(): Promise<{ user: User; token: string }> {
+    const data = await fetchApi<{ user: User; token: string }>('/demo/start', {
+      method: 'POST',
+    }, USER_MESSAGES.demoRateLimited);
+    authStorage.setToken(data.token);
+    return data;
+  },
+
+  async logout(): Promise<void> {
+    try {
+      await fetchApi('/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    } finally {
+      authStorage.clearToken();
+    }
+  },
+
+  async getMe(): Promise<{ user: User }> {
+    return fetchApi<{ user: User }>('/auth/me');
+  },
+
+  // Profile & Settings
+  async getProfile(): Promise<UserProfile> {
+    return fetchApi<UserProfile>('/profile');
+  },
+
+  async updateProfile(updates: Partial<UserProfile>): Promise<UserProfile> {
+    return fetchApi<UserProfile>('/profile', {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async getSettings(): Promise<UserSettings> {
+    return fetchApi<UserSettings>('/settings');
+  },
+
+  async updateSettings(updates: Partial<UserSettings>): Promise<UserSettings> {
+    return fetchApi<UserSettings>('/settings', {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  // Categories
+  async getCategories(): Promise<Category[]> {
+    return fetchApi<Category[]>('/categories');
+  },
+
+  async createCategory(category: { name: string; color: string; icon?: string }): Promise<Category> {
+    return fetchApi<Category>('/categories', {
+      method: 'POST',
+      body: JSON.stringify(category),
+    });
+  },
+
+  async updateCategory(id: string, updates: Partial<Category>): Promise<Category> {
+    return fetchApi<Category>(`/categories/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async deleteCategory(id: string): Promise<{ success: boolean }> {
+    return fetchApi<{ success: boolean }>(`/categories/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Timetable
+  async getTimetable(month?: string): Promise<Timetable> {
+    const q = month ? `?month=${encodeURIComponent(month)}` : '';
+    return fetchApi<Timetable>(`/timetable${q}`);
+  },
+
+  async getAvailableSlots(date?: string): Promise<AvailableTimeSlots> {
+    const q = date ? `?date=${encodeURIComponent(date)}` : '';
+    return fetchApi<AvailableTimeSlots>(`/timetable/available-slots${q}`);
+  },
+
+  async completeTimetableSetup(month?: string): Promise<Timetable> {
+    return fetchApi<Timetable>('/timetable/complete-setup', {
+      method: 'POST',
+      body: JSON.stringify({ month }),
+    });
+  },
+
+  async addTimetableEntry(
+    month: string,
+    entry: Omit<TimetableEntry, 'id'>,
+    targetDateOnly?: string
+  ): Promise<TimetableEntry> {
+    return fetchApi<TimetableEntry>('/timetable/entry', {
+      method: 'POST',
+      body: JSON.stringify({ month, entry, targetDateOnly }),
+    });
+  },
+
+  async updateTimetableEntry(month: string, entryId: string, updates: Partial<TimetableEntry>): Promise<TimetableEntry> {
+    return fetchApi<TimetableEntry>(`/timetable/entry/${entryId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ month, updates }),
+    });
+  },
+
+  async deleteTimetableEntry(month: string, entryId: string): Promise<{ success: boolean }> {
+    return fetchApi<{ success: boolean }>(
+      `/timetable/entry/${entryId}?month=${encodeURIComponent(month)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  async updateWeekdayPattern(
+    month: string,
+    dayOfWeek: number,
+    patternItems: Array<{ title: string; startTime: string; endTime: string; categoryId?: string; description?: string }>
+  ): Promise<Timetable> {
+    return fetchApi<Timetable>('/timetable/weekday-pattern', {
+      method: 'POST',
+      body: JSON.stringify({ month, dayOfWeek, patternItems }),
+    });
+  },
+
+  async setDateOverride(
+    month: string,
+    date: string,
+    entries: Array<{ title: string; startTime: string; endTime: string; categoryId?: string; description?: string }>
+  ): Promise<Timetable> {
+    return fetchApi<Timetable>('/timetable/date-override', {
+      method: 'POST',
+      body: JSON.stringify({ month, date, entries }),
+    });
+  },
+
+  async resetDateOverride(month: string, date: string): Promise<Timetable> {
+    return fetchApi<Timetable>('/timetable/date-override/reset', {
+      method: 'POST',
+      body: JSON.stringify({ month, date }),
+    });
+  },
+
+  async getHolidayOverridesForMonth(month: string): Promise<HolidayOverride[]> {
+    return fetchApi<HolidayOverride[]>(`/timetable/holiday-overrides?month=${encodeURIComponent(month)}`);
+  },
+
+  async handleMonthRollover(fromMonth: string, toMonth: string, action: 'continued' | 'new'): Promise<{ success: boolean }> {
+    return fetchApi<{ success: boolean }>('/timetable/rollover', {
+      method: 'POST',
+      body: JSON.stringify({ fromMonth, toMonth, action }),
+    });
+  },
+
+  async getHolidaySchedule(): Promise<HolidaySchedule> {
+    return fetchApi<HolidaySchedule>('/timetable/holiday');
+  },
+
+  async updateHolidaySchedule(entries: HolidaySchedule['entries']): Promise<HolidaySchedule> {
+    return fetchApi<HolidaySchedule>('/timetable/holiday', {
+      method: 'POST',
+      body: JSON.stringify({ entries }),
+    });
+  },
+
+  async getHolidayOverride(date: string): Promise<HolidayOverride> {
+    return fetchApi<HolidayOverride>(`/timetable/holiday-override?date=${encodeURIComponent(date)}`);
+  },
+
+  async setHolidayOverride(date: string, useHolidaySchedule: boolean): Promise<HolidayOverride> {
+    return fetchApi<HolidayOverride>('/timetable/holiday-override', {
+      method: 'POST',
+      body: JSON.stringify({ date, useHolidaySchedule }),
+    });
+  },
+
+  // Tasks
+  async getTasks(): Promise<Task[]> {
+    return fetchApi<Task[]>('/tasks');
+  },
+
+  async createTask(task: Omit<Task, 'id' | 'userId' | 'createdAt'>): Promise<Task> {
+    return fetchApi<Task>('/tasks', {
+      method: 'POST',
+      body: JSON.stringify(task),
+    });
+  },
+
+  async updateTask(id: string, updates: Partial<Task>): Promise<Task> {
+    return fetchApi<Task>(`/tasks/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async updateTaskStatus(id: string, status: Task['status']): Promise<Task> {
+    return fetchApi<Task>(`/tasks/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+  },
+
+  async deleteTask(id: string): Promise<{ success: boolean }> {
+    return fetchApi<{ success: boolean }>(`/tasks/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Time Tracking & Timer
+  async getTimeRecords(): Promise<TimeRecord[]> {
+    return fetchApi<TimeRecord[]>('/time-records');
+  },
+
+  async addTimeRecord(record: {
+    title: string;
+    taskId?: string;
+    timetableEntryId?: string;
+    categoryId: string;
+    plannedMinutes: number;
+    actualMinutes: number;
+    startTime?: string;
+    endTime?: string;
+    date?: string;
+    notes?: string;
+  }): Promise<TimeRecord> {
+    return fetchApi<TimeRecord>('/time-records', {
+      method: 'POST',
+      body: JSON.stringify(record),
+    });
+  },
+
+  async createManualTimeRecord(record: {
+    title: string;
+    date: string;
+    actualMinutes: number;
+    plannedMinutes: number;
+    categoryId: string;
+    notes?: string;
+  }): Promise<TimeRecord> {
+    return this.addTimeRecord(record);
+  },
+
+  async deleteTimeRecord(id: string): Promise<{ success: boolean }> {
+    return fetchApi<{ success: boolean }>(`/time-records/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getActiveTimer(): Promise<{ active: ActiveTimer | null }> {
+    return fetchApi<{ active: ActiveTimer | null }>('/timer/active');
+  },
+
+  async startTimer(payload: {
+    title: string;
+    taskId?: string;
+    timetableEntryId?: string;
+    categoryId?: string;
+    plannedMinutes: number;
+  }): Promise<ActiveTimer> {
+    return fetchApi<ActiveTimer>('/timer/start', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async stopTimer(notes?: string): Promise<TimeRecord> {
+    return fetchApi<TimeRecord>('/timer/stop', {
+      method: 'POST',
+      body: JSON.stringify({ notes }),
+    });
+  },
+
+  // Roadmaps
+  async getRoadmaps(): Promise<Roadmap[]> {
+    return fetchApi<Roadmap[]>('/roadmaps');
+  },
+
+  async getMonthlyRoadmapSelections(): Promise<Record<string, string>> {
+    return fetchApi<Record<string, string>>('/roadmaps/monthly-selections');
+  },
+
+  async setMonthlyRoadmapSelection(month: string, roadmapId: string): Promise<{ success: boolean; month: string; roadmapId: string }> {
+    return fetchApi<{ success: boolean; month: string; roadmapId: string }>('/roadmaps/monthly-selections', {
+      method: 'POST',
+      body: JSON.stringify({ month, roadmapId }),
+    });
+  },
+
+  async rolloverRoadmapMonth(fromMonth: string, toMonth?: string): Promise<{ success: boolean; movedCount: number; fromMonth: string; toMonth: string }> {
+    return fetchApi<{ success: boolean; movedCount: number; fromMonth: string; toMonth: string }>('/roadmaps/rollover-month', {
+      method: 'POST',
+      body: JSON.stringify({ fromMonth, toMonth }),
+    });
+  },
+
+  async createRoadmap(title: string, description?: string, learningAreaId?: string, month?: string): Promise<Roadmap> {
+    return fetchApi<Roadmap>('/roadmaps', {
+      method: 'POST',
+      body: JSON.stringify({ title, description, learningAreaId, month }),
+    });
+  },
+
+  async updateRoadmap(id: string, updates: Partial<Roadmap>): Promise<Roadmap> {
+    return fetchApi<Roadmap>(`/roadmaps/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async deleteRoadmap(id: string): Promise<{ success: boolean }> {
+    return fetchApi<{ success: boolean }>(`/roadmaps/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async addRoadmapTopic(roadmapId: string, title: string, month: string): Promise<RoadmapTopic> {
+    return fetchApi<RoadmapTopic>(`/roadmaps/${roadmapId}/topics`, {
+      method: 'POST',
+      body: JSON.stringify({ title, month }),
+    });
+  },
+
+  async updateRoadmapTopic(topicId: string, updates: Partial<RoadmapTopic>): Promise<RoadmapTopic> {
+    return fetchApi<RoadmapTopic>(`/roadmaps/topics/${topicId}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async deleteRoadmapTopic(topicId: string): Promise<{ success: boolean }> {
+    return fetchApi<{ success: boolean }>(`/roadmaps/topics/${topicId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Learning Areas
+  async getLearningAreas(): Promise<LearningArea[]> {
+    return fetchApi<LearningArea[]>('/learning');
+  },
+
+  async createLearningArea(area: {
+    title: string;
+    description?: string;
+    categoryId?: string;
+    goal?: string;
+    type?: LearningType;
+    targetCompletionDate?: string;
+    totalHoursSpent?: number;
+  }): Promise<LearningArea> {
+    return fetchApi<LearningArea>('/learning', {
+      method: 'POST',
+      body: JSON.stringify(area),
+    });
+  },
+
+  async updateLearningArea(id: string, updates: Partial<LearningArea>): Promise<LearningArea> {
+    return fetchApi<LearningArea>(`/learning/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async deleteLearningArea(id: string): Promise<{ success: boolean }> {
+    return fetchApi<{ success: boolean }>(`/learning/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Learning Items (curriculum / courses) - a UI-friendly view over Learning
+  // Areas. Every field below is now a real, persisted backend value - no
+  // fabricated fallbacks, and updates are forwarded rather than dropped.
+  async getLearningItems(): Promise<LearningItem[]> {
+    const areas = await this.getLearningAreas();
+    return areas.map(a => ({
+      id: a.id,
+      userId: a.userId,
+      title: a.title,
+      type: a.type,
+      status: a.status === 'completed' ? 'completed' : 'in_progress',
+      targetCompletionDate: a.targetCompletionDate,
+      progressPercentage: a.progressPercentage,
+      totalHoursSpent: a.totalHoursSpent,
+      notes: a.description,
+      createdAt: a.createdAt,
+    }));
+  },
+
+  async createLearningItem(item: Omit<LearningItem, 'id' | 'userId' | 'createdAt'>): Promise<LearningItem> {
+    const created = await this.createLearningArea({
+      title: item.title,
+      description: item.notes,
+      type: item.type,
+      targetCompletionDate: item.targetCompletionDate,
+      totalHoursSpent: item.totalHoursSpent,
+    });
+    return {
+      id: created.id,
+      userId: created.userId,
+      title: created.title,
+      type: created.type,
+      status: created.status === 'completed' ? 'completed' : 'in_progress',
+      targetCompletionDate: created.targetCompletionDate,
+      progressPercentage: created.progressPercentage,
+      totalHoursSpent: created.totalHoursSpent,
+      notes: created.description,
+      createdAt: created.createdAt,
+    };
+  },
+
+  async updateLearningItem(id: string, updates: Partial<LearningItem>): Promise<LearningItem> {
+    const updated = await this.updateLearningArea(id, {
+      title: updates.title,
+      description: updates.notes,
+      status: updates.status === undefined ? undefined : updates.status === 'completed' ? 'completed' : 'active',
+      type: updates.type,
+      targetCompletionDate: updates.targetCompletionDate,
+      progressPercentage: updates.progressPercentage,
+      totalHoursSpent: updates.totalHoursSpent,
+    });
+    return {
+      id: updated.id,
+      userId: updated.userId,
+      title: updated.title,
+      type: updated.type,
+      status: updated.status === 'completed' ? 'completed' : 'in_progress',
+      targetCompletionDate: updated.targetCompletionDate,
+      progressPercentage: updated.progressPercentage,
+      totalHoursSpent: updated.totalHoursSpent,
+      notes: updated.description,
+      createdAt: updated.createdAt,
+    };
+  },
+
+  async deleteLearningItem(id: string): Promise<{ success: boolean }> {
+    return this.deleteLearningArea(id);
+  },
+
+  // Dashboard & Analytics
+  async getDashboard(date?: string): Promise<DashboardData> {
+    const q = date ? `?date=${encodeURIComponent(date)}` : '';
+    return fetchApi<DashboardData>(`/dashboard${q}`);
+  },
+
+  async getAnalytics(timeframe: 'today' | 'week' | 'month'): Promise<ProductivityAnalytics> {
+    if (timeframe === 'week') {
+      const weekly = await this.getWeeklyAnalytics();
+      return assembleAnalytics(timeframe, {
+        completedTasks: weekly.tasksCompleted,
+        totalTasks: weekly.totalTasks,
+        totalPlannedMinutes: weekly.plannedMinutes,
+        totalActualMinutes: weekly.actualMinutes,
+        mostProductiveDay: weekly.mostProductiveDay,
+        consistencyScore: weekly.consistencyScore,
+        dailyComparison: weekly.dailyData.map(d => ({
+          dayName: d.day,
+          date: d.date,
+          plannedMinutes: d.plannedMinutes,
+          actualMinutes: d.actualMinutes,
+          isProductive: d.isProductive,
+        })),
+        categories: weekly.categoryDistribution,
+      });
+    }
+
+    if (timeframe === 'month') {
+      const monthly = await this.getMonthlyAnalytics();
+      return assembleAnalytics(timeframe, {
+        completedTasks: monthly.completedTasks,
+        totalTasks: monthly.totalTasks,
+        totalPlannedMinutes: monthly.plannedMinutes,
+        totalActualMinutes: monthly.actualMinutes,
+        mostProductiveDay: monthly.mostProductiveDay,
+        consistencyScore: monthly.consistencyScore,
+        dailyComparison: monthly.trendDays.map(d => ({
+          dayName: d.date.slice(8),
+          date: d.date,
+          plannedMinutes: d.plannedMinutes,
+          actualMinutes: d.actualMinutes,
+          isProductive: d.actualMinutes > 0,
+        })),
+        categories: monthly.timeByCategory.map(c => ({
+          name: c.name,
+          color: c.color,
+          minutes: c.minutes,
+        })),
+      });
+    }
+
+    const daily = await this.getDailyAnalytics();
+    const weekday = daily.date
+      ? new Date(daily.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })
+      : daily.date;
+    return assembleAnalytics(timeframe, {
+      completedTasks: daily.tasksCompleted,
+      totalTasks: daily.totalTasks,
+      totalPlannedMinutes: daily.plannedMinutes,
+      totalActualMinutes: daily.actualMinutes,
+      mostProductiveDay: daily.mostProductiveDay,
+      consistencyScore: daily.consistencyScore,
+      dailyComparison: [{
+        dayName: weekday,
+        date: daily.date,
+        plannedMinutes: daily.plannedMinutes,
+        actualMinutes: daily.actualMinutes,
+        isProductive: daily.actualMinutes > 0,
+      }],
+      categories: daily.categoryDistribution,
+    });
+  },
+
+  async getDailyAnalytics(date?: string): Promise<DailyAnalytics> {
+    const q = date ? `?date=${encodeURIComponent(date)}` : '';
+    return fetchApi<DailyAnalytics>(`/analytics/daily${q}`);
+  },
+
+  async getWeeklyAnalytics(endDate?: string): Promise<WeeklyAnalytics> {
+    const q = endDate ? `?endDate=${encodeURIComponent(endDate)}` : '';
+    return fetchApi<WeeklyAnalytics>(`/analytics/weekly${q}`);
+  },
+
+  async getMonthlyAnalytics(month?: string): Promise<MonthlyAnalytics> {
+    const q = month ? `?month=${encodeURIComponent(month)}` : '';
+    return fetchApi<MonthlyAnalytics>(`/analytics/monthly${q}`);
+  },
+
+  // Data & Danger Zone
+  async exportData(): Promise<void> {
+    const token = authStorage.getToken();
+    const res = await fetch(apiUrl('/api/data/export'), {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!res.ok) throw new Error('Failed to export data');
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `timeflow_data_export_${new Date().toISOString().split('T')[0]}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.URL.revokeObjectURL(url);
+  },
+
+  async resetAllData(): Promise<{ success: boolean; message: string }> {
+    return fetchApi<{ success: boolean; message: string }>('/data/reset', {
+      method: 'POST',
+    });
+  },
+
+  async deleteAccount(): Promise<{ success: boolean; message: string }> {
+    return fetchApi<{ success: boolean; message: string }>('/data/account', {
+      method: 'DELETE',
+    });
+  },
+};

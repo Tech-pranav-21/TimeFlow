@@ -1,0 +1,92 @@
+package com.timeflow.insights;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.time.LocalDate;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class AnalyticsCalculatorTest {
+    @Test
+    void emptyDataIsZeroAndNoWeekday() {
+        assertEquals(0, AnalyticsCalculator.hours(0));
+        assertEquals(0, AnalyticsCalculator.completionPercentage(0, 0));
+        assertEquals(0, AnalyticsCalculator.plannedVsActualRatio(0, 0));
+        assertEquals(0, AnalyticsCalculator.consistencyScore(0, 7));
+        assertFalse(AnalyticsCalculator.isProductive(0));
+        assertNull(AnalyticsCalculator.mostProductiveDay(List.of()));
+        assertNull(AnalyticsCalculator.mostProductiveDay(List.of(
+                new AnalyticsCalculator.DayActual(LocalDate.of(2026, 9, 14), 0),
+                new AnalyticsCalculator.DayActual(LocalDate.of(2026, 9, 15), 0)
+        )));
+    }
+
+    @Test
+    void oneCompletedTaskDoesNotCountAsActualTime() {
+        assertEquals(0, AnalyticsCalculator.hours(0));
+        assertEquals(100, AnalyticsCalculator.completionPercentage(1, 1));
+        assertFalse(AnalyticsCalculator.isProductive(0));
+    }
+
+    @Test
+    void multipleCompletedTasksUseRealCounts() {
+        assertEquals(50, AnalyticsCalculator.completionPercentage(1, 2));
+        assertEquals(100, AnalyticsCalculator.completionPercentage(3, 3));
+    }
+
+    @Test
+    void actualMinutesConvertToHoursWithoutInventingPlanned() {
+        assertEquals(1.5, AnalyticsCalculator.hours(90));
+        assertEquals(1.0, AnalyticsCalculator.hours(60));
+        assertEquals(50, AnalyticsCalculator.plannedVsActualRatio(30, 60));
+        assertEquals(0, AnalyticsCalculator.plannedVsActualRatio(90, 0));
+    }
+
+    @Test
+    void scheduledTimetableMinutesStaySeparateFromActual() {
+        int planned = 120;
+        int actual = 45;
+        assertEquals(2.0, AnalyticsCalculator.hours(planned));
+        assertEquals(0.8, AnalyticsCalculator.hours(actual));
+        assertEquals(37, AnalyticsCalculator.plannedVsActualRatio(actual, planned));
+    }
+
+    @Test
+    void mostProductiveDayUsesHighestActualMinutes() {
+        var mon = new AnalyticsCalculator.DayActual(LocalDate.of(2026, 9, 14), 30);
+        var tue = new AnalyticsCalculator.DayActual(LocalDate.of(2026, 9, 15), 90);
+        var wed = new AnalyticsCalculator.DayActual(LocalDate.of(2026, 9, 16), 60);
+        var best = AnalyticsCalculator.mostProductiveDay(List.of(mon, tue, wed));
+        assertEquals(LocalDate.of(2026, 9, 15), best.date());
+        assertEquals("Tuesday", best.fullDayName());
+        assertEquals(90, best.actualMinutes());
+    }
+
+    @Test
+    void tiedProductiveDaysPickEarlierDate() {
+        var mon = new AnalyticsCalculator.DayActual(LocalDate.of(2026, 9, 14), 60);
+        var wed = new AnalyticsCalculator.DayActual(LocalDate.of(2026, 9, 16), 60);
+        var best = AnalyticsCalculator.mostProductiveDay(List.of(wed, mon));
+        assertEquals(LocalDate.of(2026, 9, 14), best.date());
+        assertEquals("Monday", best.fullDayName());
+    }
+
+    @Test
+    void missingOptionalActualIsNotProductive() {
+        assertFalse(AnalyticsCalculator.isProductive(0));
+        assertEquals(0, AnalyticsCalculator.consistencyScore(0, 1));
+    }
+
+    @Test
+    void consistencyIsShareOfDaysWithLoggedTime() {
+        assertEquals(0, AnalyticsCalculator.consistencyScore(0, 7));
+        assertEquals(14, AnalyticsCalculator.consistencyScore(1, 7));
+        assertEquals(100, AnalyticsCalculator.consistencyScore(7, 7));
+        assertEquals(0, AnalyticsCalculator.consistencyScore(3, 0));
+    }
+
+    @Test
+    void noFakeTuesdayWhenThereIsNoData() {
+        assertNull(AnalyticsCalculator.mostProductiveDay(List.of()));
+    }
+}

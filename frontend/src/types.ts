@@ -1,0 +1,425 @@
+export type Priority = 'low' | 'medium' | 'high' | 'urgent';
+export type TaskStatus = 'pending' | 'in_progress' | 'completed';
+export type DayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6; // 0 = Sunday, 1 = Monday, ... 6 = Saturday
+
+export interface User {
+  id: string;
+  email: string;
+  username: string;
+  createdAt: string;
+  // TIMEFLOW-FIX-30 Stage 3 (Public Demo Mode). Present on every user object now (isDemo is
+  // always a boolean), but demoExpiresAt is only ever set for a demo session - optional so
+  // existing code that builds/mocks a User without these fields keeps compiling.
+  isDemo?: boolean;
+  demoExpiresAt?: string;
+}
+
+export interface UserProfile {
+  userId: string;
+  fullName: string;
+  username: string;
+  email: string;
+  position: string;
+  role?: 'student' | 'office_worker' | 'professional' | 'freelancer' | 'general';
+  mainGoal: string;
+  typicalDayStartTime: string; // e.g. "08:00"
+  typicalDayEndTime: string;   // e.g. "22:00"
+  dailyProductivityGoalHours: number; // e.g. 6
+  weeklyTargetHours?: number;
+  workStyle?: string;
+  primaryGoals?: string[];
+  avatarUrl?: string;
+  updatedAt: string;
+}
+
+export interface UserSettings {
+  userId: string;
+  timetableReminders: boolean;
+  taskReminders: boolean;
+  deadlineReminders: boolean;
+  incompleteReminders: boolean;
+  reminderTimingMinutes: number; // 5, 10, 15, 30
+  deadlineReminderTiming: string; // "1 hour before", "1 day before", "2 days before"
+  timeFormat: '12h' | '24h';
+  firstDayOfWeek: 'monday' | 'sunday';
+  askBeforeApplyingHolidaySchedule: boolean;
+  theme: 'light' | 'dark' | 'system';
+  defaultWorkDurationMinutes?: number;
+  notificationsEnabled?: boolean;
+  workingDays?: number[];
+  holidayDates?: string[];
+  // The application's configured timezone (IANA id, e.g. "Asia/Kolkata"),
+  // authoritative for "today" - see TimeFlowContext's `appTimezone` and
+  // lib/appDate.ts. Read-only: never sent in PUT /settings.
+  appTimezone: string;
+}
+
+export interface Category {
+  id: string;
+  userId: string;
+  name: string;
+  color: string;
+  icon?: string;
+  createdAt: string;
+}
+
+export interface TimetablePatternItem {
+  id: string;
+  dayOfWeek: DayOfWeek; // 0 to 6
+  title: string;
+  startTime: string; // "09:00"
+  endTime: string;   // "17:00"
+  categoryId?: string; // absent from the API response when the item has no category (e.g. its category was deleted)
+  description?: string;
+}
+
+export interface TimetableEntry {
+  id: string;
+  dayOfWeek: DayOfWeek; // 0 to 6
+  date?: string; // "YYYY-MM-DD" specific date in month
+  title: string;
+  startTime: string; // "09:00"
+  endTime: string;   // "17:00"
+  categoryId?: string; // absent from the API response when the entry has no category (e.g. its category was deleted)
+  description?: string;
+  isOverride?: boolean;
+}
+
+export interface Timetable {
+  id: string;
+  userId: string;
+  month: string; // "YYYY-MM" e.g. "2026-09"
+  type: 'normal' | 'holiday';
+  entries: TimetableEntry[];
+  initialSetupCompleted?: boolean;
+  overriddenDates?: string[]; // list of "YYYY-MM-DD" dates that have custom date overrides
+  weekdayPatterns?: Record<number, TimetablePatternItem[]>; // 0 to 6
+  updatedAt: string;
+}
+
+export interface AvailableTimeSlots {
+  date: string;
+  occupiedSlots: {
+    title: string;
+    startTime: string;
+    endTime: string;
+    type: 'timetable' | 'task';
+    categoryId?: string;
+  }[];
+  freeSlots: {
+    startTime: string;
+    endTime: string;
+    durationMinutes: number;
+    label: string;
+  }[];
+  totalOccupiedMinutes: number;
+  totalFreeMinutes: number;
+}
+
+export interface HolidaySchedule {
+  id: string;
+  userId: string;
+  title: string;
+  entries: {
+    id: string;
+    title: string;
+    startTime: string;
+    endTime: string;
+    categoryId?: string; // absent from the API response when the entry has no category (e.g. its category was deleted)
+    description?: string;
+  }[];
+  updatedAt: string;
+}
+
+export interface HolidayOverride {
+  date: string; // "YYYY-MM-DD"
+  useHolidaySchedule: boolean;
+  promptAnswered: boolean;
+}
+
+export interface Task {
+  id: string;
+  userId: string;
+  title: string;
+  description?: string;
+  date: string; // "YYYY-MM-DD"
+  time?: string; // "HH:mm"
+  priority: Priority;
+  categoryId?: string; // absent from the API response when the task has no category (e.g. its category was deleted)
+  estimatedTimeMinutes: number;
+  deadline?: string; // "YYYY-MM-DD" or "YYYY-MM-DD HH:mm"
+  status: TaskStatus;
+  completedAt?: string;
+  roadmapTopicId?: string;
+  learningAreaId?: string;
+  createdAt: string;
+}
+
+export interface TimeRecord {
+  id: string;
+  userId: string;
+  title: string;
+  taskId?: string;
+  timetableEntryId?: string;
+  categoryId?: string; // absent from the API response when the record has no category (e.g. its category was deleted)
+  plannedMinutes: number;
+  actualMinutes: number;
+  startTime: string; // ISO string
+  endTime: string;   // ISO string
+  date: string;      // "YYYY-MM-DD"
+  notes?: string;
+  createdAt: string;
+}
+
+export interface ActiveTimer {
+  id: string;
+  title: string;
+  taskId?: string;
+  timetableEntryId?: string;
+  categoryId?: string; // absent from the API response when the timer has no category (e.g. its category was deleted)
+  plannedMinutes: number;
+  startTime: string; // ISO string
+}
+
+export type TopicStatus = 'pending' | 'in_progress' | 'completed';
+
+export interface RoadmapTopic {
+  id: string;
+  roadmapId: string;
+  userId: string;
+  title: string;
+  month: string; // "YYYY-MM"
+  status: TopicStatus;
+  completedAt?: string;
+  originalMonth: string; // Tracking shifts across months
+  orderIndex: number;
+  notes?: string;
+  estimatedHours?: number;
+  actualHoursSpent?: number;
+  progressPercentage?: number;
+  transferredFromMonth?: string;
+  categoryId?: string;
+}
+
+export interface Roadmap {
+  id: string;
+  userId: string;
+  title: string;
+  description?: string;
+  learningAreaId?: string;
+  month?: string;
+  topics: RoadmapTopic[];
+  createdAt: string;
+}
+
+export interface LearningArea {
+  id: string;
+  userId: string;
+  title: string;
+  description?: string;
+  categoryId?: string;
+  goal?: string;
+  status: 'active' | 'completed' | 'paused';
+  type: LearningType;
+  targetCompletionDate?: string;
+  progressPercentage: number;
+  totalHoursSpent?: number;
+  createdAt: string;
+}
+
+export interface ReminderNotification {
+  id: string;
+  type: 'timetable' | 'task' | 'deadline' | 'incomplete';
+  title: string;
+  message: string;
+  time: string;
+  isRead: boolean;
+}
+
+export interface DashboardData {
+  currentDate: string; // "YYYY-MM-DD"
+  currentTime: string; // "HH:mm"
+  currentActivity: {
+    type: 'timetable' | 'task' | 'free';
+    title: string;
+    timeRange: string;
+    category?: Category;
+    isHolidaySchedule?: boolean;
+    remainingMinutes?: number;
+  } | null;
+  todaySchedule: (TimetableEntry & { category?: Category })[];
+  isHolidayToday: boolean;
+  holidayPromptNeededForTomorrow?: {
+    date: string;
+    alreadyAnswered: boolean;
+  } | null;
+  monthRolloverPromptNeeded?: {
+    currentMonth: string;
+    nextMonth: string;
+  } | null;
+  todayTasks: Task[];
+  completedTasksCount: number;
+  totalTasksCount: number;
+  completionPercentage: number; // dynamic: completed / total * 100
+  plannedTimeMinutes: number;
+  actualTimeMinutes: number;
+  plannedVsActualRatio: number;
+  timeSpentByCategory: {
+    category: Category;
+    minutes: number;
+  }[];
+  weeklyProductivity: {
+    dayName: string;
+    date: string;
+    productiveHours: number;
+    tasksCompleted: number;
+    isProductive: boolean;
+  }[];
+  monthlyProductivity: {
+    month: string;
+    totalHours: number;
+    completedTasks: number;
+    completionPercentage: number;
+  };
+  roadmapProgress: {
+    roadmapTitle: string;
+    totalTopics: number;
+    completedTopics: number;
+    percentage: number;
+  }[];
+  consistency: {
+    productiveDaysThisWeek: number;
+    totalDaysTracked: number;
+    currentStreak: number;
+    days: {
+      dayName: string;
+      date: string;
+      isProductive: boolean;
+    }[];
+  };
+}
+
+export interface DailyAnalytics {
+  date: string;
+  timeSpentMinutes: number;
+  tasksCompleted: number;
+  totalTasks: number;
+  completionPercentage: number;
+  plannedMinutes: number;
+  actualMinutes: number;
+  mostProductiveDay?: string;
+  consistencyScore: number;
+  categoryDistribution: {
+    name: string;
+    color: string;
+    minutes: number;
+  }[];
+}
+
+export interface WeeklyAnalytics {
+  weekLabel: string;
+  totalHours: number;
+  tasksCompleted: number;
+  totalTasks: number;
+  plannedMinutes: number;
+  actualMinutes: number;
+  plannedHours: number;
+  actualHours: number;
+  scheduleCompletionRate: number;
+  productiveDaysCount: number;
+  consistencyScore: number;
+  mostProductiveDay?: string;
+  categoryDistribution: {
+    name: string;
+    color: string;
+    minutes: number;
+  }[];
+  dailyData: {
+    day: string;
+    date: string;
+    plannedMinutes: number;
+    actualMinutes: number;
+    plannedHours: number;
+    actualHours: number;
+    tasksDone: number;
+    isProductive: boolean;
+  }[];
+}
+
+export interface MonthlyAnalytics {
+  month: string;
+  totalProductiveHours: number;
+  completedTasks: number;
+  totalTasks: number;
+  completionPercentage: number;
+  timeByCategory: {
+    name: string;
+    color: string;
+    hours: number;
+    minutes: number;
+  }[];
+  trendDays: {
+    date: string;
+    hours: number;
+    plannedHours: number;
+    plannedMinutes: number;
+    actualMinutes: number;
+    tasksDone: number;
+  }[];
+  mostProductiveDays: {
+    date: string;
+    dayName: string;
+    hours: number;
+    actualMinutes?: number;
+  }[];
+  mostProductiveDay?: string;
+  plannedMinutes: number;
+  actualMinutes: number;
+  plannedHours: number;
+  actualHours: number;
+  consistencyScore: number;
+  scheduleFollowingPerformance: number;
+}
+
+export type LearningType = 'course' | 'certification' | 'project' | 'skill' | 'book';
+
+export interface LearningItem {
+  id: string;
+  userId: string;
+  title: string;
+  type: LearningType;
+  status: 'planned' | 'in_progress' | 'completed';
+  targetCompletionDate?: string;
+  progressPercentage: number;
+  totalHoursSpent?: number;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface ProductivityAnalytics {
+  timeframe: 'today' | 'week' | 'month';
+  summary: {
+    taskCompletionRate: number;
+    completedTasks: number;
+    totalTasks: number;
+    totalPlannedMinutes: number;
+    totalActualMinutes: number;
+    plannedVsActualRatio: number;
+    mostProductiveDay?: string;
+    consistencyScore: number;
+  };
+  dailyComparison: {
+    dayName: string;
+    date: string;
+    plannedMinutes: number;
+    actualMinutes: number;
+    isProductive: boolean;
+  }[];
+  categoryDistribution: {
+    categoryName: string;
+    minutes: number;
+    percentage: number;
+    color: string;
+  }[];
+  insights: string[];
+}

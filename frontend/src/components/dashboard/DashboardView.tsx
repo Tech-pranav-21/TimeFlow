@@ -1,0 +1,728 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  CheckCircle2,
+  Circle,
+  Calendar,
+  ArrowRight,
+  Play,
+  Palmtree,
+  CheckSquare,
+  Clock,
+  Plus,
+  BarChart3,
+  Check,
+  ChevronRight,
+} from 'lucide-react';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+} from 'recharts';
+import { api } from '../../api.js';
+import { useAuth } from '../../context/AuthContext.js';
+import { useTimeFlow } from '../../context/TimeFlowContext.js';
+import { appLiveTimeStr } from '../../lib/appDate.js';
+import { formatTimeOfDay, formatTimeRange } from '../../lib/userPreferences.js';
+import type { DashboardData, Task } from '../../types.js';
+import { MonthRolloverModal } from '../modals/MonthRolloverModal.js';
+import { HolidayPromptModal } from '../modals/HolidayPromptModal.js';
+import {
+  Badge,
+  Button,
+  CategoryChip,
+  Card,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  LoadingState,
+  PageHeader,
+  PriorityBadge,
+  cn,
+} from '../ui/index.js';
+
+export function isFirstUseDashboard(data: DashboardData): boolean {
+  return (
+    data.totalTasksCount === 0 &&
+    data.todaySchedule.length === 0 &&
+    data.plannedTimeMinutes === 0 &&
+    data.actualTimeMinutes === 0
+  );
+}
+
+/** "2026-10-16" -> "October 16, 2026" */
+function formattedLongDate(isoDate: string): string {
+  const d = new Date(`${isoDate}T12:00:00`);
+  return Number.isNaN(d.getTime())
+    ? isoDate
+    : d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+}
+
+function getTimeOfDayGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'morning';
+  if (hour < 17) return 'afternoon';
+  return 'evening';
+}
+
+/** Returns elapsed percent for a scheduled focus block when its range is available. */
+function getFocusProgress(timeRange: string, remainingMinutes?: number): number {
+  if (remainingMinutes === undefined) return 0;
+  const times = [...timeRange.matchAll(/(\d{1,2}):(\d{2})\s*(am|pm)?/gi)].slice(0, 2);
+  if (times.length < 2) return 0;
+  const toMinutes = (match: RegExpMatchArray) => {
+    let hour = Number(match[1]);
+    const minute = Number(match[2]);
+    const period = match[3]?.toLowerCase();
+    if (period === 'pm' && hour !== 12) hour += 12;
+    if (period === 'am' && hour === 12) hour = 0;
+    return hour * 60 + minute;
+  };
+  const start = toMinutes(times[0]);
+  let end = toMinutes(times[1]);
+  if (end <= start) end += 24 * 60;
+  return Math.max(0, Math.min(100, Math.round((1 - remainingMinutes / (end - start)) * 100)));
+}
+
+export const DashboardView: React.FC = () => {
+  const { user } = useAuth();
+  const {
+    setActiveTab,
+    startTimer,
+    setIsAddTaskOpen,
+    setIsAddActivityOpen,
+    showToast,
+    appTimezone,
+    timeFormat,
+    profile,
+  } = useTimeFlow();
+
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [currentTimeStr, setCurrentTimeStr] = useState('');
+
+  // Modals for prompt transitions
+  const [showRolloverModal, setShowRolloverModal] = useState(false);
+  const [showHolidayModal, setShowHolidayModal] = useState(false);
+
+  const loadDashboard = useCallback(async () => {
+    try {
+      const res = await api.getDashboard();
+      setData(res);
+      if (res.monthRolloverPromptNeeded) {
+        setShowRolloverModal(true);
+      }
+      if (res.holidayPromptNeededForTomorrow && !res.holidayPromptNeededForTomorrow.alreadyAnswered) {
+        setShowHolidayModal(true);
+      }
+    } catch (e: any) {
+      console.error('Failed to load dashboard:', e);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDashboard();
+
+    const handleRefresh = () => {
+      loadDashboard();
+    };
+    window.addEventListener('timeflow_timetable_updated', handleRefresh);
+    window.addEventListener('timeflow_task_updated', handleRefresh);
+    window.addEventListener('timeflow_record_updated', handleRefresh);
+
+    return () => {
+      window.removeEventListener('timeflow_timetable_updated', handleRefresh);
+      window.removeEventListener('timeflow_task_updated', handleRefresh);
+      window.removeEventListener('timeflow_record_updated', handleRefresh);
+    };
+  }, [loadDashboard]);
+
+  // Live clock update in application configured timezone
+  useEffect(() => {
+    const updateTime = () => {
+      setCurrentTimeStr(appLiveTimeStr(appTimezone, new Date(), [], timeFormat));
+    };
+    updateTime();
+    const interval = setInterval(updateTime, 1000);
+
+    return () => {
+      clearInterval(interval);
+    };
+  }, [appTimezone, timeFormat]);
+
+  const handleTaskToggle = async (task: Task) => {
+    const newStatus = task.status === 'completed' ? 'pending' : 'completed';
+    try {
+      await api.updateTaskStatus(task.id, newStatus);
+      showToast(
+        newStatus === 'completed' ? `Completed "${task.title}"!` : `Marked "${task.title}" as pending.`,
+        'success'
+      );
+      window.dispatchEvent(new CustomEvent('timeflow_task_updated'));
+      loadDashboard();
+    } catch (e: any) {
+      showToast(e.message || 'Failed to update task', 'error');
+    }
+  };
+
+  const handleStartTaskTimer = (task: Task) => {
+    startTimer({
+      title: task.title,
+      taskId: task.id,
+      categoryId: task.categoryId,
+      plannedMinutes: task.estimatedTimeMinutes || 30,
+    });
+  };
+
+  // Dynamically compute hourly intervals for productivity chart based on today's actual schedule & tracking
+  const chartData = useMemo(() => {
+    if (!data) return [];
+    const buckets = [
+      { label: '6AM', start: 6 * 60, end: 9 * 60 },
+      { label: '9AM', start: 9 * 60, end: 12 * 60 },
+      { label: '12PM', start: 12 * 60, end: 15 * 60 },
+      { label: '3PM', start: 15 * 60, end: 18 * 60 },
+      { label: '6PM', start: 18 * 60, end: 21 * 60 },
+      { label: '9PM', start: 21 * 60, end: 24 * 60 },
+    ];
+
+    const plannedPerBucket = [0, 0, 0, 0, 0, 0];
+    for (const item of data.todaySchedule) {
+      if (!item.startTime || !item.endTime) continue;
+      const [sh, sm] = item.startTime.split(':').map(Number);
+      const [eh, em] = item.endTime.split(':').map(Number);
+      const startMin = (sh || 0) * 60 + (sm || 0);
+      const endMin = (eh || 0) * 60 + (em || 0);
+
+      buckets.forEach((b, idx) => {
+        const overlap = Math.max(0, Math.min(endMin, b.end) - Math.max(startMin, b.start));
+        plannedPerBucket[idx] += overlap / 60;
+      });
+    }
+
+    const totalPlannedHours = plannedPerBucket.reduce((sum, v) => sum + v, 0);
+    const actualHoursTotal = data.actualTimeMinutes / 60;
+
+    return buckets.map((b, idx) => {
+      const planned = Number(plannedPerBucket[idx].toFixed(1));
+      let actual = 0;
+      if (actualHoursTotal > 0) {
+        if (totalPlannedHours > 0) {
+          actual = Number(((plannedPerBucket[idx] / totalPlannedHours) * actualHoursTotal).toFixed(1));
+        } else {
+          // If no planned schedule, distribute evenly across active buckets
+          actual = Number((actualHoursTotal / buckets.length).toFixed(1));
+        }
+      }
+      return {
+        name: b.label,
+        Planned: planned,
+        Actual: actual,
+      };
+    });
+  }, [data]);
+
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Dashboard" description="Your day at a glance." />
+        <LoadingState skeleton label="Loading your dashboard…" />
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Dashboard" description="Your day at a glance." />
+        <ErrorState
+          title="We couldn't load your dashboard"
+          description="Check your connection and try again."
+          onRetry={() => {
+            setLoading(true);
+            loadDashboard();
+          }}
+        />
+      </div>
+    );
+  }
+
+  const plannedHours = Math.floor(data.plannedTimeMinutes / 60);
+  const plannedMins = data.plannedTimeMinutes % 60;
+  const actualHours = Math.floor(data.actualTimeMinutes / 60);
+  const actualMins = data.actualTimeMinutes % 60;
+
+  const focusScore = Math.min(
+    100,
+    Math.round(data.completionPercentage * 0.5 + data.plannedVsActualRatio * 0.5) || 75
+  );
+
+  const firstName =
+    profile?.fullName?.trim().split(' ')[0] || user?.username || 'Pranav';
+  const greeting = getTimeOfDayGreeting();
+  const focusProgress = data.currentActivity
+    ? getFocusProgress(data.currentActivity.timeRange, data.currentActivity.remainingMinutes)
+    : 0;
+
+  return (
+    <div className="space-y-5 pb-8">
+      {/* Modals for Business Rules */}
+      {showRolloverModal && data.monthRolloverPromptNeeded && (
+        <MonthRolloverModal
+          currentMonth={data.monthRolloverPromptNeeded.currentMonth}
+          nextMonth={data.monthRolloverPromptNeeded.nextMonth}
+          onClose={() => setShowRolloverModal(false)}
+          onResolved={() => {
+            setShowRolloverModal(false);
+            loadDashboard();
+          }}
+        />
+      )}
+
+      {showHolidayModal && data.holidayPromptNeededForTomorrow && (
+        <HolidayPromptModal
+          date={data.holidayPromptNeededForTomorrow.date}
+          onClose={() => setShowHolidayModal(false)}
+          onResolved={() => {
+            setShowHolidayModal(false);
+            loadDashboard();
+          }}
+        />
+      )}
+
+      {/* Top Greeting Header Row matching reference */}
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-ink">
+            Good {greeting}, {firstName} 👋
+          </h1>
+          <p className="mt-1 text-sm text-ink-muted">
+            Here&apos;s your progress and plan for today, {formattedLongDate(data.currentDate)}.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="md"
+            leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}
+            onClick={() => setIsAddTaskOpen(true)}
+            className="rounded-lg"
+          >
+            New task
+          </Button>
+          <Button
+            variant="secondary"
+            size="md"
+            leadingIcon={<Calendar aria-hidden="true" className="h-4 w-4" />}
+            onClick={() => setIsAddActivityOpen(true)}
+            className="rounded-lg"
+          >
+            Add schedule
+          </Button>
+        </div>
+      </div>
+
+      {data.isHolidayToday && (
+        <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm font-semibold text-amber-900">
+          <Palmtree className="h-4 w-4 text-amber-600" />
+          Holiday mode active for today. Your holiday schedule rules are applied.
+        </div>
+      )}
+
+      {/* 4 Stat Metric Cards in a single row matching reference */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {/* Card 1: Tasks today */}
+        <Card className="flex items-center gap-3 rounded-xl p-3.5 transition-all hover:shadow-card">
+          <span
+            aria-hidden="true"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-metric-tasks-bg text-metric-tasks"
+          >
+            <Check className="h-6 w-6 stroke-[2.5]" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-ink-muted">Tasks today</p>
+            <p className="mt-0.5 text-xl font-bold tracking-tight tabular-nums text-ink">
+              {data.completedTasksCount} / {data.totalTasksCount}
+            </p>
+            <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+              {data.completionPercentage}% completed
+            </p>
+          </div>
+        </Card>
+
+        {/* Card 2: Planned time */}
+        <Card className="flex items-center gap-3 rounded-xl p-3.5 transition-all hover:shadow-card">
+          <span
+            aria-hidden="true"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-metric-planned-bg text-metric-planned"
+          >
+            <Calendar className="h-6 w-6 stroke-[2.2]" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-ink-muted">Planned time</p>
+            <p className="mt-0.5 text-xl font-bold tracking-tight tabular-nums text-ink">
+              {plannedHours}h {plannedMins}m
+            </p>
+            <p className="text-xs font-medium text-ink-muted">Today&apos;s schedule</p>
+          </div>
+        </Card>
+
+        {/* Card 3: Actual time */}
+        <Card className="flex items-center gap-3 rounded-xl p-3.5 transition-all hover:shadow-card">
+          <span
+            aria-hidden="true"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-metric-actual-bg text-metric-actual"
+          >
+            <Clock className="h-6 w-6 stroke-[2.2]" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-ink-muted">Actual time</p>
+            <p className="mt-0.5 text-xl font-bold tracking-tight tabular-nums text-ink">
+              {actualHours}h {actualMins}m
+            </p>
+            <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
+              {data.plannedVsActualRatio}% of planned
+            </p>
+          </div>
+        </Card>
+
+        {/* Card 4: Focus score */}
+        <Card className="flex items-center gap-3 rounded-xl p-3.5 transition-all hover:shadow-card">
+          <span
+            aria-hidden="true"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-metric-focus-bg text-metric-focus"
+          >
+            <BarChart3 className="h-6 w-6 stroke-[2.2]" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-ink-muted">Focus score</p>
+            <p className="mt-0.5 text-xl font-bold tracking-tight tabular-nums text-ink">
+              {focusScore}%
+            </p>
+            <p className="text-xs font-medium text-cyan-600 dark:text-cyan-400">Good progress</p>
+          </div>
+        </Card>
+      </div>
+
+      {/* Middle Row: Current focus & Today's schedule */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {/* Left: Current Focus Card */}
+        <Card className="flex flex-col justify-between self-start rounded-xl p-4 lg:col-span-6">
+          <div>
+            <div className="flex items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-metric-current-bg text-metric-current"
+              >
+                <Play className="h-4 w-4 fill-current ml-0.5" />
+              </span>
+              <span className="text-xs font-bold uppercase tracking-wider text-metric-current">
+                Current focus
+              </span>
+            </div>
+
+            <div className="mt-3">
+              <h2 className="text-xl font-bold tracking-tight text-ink sm:text-2xl">
+                {data.currentActivity ? data.currentActivity.title : 'No active focus'}
+              </h2>
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-muted">
+                {data.currentActivity ? (
+                  <>
+                    <span>
+                      Planned: {formatTimeRange(data.currentActivity.timeRange, timeFormat)}
+                    </span>
+                    {data.currentActivity.remainingMinutes !== undefined && (
+                      <span className="text-ink-subtle">
+                        {data.currentActivity.remainingMinutes}m remaining
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span>No timetable block or task scheduled right now</span>
+                )}
+              </div>
+              {data.currentActivity && (
+                <div className="mt-4" aria-label={`${focusProgress}% of current focus complete`}>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-brand-100">
+                    <div className="h-full rounded-full bg-brand-600 transition-[width]" style={{ width: `${focusProgress}%` }} />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+            <Button
+              size="md"
+              leadingIcon={<Play aria-hidden="true" className="h-4 w-4 fill-current" />}
+              onClick={() => {
+                if (data.currentActivity && data.currentActivity.type !== 'free') {
+                  startTimer({
+                    title: data.currentActivity.title,
+                    categoryId: data.currentActivity.category?.id || '',
+                    plannedMinutes: data.currentActivity.remainingMinutes || 45,
+                  });
+                } else {
+                  setActiveTab('tracking');
+                }
+              }}
+              className="rounded-lg"
+            >
+              Start tracking
+            </Button>
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => setActiveTab('timetable')}
+              className="rounded-lg"
+            >
+              View details
+            </Button>
+          </div>
+        </Card>
+
+        {/* Right: Today's Schedule Card */}
+        <Card className="flex flex-col self-start rounded-xl p-4 lg:col-span-6">
+          <div className="flex items-center justify-between pb-3 border-b border-line">
+            <div className="flex items-center gap-2">
+              <Calendar className="h-4 w-4 text-blue-600" />
+              <h2 className="text-base font-bold text-ink">Today&apos;s schedule</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('timetable')}
+              className="text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline"
+            >
+              View timetable
+            </button>
+          </div>
+
+          <div className="mt-3 max-h-52 overflow-y-auto">
+            {data.todaySchedule.length === 0 ? (
+              <EmptyState
+                icon={<Calendar />}
+                title="No schedule blocks today"
+                description="Set up your study blocks in the Timetable planner."
+                action={
+                  <Button size="sm" variant="secondary" onClick={() => setActiveTab('timetable')}>
+                    Set up timetable
+                  </Button>
+                }
+                className="!px-4 !py-3 [&>span]:!mb-1.5 [&>span]:h-8 [&>span]:w-8 [&>span>svg]:h-4 [&>span>svg]:w-4 [&>div]:!mt-2.5"
+              />
+            ) : (
+              <ul className="divide-y divide-line/60">
+                {data.todaySchedule.map((item, index) => {
+                  const dotColors = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899'];
+                  const dotColor = item.category?.color || dotColors[index % dotColors.length];
+
+                  return (
+                    <li key={item.id} className="flex items-center justify-between py-2 text-sm">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="w-16 shrink-0 font-mono text-xs font-medium tabular-nums text-ink-muted">
+                          {formatTimeOfDay(item.startTime, timeFormat)}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: dotColor }}
+                        />
+                        <span className="truncate font-medium text-ink">{item.title}</span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="shrink-0 text-xs font-medium text-ink-muted">
+                          {item.endTime && item.startTime
+                            ? `${Math.max(15, (parseInt(item.endTime) - parseInt(item.startTime)) * 60 || 30)}m`
+                            : '30m'}
+                        </span>
+                        <IconButton
+                          label={`Start timer for ${item.title}`}
+                          size="sm"
+                          icon={<Play aria-hidden="true" className="h-3 w-3 fill-current" />}
+                          onClick={() =>
+                            startTimer({
+                              title: item.title,
+                              timetableEntryId: item.id,
+                              categoryId: item.categoryId,
+                              plannedMinutes: 45,
+                            })
+                          }
+                          className="opacity-70 hover:opacity-100"
+                        />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </Card>
+      </div>
+
+      {/* Bottom Row: Today's tasks & Productivity overview */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {/* Left: Today's tasks */}
+        <Card className="flex flex-col rounded-xl p-4 lg:col-span-6">
+          <div className="flex items-center justify-between pb-3 border-b border-line">
+            <div className="flex items-center gap-2">
+              <CheckSquare className="h-4 w-4 text-blue-600" />
+              <h2 className="text-base font-bold text-ink">Today&apos;s tasks</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('tasks')}
+              className="flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline"
+            >
+              View all <ArrowRight className="h-3 w-3" />
+            </button>
+          </div>
+
+          <div className="mt-3 max-h-60 overflow-y-auto">
+            {data.todayTasks.length === 0 ? (
+              <EmptyState
+                icon={<CheckCircle2 />}
+                title="No tasks scheduled today"
+                description="Add tasks to stay organized and productive."
+                action={
+                  <Button size="sm" onClick={() => setIsAddTaskOpen(true)}>
+                    Add task
+                  </Button>
+                }
+                className="!px-4 !py-3 [&>span]:!mb-1.5 [&>span]:h-8 [&>span]:w-8 [&>span>svg]:h-4 [&>span>svg]:w-4 [&>div]:!mt-2.5"
+              />
+            ) : (
+              <ul className="divide-y divide-line/60">
+                {data.todayTasks.map(task => {
+                  const isDone = task.status === 'completed';
+
+                  // Tone classes for priority matching reference
+                  const priorityClass =
+                    task.priority === 'urgent' || task.priority === 'high'
+                      ? 'bg-orange-50 text-orange-700 border-orange-200'
+                      : task.priority === 'medium'
+                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+
+                  return (
+                    <li key={task.id} className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={isDone}
+                          aria-label={task.title}
+                          onClick={() => handleTaskToggle(task)}
+                          className={cn(
+                            '-m-0.5 shrink-0 rounded-full p-0.5 transition-colors',
+                            isDone ? 'text-emerald-600' : 'text-slate-300 hover:text-blue-600'
+                          )}
+                        >
+                          {isDone ? (
+                            <CheckCircle2 className="h-5 w-5 fill-emerald-100" />
+                          ) : (
+                            <Circle className="h-5 w-5" />
+                          )}
+                        </button>
+                        <span
+                          className={cn(
+                            'truncate text-sm font-medium',
+                            isDone ? 'line-through text-ink-subtle' : 'text-ink'
+                          )}
+                        >
+                          {task.title}
+                        </span>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2.5">
+                        <span
+                          className={cn(
+                            'rounded-md border px-2 py-0.5 text-xs font-semibold capitalize',
+                            priorityClass
+                          )}
+                        >
+                          {task.priority}
+                        </span>
+                        <span className="text-xs font-medium text-ink-muted">
+                          {task.estimatedTimeMinutes ? `${Math.round(task.estimatedTimeMinutes / 60) || 1}h` : '1h'}
+                        </span>
+                        {!isDone && (
+                          <IconButton
+                            label={`Start tracking ${task.title}`}
+                            size="sm"
+                            icon={<Play aria-hidden="true" className="h-3 w-3 fill-current" />}
+                            onClick={() => handleStartTaskTimer(task)}
+                            className="opacity-70 hover:opacity-100"
+                          />
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </Card>
+
+        {/* Right: Productivity overview with Recharts */}
+        <Card className="flex flex-col rounded-xl p-4 lg:col-span-6">
+          <div className="flex items-center justify-between pb-3 border-b border-line">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="h-4 w-4 text-blue-600" />
+              <h2 className="text-base font-bold text-ink">Productivity overview</h2>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 text-xs font-medium">
+                <span className="flex items-center gap-1.5 text-ink-muted">
+                  <span className="h-2 w-2 rounded-sm bg-blue-700" /> Planned
+                </span>
+                <span className="flex items-center gap-1.5 text-ink-muted">
+                  <span className="h-2 w-2 rounded-sm bg-emerald-500" /> Actual
+                </span>
+              </div>
+              <span className="rounded-lg bg-surface-sunken px-2 py-0.5 text-xs font-semibold text-ink-muted">
+                Today
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-3 h-52 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                <XAxis
+                  dataKey="name"
+                  stroke="#94a3b8"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                />
+                <YAxis
+                  stroke="#94a3b8"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={val => `${val}h`}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#0f172a',
+                    borderRadius: '8px',
+                    border: 'none',
+                    color: '#fff',
+                    fontSize: '12px',
+                  }}
+                />
+                <Bar dataKey="Planned" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={16} />
+                <Bar dataKey="Actual" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={16} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+};

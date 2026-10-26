@@ -1,0 +1,3 @@
+package com.timeflow.entity;
+import jakarta.persistence.*; import java.time.LocalDate; import java.util.*;
+@Entity @Table(name="holiday_overrides",uniqueConstraints=@UniqueConstraint(columnNames={"user_id","holiday_date"})) public class HolidayOverride { @Id @GeneratedValue(strategy=GenerationType.UUID) public UUID id; @ManyToOne(optional=false) @JoinColumn(name="user_id") public AppUser user; @Column(name="holiday_date",nullable=false) public LocalDate date; @Column(nullable=false) public boolean useHolidaySchedule; @Column(nullable=false) public boolean promptAnswered=true; protected HolidayOverride(){} public HolidayOverride(AppUser u,LocalDate d,boolean use){user=u;date=d;useHolidaySchedule=use;} }
