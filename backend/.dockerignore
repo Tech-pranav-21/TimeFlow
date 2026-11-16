@@ -1,0 +1,9 @@
+# Docker build ignore rules for TimeFlow Backend
+target/
+.env
+.env.*
+.git/
+.m2/
+.tools/
+*.log
+.DS_Store

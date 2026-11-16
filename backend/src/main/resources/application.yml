@@ -27,11 +27,11 @@ app:
     # Localhost defaults are for local UI only. Production must set the real frontend origin.
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
   jwt:
-    # TIMEFLOW_JWT_SECRET is required and has no default - set it to a distinct,
-    # random secret of at least 32 bytes before starting the app for real use.
+    # TIMEFLOW_JWT_SECRET (or standard alias JWT_SECRET) is required and has no default -
+    # set it to a distinct, random secret of at least 32 bytes before starting the app for real use.
     # There is intentionally no fallback value here: if it's missing, JwtService
     # fails fast at startup instead of silently running with a known secret.
-    secret: ${TIMEFLOW_JWT_SECRET:}
+    secret: ${TIMEFLOW_JWT_SECRET:${JWT_SECRET:}}
     expiry-minutes: ${JWT_EXPIRY_MINUTES:1440}
   demo-login:
     # Disabled everywhere by default, including local development. The old
