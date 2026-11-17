@@ -82,10 +82,21 @@ async function fetchApi<T>(endpoint: string, options: RequestInit = {}, rateLimi
   return parseJsonBody<T>(res);
 }
 
-/** Same-origin `/api` by default (dev proxy or production reverse proxy). Set VITE_API_URL only when the API is on another origin. */
+/** Same-origin `/api` by default (dev proxy or production reverse proxy). Set VITE_API_BASE_URL or VITE_API_URL when the API is on another origin. */
 export function apiUrl(path: string): string {
-  const base = (import.meta.env?.VITE_API_URL ?? '').replace(/\/$/, '');
-  return `${base}${path}`;
+  const raw = (
+    import.meta.env?.VITE_API_BASE_URL ??
+    import.meta.env?.VITE_API_URL ??
+    (typeof process !== 'undefined' ? (process.env?.VITE_API_BASE_URL || process.env?.VITE_API_URL) : '') ??
+    ''
+  ).trim();
+  const base = raw.replace(/\/+$/, '');
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  if (base.endsWith('/api')) {
+    if (cleanPath === '/api') return base;
+    if (cleanPath.startsWith('/api/')) return `${base}${cleanPath.slice(4)}`;
+  }
+  return `${base}${cleanPath}`;
 }
 
 function assembleAnalytics(

@@ -12,9 +12,12 @@ export default defineConfig(() => {
       },
     },
     server: {
-      // Dev only. Production builds call /api same-origin unless VITE_API_URL is set at build time (see api.ts).
+      // Dev only. Production builds call /api same-origin unless VITE_API_BASE_URL or VITE_API_URL is set at build time (see api.ts).
       proxy: {
-        '/api': { target: process.env.VITE_API_URL || 'http://localhost:8080', changeOrigin: true },
+        '/api': {
+          target: process.env.VITE_API_BASE_URL || process.env.VITE_API_URL || 'http://localhost:8080',
+          changeOrigin: true,
+        },
       },
     },
   };
