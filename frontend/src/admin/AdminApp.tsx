@@ -133,3 +133,5 @@ export const AdminApp: React.FC = () => (
     <AdminShell />
   </AdminAuthProvider>
 );
+
+export default AdminApp;

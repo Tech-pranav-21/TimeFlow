@@ -132,6 +132,30 @@ test('a 401 with the demo-expiry body reports an expired demo session (both back
   }
 });
 
+test('session verification: a network failure does not clear a stored token', async () => {
+  authStorage.setToken('stored-valid-token');
+  (globalThis as any).fetch = async () => {
+    throw new TypeError('Failed to fetch');
+  };
+  await assert.rejects(api.getMe(), { message: USER_MESSAGES.network });
+  assert.equal(authStorage.getToken(), 'stored-valid-token');
+  assert.equal(dispatched.length, 0);
+});
+
+test('session verification: a request timeout aborts safely and preserves the stored token', async () => {
+  authStorage.setToken('stored-valid-token');
+  (globalThis as any).fetch = async (_url: string, init?: RequestInit) => {
+    return new Promise((_, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        reject(new DOMException('The operation was aborted', 'AbortError'));
+      });
+    });
+  };
+  await assert.rejects(api.getMe({ timeoutMs: 30 }), { message: USER_MESSAGES.network });
+  assert.equal(authStorage.getToken(), 'stored-valid-token');
+  assert.equal(dispatched.length, 0);
+});
+
 // ---- Admin login ------------------------------------------------------------------------------------
 
 test('admin login: HTTP 429 shows the rate-limit message', async () => {

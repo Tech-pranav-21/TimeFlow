@@ -28,6 +28,8 @@ import { isDemoExpiredMessage } from './lib/demoSession.js';
 
 const TOKEN_KEY = 'timeflow_token';
 
+export const AUTH_ME_TIMEOUT_MS = 4000;
+
 export const authStorage = {
   getToken(): string | null {
     return localStorage.getItem(TOKEN_KEY);
@@ -199,8 +201,19 @@ export const api = {
     }
   },
 
-  async getMe(): Promise<{ user: User }> {
-    return fetchApi<{ user: User }>('/auth/me');
+  async getMe(options?: RequestInit & { timeoutMs?: number }): Promise<{ user: User }> {
+    const timeoutMs = options?.timeoutMs ?? AUTH_ME_TIMEOUT_MS;
+    const { timeoutMs: _, ...init } = options ?? {};
+    if (timeoutMs && !init.signal) {
+      if (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal) {
+        init.signal = AbortSignal.timeout(timeoutMs);
+      } else {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(), timeoutMs);
+        init.signal = controller.signal;
+      }
+    }
+    return fetchApi<{ user: User }>('/auth/me', init);
   },
 
   // Profile & Settings

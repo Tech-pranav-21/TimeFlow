@@ -37,11 +37,13 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(authStorage.getToken()));
   const [demoExpiredMessage, setDemoExpiredMessage] = useState<string | null>(null);
   const [sessionExpiredMessage, setSessionExpiredMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    let isMounted = true;
+
     async function loadUser() {
       const token = authStorage.getToken();
       if (!token) {
@@ -50,18 +52,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       try {
         const { user } = await api.getMe();
-        setUser(user);
+        if (isMounted) {
+          setUser(user);
+        }
       } catch {
-        authStorage.clearToken();
-        setUser(null);
+        // Safe error handling:
+        // If the token is invalid/expired (HTTP 401), fetchApi already cleared the token
+        // from storage and dispatched 'timeflow_unauthorized'.
+        // For network errors, timeouts, or backend unavailability, do NOT delete a potentially
+        // valid token just because the backend is sleeping or temporarily unreachable.
+        if (isMounted) {
+          setUser(null);
+        }
       } finally {
-        setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+        }
       }
     }
 
     loadUser();
 
     const handleUnauthorized = (e: Event) => {
+      if (!isMounted) return;
       setUser(null);
       const message = (e as CustomEvent<{ message?: string }>).detail?.message;
       if (isDemoExpiredMessage(message)) {
@@ -72,6 +85,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('timeflow_unauthorized', handleUnauthorized);
     return () => {
+      isMounted = false;
       window.removeEventListener('timeflow_unauthorized', handleUnauthorized);
     };
   }, []);
