@@ -136,7 +136,7 @@ Spring Security is configured with two distinct, ordered `SecurityFilterChain` b
 | **Storage** | Database (`users` table) | In-memory env verification (`ADMIN_PASSWORD_HASH`) | Real isolated row in `users` (`is_demo = true`) |
 | **JWT Subject** | User UUID | Static string `"admin"` | Generated Demo User UUID |
 | **JWT Claims** | Standard expiry claims | `role: "ADMIN"` | Standard expiry claims |
-| **Session Lifetime**| Configurable (`JWT_EXPIRY_MINUTES`, default 24h) | Shorter lifetime (`ADMIN_JWT_EXPIRY_MINUTES`, default 8h) | 30m inactivity, 2h max lifetime (configurable by admin) |
+| **Session Lifetime**| Configurable (`JWT_EXPIRY_MINUTES`, default 48h) | Shorter lifetime (`ADMIN_JWT_EXPIRY_MINUTES`, default 8h) | 30m inactivity, 2h max lifetime (configurable by admin) |
 | **Filter Chain** | User Chain (`@Order(2)`) | Admin Chain (`@Order(1)`) | User Chain (`@Order(2)`) |
 
 ---

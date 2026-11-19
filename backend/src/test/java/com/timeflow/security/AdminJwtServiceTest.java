@@ -54,4 +54,20 @@ class AdminJwtServiceTest {
     String expiredToken = admin.issue();
     assertThrows(RuntimeException.class, () -> admin.isValidAdminToken(expiredToken));
   }
+
+  @Test
+  void issuedAdminTokenCarries8HourExpiration() {
+    JwtService userJwt = new JwtService("test-secret-that-is-at-least-thirty-two-bytes-long", 2880);
+    AdminJwtService admin = new AdminJwtService(userJwt, 480);
+    String token = admin.issue();
+
+    var claims = io.jsonwebtoken.Jwts.parser()
+        .verifyWith(userJwt.signingKey())
+        .build()
+        .parseSignedClaims(token)
+        .getPayload();
+
+    long lifetimeMillis = claims.getExpiration().getTime() - claims.getIssuedAt().getTime();
+    assertEquals(java.time.Duration.ofHours(8).toMillis(), lifetimeMillis);
+  }
 }

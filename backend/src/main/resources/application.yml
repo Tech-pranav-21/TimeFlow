@@ -32,7 +32,7 @@ app:
     # There is intentionally no fallback value here: if it's missing, JwtService
     # fails fast at startup instead of silently running with a known secret.
     secret: ${TIMEFLOW_JWT_SECRET:${JWT_SECRET:}}
-    expiry-minutes: ${JWT_EXPIRY_MINUTES:1440}
+    expiry-minutes: ${JWT_EXPIRY_MINUTES:2880}
   demo-login:
     # Disabled everywhere by default, including local development. The old
     # shared demo pair (alex@example.com / password123) is rejected by

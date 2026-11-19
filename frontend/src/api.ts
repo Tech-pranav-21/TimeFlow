@@ -27,18 +27,100 @@ import { USER_MESSAGES, errorForResponse, parseJsonBody, readServerMessage, safe
 import { isDemoExpiredMessage } from './lib/demoSession.js';
 
 const TOKEN_KEY = 'timeflow_token';
+const USER_KEY = 'timeflow_user';
 
 export const AUTH_ME_TIMEOUT_MS = 4000;
 
+export function parseJwtPayload(token: string): Record<string, unknown> | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const base64Url = parts[1];
+    if (!base64Url) return null;
+    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + (4 - (base64.length % 4)) % 4, '=');
+    const binaryStr = typeof atob === 'function'
+      ? atob(padded)
+      : Buffer.from(padded, 'base64').toString('binary');
+    const bytes = new Uint8Array(binaryStr.length);
+    for (let i = 0; i < binaryStr.length; i++) {
+      bytes[i] = binaryStr.charCodeAt(i);
+    }
+    const decoded = new TextDecoder().decode(bytes);
+    return JSON.parse(decoded);
+  } catch {
+    return null;
+  }
+}
+
+export function isJwtExpired(token: string | null | undefined): boolean {
+  if (!token) return true;
+  const payload = parseJwtPayload(token);
+  if (!payload || typeof payload.exp !== 'number') {
+    // If not a parseable 3-part JWT with an exp claim (e.g. test tokens like 'stored-valid-token'),
+    // we do not treat it as expired client-side so server validation or tests can proceed.
+    return false;
+  }
+  return payload.exp * 1000 <= Date.now();
+}
+
+const getStorage = (): Storage | null => {
+  try {
+    if (typeof localStorage !== 'undefined') return localStorage;
+  } catch {
+    // restricted iframe
+  }
+  return null;
+};
+
 export const authStorage = {
   getToken(): string | null {
-    return localStorage.getItem(TOKEN_KEY);
+    return getStorage()?.getItem(TOKEN_KEY) ?? null;
   },
   setToken(token: string) {
-    localStorage.setItem(TOKEN_KEY, token);
+    try {
+      getStorage()?.setItem(TOKEN_KEY, token);
+    } catch {
+      // ignore
+    }
   },
   clearToken() {
-    localStorage.removeItem(TOKEN_KEY);
+    try {
+      getStorage()?.removeItem(TOKEN_KEY);
+    } catch {
+      // ignore
+    }
+  },
+  getUser(): User | null {
+    try {
+      const raw = getStorage()?.getItem(USER_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && typeof parsed.id === 'string') {
+        return parsed as User;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+  setUser(user: User) {
+    try {
+      getStorage()?.setItem(USER_KEY, JSON.stringify(user));
+    } catch {
+      // ignore storage quota / private browsing errors
+    }
+  },
+  clearUser() {
+    try {
+      getStorage()?.removeItem(USER_KEY);
+    } catch {
+      // ignore
+    }
+  },
+  clear() {
+    this.clearToken();
+    this.clearUser();
   }
 };
 
@@ -62,7 +144,7 @@ async function fetchApi<T>(endpoint: string, options: RequestInit = {}, rateLimi
   });
 
   if (res.status === 401) {
-    authStorage.clearToken();
+    authStorage.clear();
     // TIMEFLOW-FIX-30 Stage 3: read the body here so a demo session's specific expiry message
     // (from JwtAuthenticationFilter) reaches AuthContext's timeflow_unauthorized listener instead
     // of being replaced by a generic one. Stage 4: a 401 on a request that carried a token is
@@ -161,12 +243,13 @@ function assembleAnalytics(
 
 export const api = {
   // Auth
-  async signup(email: string, username: string, password: string):Promise<{ user: User; token: string }> {
+  async signup(email: string, username: string, password: string): Promise<{ user: User; token: string }> {
     const data = await fetchApi<{ user: User; token: string }>('/auth/signup', {
       method: 'POST',
       body: JSON.stringify({ email, username, password }),
     }, USER_MESSAGES.signupRateLimited);
     authStorage.setToken(data.token);
+    authStorage.setUser(data.user);
     return data;
   },
 
@@ -176,6 +259,7 @@ export const api = {
       body: JSON.stringify({ emailOrUsername, password }),
     }, USER_MESSAGES.loginRateLimited);
     authStorage.setToken(data.token);
+    authStorage.setUser(data.user);
     return data;
   },
 
@@ -188,6 +272,7 @@ export const api = {
       method: 'POST',
     }, USER_MESSAGES.demoRateLimited);
     authStorage.setToken(data.token);
+    authStorage.setUser(data.user);
     return data;
   },
 
@@ -197,7 +282,7 @@ export const api = {
     } catch {
       // ignore
     } finally {
-      authStorage.clearToken();
+      authStorage.clear();
     }
   },
 
@@ -213,7 +298,11 @@ export const api = {
         init.signal = controller.signal;
       }
     }
-    return fetchApi<{ user: User }>('/auth/me', init);
+    const data = await fetchApi<{ user: User }>('/auth/me', init);
+    if (data?.user) {
+      authStorage.setUser(data.user);
+    }
+    return data;
   },
 
   // Profile & Settings
@@ -745,8 +834,12 @@ export const api = {
   },
 
   async deleteAccount(): Promise<{ success: boolean; message: string }> {
-    return fetchApi<{ success: boolean; message: string }>('/data/account', {
-      method: 'DELETE',
-    });
+    try {
+      return await fetchApi<{ success: boolean; message: string }>('/data/account', {
+        method: 'DELETE',
+      });
+    } finally {
+      authStorage.clear();
+    }
   },
 };

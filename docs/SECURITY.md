@@ -38,7 +38,7 @@ This document outlines the security architecture, credential protections, authen
 ### 2.2 Token Expiry & Isolation
 - **User Tokens**:
   - Subject: User UUID (`java.util.UUID`).
-  - Default expiration: 1,440 minutes (24 hours), configurable via `JWT_EXPIRY_MINUTES`.
+  - Default expiration: 2,880 minutes (48 hours), configurable via `JWT_EXPIRY_MINUTES`.
   - Rejection on Admin Chain: The Admin security filter chain inspects token claims and rejects any token lacking `role: ADMIN`.
 - **Administrator Tokens**:
   - Subject: Literal string `"admin"` (non-UUID).

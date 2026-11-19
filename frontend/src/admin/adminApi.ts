@@ -1,4 +1,4 @@
-import { apiUrl } from '../api.js';
+import { apiUrl, AUTH_ME_TIMEOUT_MS } from '../api.js';
 import { USER_MESSAGES, errorForResponse, parseJsonBody, safeFetch } from '../lib/apiErrors.js';
 import { auditLogQueryString } from './adminAuditLogs.js';
 import { settingsValidationErrorFrom } from './adminSettings.js';
@@ -7,16 +7,65 @@ import { settingsValidationErrorFrom } from './adminSettings.js';
 // api.ts): a normal user session and an admin session must never read, overwrite, or clear each
 // other, and signing in on one must never grant a session on the other.
 const ADMIN_TOKEN_KEY = 'timeflow_admin_token';
+const ADMIN_USER_KEY = 'timeflow_admin_identity';
+
+const getStorage = (): Storage | null => {
+  try {
+    if (typeof localStorage !== 'undefined') return localStorage;
+  } catch {
+    // restricted iframe
+  }
+  return null;
+};
 
 export const adminAuthStorage = {
   getToken(): string | null {
-    return localStorage.getItem(ADMIN_TOKEN_KEY);
+    return getStorage()?.getItem(ADMIN_TOKEN_KEY) ?? null;
   },
   setToken(token: string) {
-    localStorage.setItem(ADMIN_TOKEN_KEY, token);
+    try {
+      getStorage()?.setItem(ADMIN_TOKEN_KEY, token);
+    } catch {
+      // ignore
+    }
   },
   clearToken() {
-    localStorage.removeItem(ADMIN_TOKEN_KEY);
+    try {
+      getStorage()?.removeItem(ADMIN_TOKEN_KEY);
+    } catch {
+      // ignore
+    }
+  },
+  getAdmin(): AdminIdentity | null {
+    try {
+      const raw = getStorage()?.getItem(ADMIN_USER_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && typeof parsed.email === 'string') {
+        return parsed as AdminIdentity;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+  setAdmin(admin: AdminIdentity) {
+    try {
+      getStorage()?.setItem(ADMIN_USER_KEY, JSON.stringify(admin));
+    } catch {
+      // ignore
+    }
+  },
+  clearAdmin() {
+    try {
+      getStorage()?.removeItem(ADMIN_USER_KEY);
+    } catch {
+      // ignore
+    }
+  },
+  clear() {
+    this.clearToken();
+    this.clearAdmin();
   }
 };
 
@@ -304,7 +353,7 @@ async function fetchAdminApi<T>(
   });
 
   if (res.status === 401) {
-    adminAuthStorage.clearToken();
+    adminAuthStorage.clear();
     window.dispatchEvent(new Event('timeflow_admin_unauthorized'));
     throw new Error(token ? USER_MESSAGES.sessionExpired : 'Unauthorized');
   }
@@ -344,12 +393,27 @@ export const adminApi = {
     } catch {
       // ignore - the token is cleared client-side regardless, same as the normal user logout.
     } finally {
-      adminAuthStorage.clearToken();
+      adminAuthStorage.clear();
     }
   },
 
-  async getMe(): Promise<AdminIdentity> {
-    return fetchAdminApi<AdminIdentity>('/auth/me');
+  async getMe(options?: RequestInit & { timeoutMs?: number }): Promise<AdminIdentity> {
+    const timeoutMs = options?.timeoutMs ?? AUTH_ME_TIMEOUT_MS;
+    const { timeoutMs: _, ...init } = options ?? {};
+    if (timeoutMs && !init.signal) {
+      if (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal) {
+        init.signal = AbortSignal.timeout(timeoutMs);
+      } else {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(), timeoutMs);
+        init.signal = controller.signal;
+      }
+    }
+    const identity = await fetchAdminApi<AdminIdentity>('/auth/me', init);
+    if (identity?.email) {
+      adminAuthStorage.setAdmin(identity);
+    }
+    return identity;
   },
 
   // ---- Stage 2: Admin User Management ----

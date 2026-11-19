@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import type { User } from '../types.js';
-import { api, authStorage } from '../api.js';
+import { api, authStorage, isJwtExpired } from '../api.js';
 import { isDemoExpiredMessage } from '../lib/demoSession.js';
-import { isSessionExpiredMessage } from '../lib/apiErrors.js';
+import { isSessionExpiredMessage, USER_MESSAGES } from '../lib/apiErrors.js';
 
 // Demo login is opt-in only - never available unless explicitly enabled via
 // this build-time env var. It is never derived from a browser-only check
@@ -36,24 +36,69 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(() => Boolean(authStorage.getToken()));
-  const [demoExpiredMessage, setDemoExpiredMessage] = useState<string | null>(null);
-  const [sessionExpiredMessage, setSessionExpiredMessage] = useState<string | null>(null);
+  const initialToken = authStorage.getToken();
+  const tokenExpiredOnBoot = initialToken ? isJwtExpired(initialToken) : false;
+  if (initialToken && tokenExpiredOnBoot) {
+    authStorage.clear();
+  }
+
+  const initialUser = (!tokenExpiredOnBoot && initialToken) ? authStorage.getUser() : null;
+  const demoExpiredOnBoot = Boolean(
+    initialUser?.isDemo &&
+    initialUser?.demoExpiresAt &&
+    new Date(initialUser.demoExpiresAt).getTime() <= Date.now()
+  );
+  if (demoExpiredOnBoot) {
+    authStorage.clear();
+  }
+
+  const validInitialUser = demoExpiredOnBoot ? null : initialUser;
+  const hasValidToken = Boolean(initialToken && !tokenExpiredOnBoot && !demoExpiredOnBoot);
+
+  const [user, setUser] = useState<User | null>(validInitialUser);
+  const [loading, setLoading] = useState(() => Boolean(hasValidToken && !validInitialUser));
+  const [demoExpiredMessage, setDemoExpiredMessage] = useState<string | null>(() => {
+    return demoExpiredOnBoot ? USER_MESSAGES.demoExpired : null;
+  });
+  const [sessionExpiredMessage, setSessionExpiredMessage] = useState<string | null>(() => {
+    return (tokenExpiredOnBoot && !demoExpiredOnBoot) ? USER_MESSAGES.sessionExpired : null;
+  });
 
   useEffect(() => {
     let isMounted = true;
 
     async function loadUser() {
       const token = authStorage.getToken();
-      if (!token) {
-        setLoading(false);
+      if (!token || isJwtExpired(token)) {
+        if (token && isJwtExpired(token)) {
+          authStorage.clear();
+          if (isMounted) {
+            setUser(null);
+            setSessionExpiredMessage(USER_MESSAGES.sessionExpired);
+          }
+        }
+        if (isMounted) {
+          setLoading(false);
+        }
         return;
       }
-      try {
-        const { user } = await api.getMe();
+
+      const cached = authStorage.getUser();
+      if (cached?.isDemo && cached?.demoExpiresAt && new Date(cached.demoExpiresAt).getTime() <= Date.now()) {
+        authStorage.clear();
         if (isMounted) {
-          setUser(user);
+          setUser(null);
+          setDemoExpiredMessage(USER_MESSAGES.demoExpired);
+          setLoading(false);
+        }
+        return;
+      }
+
+      try {
+        const { user: freshUser } = await api.getMe();
+        if (isMounted) {
+          setUser(freshUser);
+          authStorage.setUser(freshUser);
         }
       } catch {
         // Safe error handling:
@@ -62,7 +107,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // For network errors, timeouts, or backend unavailability, do NOT delete a potentially
         // valid token just because the backend is sleeping or temporarily unreachable.
         if (isMounted) {
-          setUser(null);
+          if (!authStorage.getUser()) {
+            setUser(null);
+          }
         }
       } finally {
         if (isMounted) {
@@ -75,6 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const handleUnauthorized = (e: Event) => {
       if (!isMounted) return;
+      authStorage.clear();
       setUser(null);
       const message = (e as CustomEvent<{ message?: string }>).detail?.message;
       if (isDemoExpiredMessage(message)) {
@@ -105,10 +153,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
-    await api.logout();
-    setUser(null);
-    // Signing out on purpose is not an expiry, even if the logout call itself got a 401.
-    setSessionExpiredMessage(null);
+    try {
+      await api.logout();
+    } catch {
+      // ignore
+    } finally {
+      authStorage.clear();
+      setUser(null);
+      // Signing out on purpose is not an expiry, even if the logout call itself got a 401.
+      setSessionExpiredMessage(null);
+    }
   };
 
   const quickDemoLogin = async () => {
