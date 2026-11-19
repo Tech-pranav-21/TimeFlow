@@ -16,7 +16,7 @@ export function isAdminPath(pathname: string): boolean {
  * (the bare {@code /admin} an administrator lands on after signing in, or anything unrecognised)
  * is the Dashboard, which is the default section.
  */
-export type AdminSection = 'dashboard' | 'users' | 'demos' | 'audit-logs' | 'system-health' | 'settings';
+export type AdminSection = 'dashboard' | 'users' | 'demos' | 'audit-logs' | 'system-health' | 'settings' | 'feedback';
 
 /**
  * TIMEFLOW-FIX-30 Stage 7 adds a third section, Audit Logs, at /admin/audit-logs - the same
@@ -31,6 +31,8 @@ export function adminSectionForPath(pathname: string): AdminSection {
   if (pathname === '/admin/system-health' || pathname.startsWith('/admin/system-health/')) return 'system-health';
   // TIMEFLOW-FIX-30 Stage 10: Settings at /admin/settings - the same mechanism, one more path.
   if (pathname === '/admin/settings' || pathname.startsWith('/admin/settings/')) return 'settings';
+  // Phase 3: Feedback Management at /admin/feedback
+  if (pathname === '/admin/feedback' || pathname.startsWith('/admin/feedback/')) return 'feedback';
   return 'dashboard';
 }
 
@@ -40,6 +42,7 @@ export function adminPathForSection(section: AdminSection): string {
   if (section === 'demos') return '/admin/demos';
   if (section === 'system-health') return '/admin/system-health';
   if (section === 'settings') return '/admin/settings';
+  if (section === 'feedback') return '/admin/feedback';
   return '/admin';
 }
 

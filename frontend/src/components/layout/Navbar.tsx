@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bell, Clock, Compass, LogOut, Menu, Plus, Calendar, Search, Square, Tags } from 'lucide-react';
+import { Bell, Clock, Compass, LogOut, Menu, MessageSquare, Plus, Calendar, Search, Square, Tags } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { Badge, Button, IconButton, cn } from '../ui/index.js';
@@ -25,6 +25,7 @@ export const Navbar: React.FC = () => {
     setIsAddTaskOpen,
     setIsAddActivityOpen,
     setIsCategoriesModalOpen,
+    setIsFeedbackModalOpen,
     setActiveTab,
     profile,
     isMobileMenuOpen,
@@ -142,6 +143,15 @@ export const Navbar: React.FC = () => {
           icon={<Calendar aria-hidden="true" className="h-4 w-4" />}
           onClick={() => setIsAddActivityOpen(true)}
           className="hidden sm:flex text-ink-muted hover:text-ink"
+        />
+
+        {/* Feedback & Support */}
+        <IconButton
+          label="Contact & Feedback"
+          size="sm"
+          icon={<MessageSquare aria-hidden="true" className="h-4 w-4" />}
+          onClick={() => setIsFeedbackModalOpen(true)}
+          className="text-ink-muted hover:text-ink"
         />
 
         {/* Divider */}

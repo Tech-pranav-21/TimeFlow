@@ -24,7 +24,6 @@ import {
 import { api } from '../../api.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
-import { appLiveTimeStr } from '../../lib/appDate.js';
 import { formatTimeOfDay, formatTimeRange } from '../../lib/userPreferences.js';
 import type { DashboardData, Task } from '../../types.js';
 import { MonthRolloverModal } from '../modals/MonthRolloverModal.js';
@@ -101,7 +100,6 @@ export const DashboardView: React.FC = () => {
 
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [currentTimeStr, setCurrentTimeStr] = useState('');
 
   // Modals for prompt transitions
   const [showRolloverModal, setShowRolloverModal] = useState(false);
@@ -141,18 +139,6 @@ export const DashboardView: React.FC = () => {
     };
   }, [loadDashboard]);
 
-  // Live clock update in application configured timezone
-  useEffect(() => {
-    const updateTime = () => {
-      setCurrentTimeStr(appLiveTimeStr(appTimezone, new Date(), [], timeFormat));
-    };
-    updateTime();
-    const interval = setInterval(updateTime, 1000);
-
-    return () => {
-      clearInterval(interval);
-    };
-  }, [appTimezone, timeFormat]);
 
   const handleTaskToggle = async (task: Task) => {
     const newStatus = task.status === 'completed' ? 'pending' : 'completed';

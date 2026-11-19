@@ -171,6 +171,14 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
     }
 
+    @ExceptionHandler({
+            com.timeflow.feedback.FeedbackRateLimitException.class,
+            com.timeflow.security.PasswordResetRateLimitException.class
+    })
+    ResponseEntity<?> rateLimit(RuntimeException e) {
+        return clientError(HttpStatus.TOO_MANY_REQUESTS, e.getMessage(), e);
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<?> denied(AccessDeniedException e) {
         log.debug("Access denied detail", e);

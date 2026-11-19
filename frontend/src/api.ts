@@ -21,7 +21,9 @@ import type {
   MonthlyAnalytics,
   ProductivityAnalytics,
   LearningItem,
-  AvailableTimeSlots
+  AvailableTimeSlots,
+  FeedbackCategory,
+  FeedbackItem
 } from './types.js';
 import { USER_MESSAGES, errorForResponse, parseJsonBody, readServerMessage, safeFetch } from './lib/apiErrors.js';
 import { isDemoExpiredMessage } from './lib/demoSession.js';
@@ -841,5 +843,56 @@ export const api = {
     } finally {
       authStorage.clear();
     }
+  },
+
+  async submitFeedback(payload: {
+    category: FeedbackCategory;
+    subject: string;
+    description: string;
+    attachmentName?: string;
+    attachmentType?: string;
+    attachmentSize?: number;
+    attachmentData?: string;
+  }): Promise<{ feedback: FeedbackItem }> {
+    return fetchApi<{ feedback: FeedbackItem }>('/feedback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async submitPublicFeedback(payload: {
+    email: string;
+    name?: string;
+    category: FeedbackCategory;
+    subject: string;
+    description: string;
+    attachmentName?: string;
+    attachmentType?: string;
+    attachmentSize?: number;
+    attachmentData?: string;
+  }): Promise<{ feedback: FeedbackItem }> {
+    return fetchApi<{ feedback: FeedbackItem }>('/feedback/public', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getMyFeedbacks(): Promise<FeedbackItem[]> {
+    const res = await fetchApi<{ feedbacks: FeedbackItem[] }>('/feedback/my');
+    return res.feedbacks || [];
+  },
+
+  async requestPasswordReset(email: string): Promise<{ message: string }> {
+    return fetchApi<{ message: string }>('/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  async resetPassword(token: string, newPassword: string): Promise<{ message: string }> {
+    return fetchApi<{ message: string }>('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, newPassword }),
+    });
   },
 };

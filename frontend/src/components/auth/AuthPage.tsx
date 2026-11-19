@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
-import { Clock, ShieldCheck, CheckCircle2, ArrowRight, UserCheck, Compass, Zap, Target, BarChart3 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Clock, ShieldCheck, CheckCircle2, ArrowRight, UserCheck, Compass, Zap, Target, BarChart3, MessageSquare } from 'lucide-react';
 import { useAuth, isDemoLoginEnabled } from '../../context/AuthContext.js';
 import { Alert, Button, Field, Input, PasswordInput, SegmentedControl } from '../ui/index.js';
+import { FeedbackModal } from '../modals/FeedbackModal.js';
+import { PasswordResetModal } from '../modals/PasswordResetModal.js';
 
 const FEATURES = [
   {
@@ -30,6 +32,22 @@ export const AuthPage: React.FC = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
+  const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
+  const [isPasswordResetOpen, setIsPasswordResetOpen] = useState(false);
+  const [urlResetToken, setUrlResetToken] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('resetToken');
+      if (token) {
+        setUrlResetToken(token);
+        setIsPasswordResetOpen(true);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -201,14 +219,32 @@ export const AuthPage: React.FC = () => {
               </Field>
             )}
 
-            <Field label="Password" required hint={!isLogin ? 'Minimum 6 characters' : undefined}>
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-semibold text-ink">
+                  Password <span className="text-rose-500">*</span>
+                </label>
+                {isLogin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUrlResetToken(undefined);
+                      setIsPasswordResetOpen(true);
+                    }}
+                    className="text-xs text-brand-600 hover:text-brand-700 font-medium hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
               <PasswordInput
                 autoComplete={isLogin ? 'current-password' : 'new-password'}
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 placeholder="••••••••"
               />
-            </Field>
+              {!isLogin && <p className="mt-1 text-xs text-ink-subtle">Minimum 8 characters</p>}
+            </div>
 
             <Button
               type="submit"
@@ -267,8 +303,42 @@ export const AuthPage: React.FC = () => {
               </li>
             ))}
           </ul>
+
+          {/* Public Contact & Feedback */}
+          <div className="mt-8 pt-6 border-t border-line text-center">
+            <p className="text-xs text-ink-muted">
+              Have questions, feedback, or need support?{' '}
+              <button
+                type="button"
+                onClick={() => setIsFeedbackOpen(true)}
+                className="font-semibold text-brand-600 hover:text-brand-700 hover:underline"
+              >
+                Contact Us
+              </button>
+            </p>
+          </div>
         </div>
       </main>
+
+      {/* Contact & Feedback Modal (Public) */}
+      {isFeedbackOpen && (
+        <FeedbackModal
+          isOpen={isFeedbackOpen}
+          onClose={() => setIsFeedbackOpen(false)}
+        />
+      )}
+
+      {/* Password Reset Modal */}
+      {isPasswordResetOpen && (
+        <PasswordResetModal
+          isOpen={isPasswordResetOpen}
+          onClose={() => {
+            setIsPasswordResetOpen(false);
+            setUrlResetToken(undefined);
+          }}
+          initialToken={urlResetToken}
+        />
+      )}
     </div>
   );
 };

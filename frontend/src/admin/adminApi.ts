@@ -1,4 +1,5 @@
 import { apiUrl, AUTH_ME_TIMEOUT_MS } from '../api.js';
+import type { FeedbackItem, FeedbackStats } from '../types.js';
 import { USER_MESSAGES, errorForResponse, parseJsonBody, safeFetch } from '../lib/apiErrors.js';
 import { auditLogQueryString } from './adminAuditLogs.js';
 import { settingsValidationErrorFrom } from './adminSettings.js';
@@ -525,5 +526,30 @@ export const adminApi = {
   /** One page of audit records, newest first, filtered and paged by the backend - never the whole table. */
   async getAuditLogs(query: AuditLogQuery = {}): Promise<AuditLogPage> {
     return fetchAdminApi<AuditLogPage>(`/audit-logs${auditLogQueryString(query)}`);
+  },
+
+  // ---- Phase 3: Admin Feedback Management ----
+
+  async getFeedbackList(category?: string, status?: string): Promise<{ feedbacks: FeedbackItem[]; stats: FeedbackStats }> {
+    const params = new URLSearchParams();
+    if (category) params.set('category', category);
+    if (status) params.set('status', status);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return fetchAdminApi<{ feedbacks: FeedbackItem[]; stats: FeedbackStats }>(`/feedback${qs}`);
+  },
+
+  async getFeedback(id: string): Promise<{ feedback: FeedbackItem }> {
+    return fetchAdminApi<{ feedback: FeedbackItem }>(`/feedback/${id}`);
+  },
+
+  async updateFeedback(id: string, status: string, adminNotes?: string): Promise<{ feedback: FeedbackItem }> {
+    return fetchAdminApi<{ feedback: FeedbackItem }>(`/feedback/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, adminNotes }),
+    });
+  },
+
+  async getFeedbackStats(): Promise<{ stats: FeedbackStats }> {
+    return fetchAdminApi<{ stats: FeedbackStats }>('/feedback/stats');
   },
 };

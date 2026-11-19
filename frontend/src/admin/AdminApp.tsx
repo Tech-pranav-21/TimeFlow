@@ -6,6 +6,7 @@ import { AdminAuthProvider, useAdminAuth } from './AdminAuthContext.js';
 import { AdminAuditLogsPage } from './AdminAuditLogsPage.js';
 import { AdminDashboardPage } from './AdminDashboardPage.js';
 import { AdminDemosPage } from './AdminDemosPage.js';
+import { AdminFeedbackPage } from './AdminFeedbackPage.js';
 import { AdminLoginPage } from './AdminLoginPage.js';
 import { AdminSettingsPage } from './AdminSettingsPage.js';
 import { AdminSystemHealthPage } from './AdminSystemHealthPage.js';
@@ -104,6 +105,11 @@ const AdminShell: React.FC = () => {
 
   if (section === 'audit-logs') {
     return <AdminAuditLogsPage onNavigate={navigate} />;
+  }
+
+  // Phase 3: Feedback & Support Management, in the same shell and navigation.
+  if (section === 'feedback') {
+    return <AdminFeedbackPage onNavigate={navigate} />;
   }
 
   // TIMEFLOW-FIX-30 Stage 8: Demo Management, in the same shell and navigation.

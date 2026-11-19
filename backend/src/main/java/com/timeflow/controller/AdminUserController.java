@@ -67,6 +67,9 @@ public class AdminUserController extends ApiSupport {
   private final String adminEmail;
   private final AuditLogService audit;
 
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private com.timeflow.email.EmailService emailService;
+
   public AdminUserController(UserRepository users, @Value("${app.admin.email:}") String adminEmail, AuditLogService audit) {
     this.users = users;
     this.adminEmail = adminEmail == null ? "" : adminEmail.trim();
@@ -103,6 +106,9 @@ public class AdminUserController extends ApiSupport {
     audit.record(AuditEvent.success(AuditAction.USER_BANNED)
         .withTarget(target.id, target.email)
         .withDetails("Temporary ban: " + describeBanDuration(r.minutes())));
+    if (emailService != null) {
+      emailService.sendSecurityAlertEmail(target.email, target.username, "Your TimeFlow account has been temporarily banned until " + target.bannedUntil + ".");
+    }
     return result;
   }
 
@@ -128,6 +134,9 @@ public class AdminUserController extends ApiSupport {
     target.bannedUntil = null; // ban and disable are mutually exclusive - see class doc.
     Map<String, Object> result = out(users.save(target), Instant.now());
     audit.record(AuditEvent.success(AuditAction.USER_DISABLED).withTarget(target.id, target.email));
+    if (emailService != null) {
+      emailService.sendSecurityAlertEmail(target.email, target.username, "Your TimeFlow account has been disabled. If you believe this is an error, please reach out via our contact page.");
+    }
     return result;
   }
 

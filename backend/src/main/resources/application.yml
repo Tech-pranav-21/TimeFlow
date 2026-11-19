@@ -75,6 +75,14 @@ app:
     # direct connection address. MUST be set correctly behind a proxy (e.g. Render) - see
     # backend/RATE_LIMITING.md "Client IP detection".
     trusted-proxy-hops: ${TIMEFLOW_TRUSTED_PROXY_HOPS:0}
+  email:
+    # Resend API key for transactional email (password resets, feedback confirmations, security notices).
+    # If unset in development, operates in mock/log mode.
+    api-key: ${RESEND_API_KEY:${EMAIL_API_KEY:}}
+    from: ${TIMEFLOW_EMAIL_FROM:${EMAIL_FROM:TimeFlow <onboarding@resend.dev>}}
+  frontend:
+    # Base URL of the frontend application used in email links.
+    url: ${TIMEFLOW_APP_URL:${FRONTEND_URL:https://time-flow-jade.vercel.app}}
   health:
     # TIMEFLOW-FIX-30 Stage 9: bounds for the Admin System Health database check (see SystemHealthService).
     # database-timeout-ms: how long the check may take before the database is reported DOWN (TIMEOUT). Without it a

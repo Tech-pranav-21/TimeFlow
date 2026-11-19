@@ -1,7 +1,5 @@
 import React, { StrictMode, lazy, Suspense, useState, useEffect, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './App.tsx';
-import { NotFoundPage } from './components/NotFoundPage.js';
 import { resolveAppRoute, type AppRoute } from './lib/appRoute.js';
 import './index.css';
 import { storedTheme, applyTheme } from './lib/userPreferences.js';
@@ -11,8 +9,10 @@ const initialTheme = storedTheme(window.localStorage) ?? 'system';
 const media = window.matchMedia?.('(prefers-color-scheme: dark)');
 applyTheme(initialTheme, media?.matches ?? false);
 
-// Lazy-load the admin application so its dependencies are not included in the initial public application bundle
+// Lazy-load route bundles so neither admin nor public app overhead is downloaded unnecessarily
 const AdminApp = lazy(() => import('./admin/AdminApp.js'));
+const App = lazy(() => import('./App.js'));
+const NotFoundPage = lazy(() => import('./components/NotFoundPage.js').then((m) => ({ default: m.NotFoundPage })));
 
 /**
  * Top-level application router for TimeFlow:
@@ -55,10 +55,18 @@ export const RootRouter: React.FC = () => {
   }
 
   if (route === 'not-found') {
-    return <NotFoundPage onNavigateHome={navigateToHome} />;
+    return (
+      <Suspense fallback={<div role="status" aria-busy="true" className="flex min-h-dvh flex-col items-center justify-center bg-canvas text-ink-muted">Loading…</div>}>
+        <NotFoundPage onNavigateHome={navigateToHome} />
+      </Suspense>
+    );
   }
 
-  return <App />;
+  return (
+    <Suspense fallback={<div role="status" aria-busy="true" className="flex min-h-dvh flex-col items-center justify-center bg-canvas text-ink-muted">Loading…</div>}>
+      <App />
+    </Suspense>
+  );
 };
 
 createRoot(document.getElementById('root')!).render(

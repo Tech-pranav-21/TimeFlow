@@ -56,6 +56,8 @@ interface TimeFlowContextType {
   openAddTaskModal: (initialDate?: string, initialTime?: string) => void;
   isCategoriesModalOpen: boolean;
   setIsCategoriesModalOpen: (open: boolean) => void;
+  isFeedbackModalOpen: boolean;
+  setIsFeedbackModalOpen: (open: boolean) => void;
   isMobileMenuOpen: boolean;
   setIsMobileMenuOpen: (open: boolean) => void;
   toastMessage: { id: number; text: string; type: 'success' | 'info' | 'warning' | 'error' } | null;
@@ -93,6 +95,7 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
   const [taskModalInitialDate, setTaskModalInitialDate] = useState<string | undefined>(undefined);
   const [taskModalInitialTime, setTaskModalInitialTime] = useState<string | undefined>(undefined);
   const [isCategoriesModalOpen, setIsCategoriesModalOpen] = useState(false);
+  const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const openAddTaskModal = useCallback((initialDate?: string, initialTime?: string) => {
@@ -289,6 +292,8 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
         openAddTaskModal,
         isCategoriesModalOpen,
         setIsCategoriesModalOpen,
+        isFeedbackModalOpen,
+        setIsFeedbackModalOpen,
         isMobileMenuOpen,
         setIsMobileMenuOpen,
         toastMessage,

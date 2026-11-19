@@ -423,3 +423,44 @@ export interface ProductivityAnalytics {
   }[];
   insights: string[];
 }
+
+export type FeedbackCategory =
+  | 'BUG_REPORT'
+  | 'FEATURE_REQUEST'
+  | 'GENERAL_FEEDBACK'
+  | 'UI_UX_SUGGESTION'
+  | 'ACCOUNT_PROBLEM'
+  | 'OTHER';
+
+export type FeedbackStatus =
+  | 'NEW'
+  | 'UNDER_REVIEW'
+  | 'IN_PROGRESS'
+  | 'RESOLVED'
+  | 'REJECTED';
+
+export interface FeedbackItem {
+  id: string;
+  category: FeedbackCategory;
+  subject: string;
+  description: string;
+  status: FeedbackStatus;
+  userEmail?: string;
+  userName?: string;
+  attachmentName?: string;
+  attachmentSize?: number;
+  attachmentType?: string;
+  adminNotes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FeedbackStats {
+  total: number;
+  new: number;
+  underReview: number;
+  inProgress: number;
+  resolved: number;
+  rejected: number;
+}
+

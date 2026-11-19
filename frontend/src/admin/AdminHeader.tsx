@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Activity, FlaskConical, LayoutDashboard, LogOut, ScrollText, Settings, ShieldCheck, Users } from 'lucide-react';
+import { Activity, FlaskConical, LayoutDashboard, LogOut, MessageSquare, ScrollText, Settings, ShieldCheck, Users } from 'lucide-react';
 import { useAdminAuth } from './AdminAuthContext.js';
 import { consumeAdminNavigation } from './adminFocus.js';
 import { adminPathForSection, isPlainLeftClick, type AdminSection } from './adminRoute.js';
@@ -71,9 +71,19 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({ title, section, onNavi
             {admin && <p className="truncate text-xs text-slate-400">Signed in as {admin.email}</p>}
           </div>
         </div>
-        <button type="button" onClick={() => logout()} className={adminButton('secondary', 'md', 'shrink-0')}>
-          <LogOut aria-hidden="true" className="h-4 w-4" /> Sign out
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('feedback')}
+            className={adminButton(section === 'feedback' ? 'primary' : 'secondary', 'md', 'shrink-0')}
+            aria-label="Feedback and inquiries"
+          >
+            <MessageSquare aria-hidden="true" className="h-4 w-4" /> Feedback
+          </button>
+          <button type="button" onClick={() => logout()} className={adminButton('secondary', 'md', 'shrink-0')}>
+            <LogOut aria-hidden="true" className="h-4 w-4" /> Sign out
+          </button>
+        </div>
       </div>
 
       <nav

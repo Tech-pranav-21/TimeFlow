@@ -90,7 +90,16 @@ public class SecurityConfig {
                 // TIMEFLOW-FIX-30 Stage 3: POST /api/demo/start is the public "Try Demo" entry
                 // point (DemoController) - no email/password/signup/OAuth, so it must be
                 // reachable with no Authorization header at all, exactly like signup/login.
-                .authorizeHttpRequests(a -> a.requestMatchers("/api/auth/signup", "/api/auth/login", "/api/health", "/actuator/health", "/api/demo/start").permitAll().anyRequest().authenticated())
+                .authorizeHttpRequests(a -> a.requestMatchers(
+                        "/api/auth/signup",
+                        "/api/auth/login",
+                        "/api/auth/forgot-password",
+                        "/api/auth/reset-password",
+                        "/api/health",
+                        "/actuator/health",
+                        "/api/demo/start",
+                        "/api/feedback/public"
+                ).permitAll().anyRequest().authenticated())
                 .addFilterBefore(jwt, UsernamePasswordAuthenticationFilter.class)
                 .build();
     }
