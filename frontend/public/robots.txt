@@ -5,3 +5,5 @@ Disallow: /admin
 Disallow: /admin/
 Disallow: /api
 Disallow: /api/
+
+Sitemap: https://time-flow-jade.vercel.app/sitemap.xml

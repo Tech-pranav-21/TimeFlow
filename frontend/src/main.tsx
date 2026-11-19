@@ -1,7 +1,8 @@
-import { StrictMode, lazy, Suspense } from 'react';
+import React, { StrictMode, lazy, Suspense, useState, useEffect, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
-import { isAdminPath } from './admin/adminRoute.js';
+import { NotFoundPage } from './components/NotFoundPage.js';
+import { resolveAppRoute, type AppRoute } from './lib/appRoute.js';
 import './index.css';
 import { storedTheme, applyTheme } from './lib/userPreferences.js';
 
@@ -13,15 +14,34 @@ applyTheme(initialTheme, media?.matches ?? false);
 // Lazy-load the admin application so its dependencies are not included in the initial public application bundle
 const AdminApp = lazy(() => import('./admin/AdminApp.js'));
 
-// TIMEFLOW-FIX-30 Stage 1: the only routing this project has - see admin/adminRoute.ts. Decided
-// once at load time so the normal app (App, AuthProvider, TimeFlowProvider, ...) never mounts at
-// all on an /admin path, and vice versa: the two trees, and their separate stored tokens, never
-// coexist in the same render.
-const onAdmin = isAdminPath(window.location.pathname);
+/**
+ * Top-level application router for TimeFlow:
+ * - Admin paths (/admin, /admin/*) lazy-load and mount AdminApp.
+ * - Public root (/ or /index.html) mounts App with normal authentication and user views.
+ * - Any unmapped or unknown path mounts the custom NotFoundPage (404).
+ */
+export const RootRouter: React.FC = () => {
+  const [pathname, setPathname] = useState<string>(() => window.location.pathname);
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    {onAdmin ? (
+  useEffect(() => {
+    const syncFromUrl = () => {
+      setPathname(window.location.pathname);
+    };
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
+
+  const navigateToHome = useCallback(() => {
+    if (window.location.pathname !== '/') {
+      window.history.pushState(null, '', '/');
+    }
+    setPathname('/');
+  }, []);
+
+  const route: AppRoute = resolveAppRoute(pathname);
+
+  if (route === 'admin') {
+    return (
       <Suspense
         fallback={
           <div role="status" aria-busy="true" className="admin-theme flex min-h-dvh flex-col items-center justify-center gap-4 bg-slate-950 text-white">
@@ -31,8 +51,18 @@ createRoot(document.getElementById('root')!).render(
       >
         <AdminApp />
       </Suspense>
-    ) : (
-      <App />
-    )}
+    );
+  }
+
+  if (route === 'not-found') {
+    return <NotFoundPage onNavigateHome={navigateToHome} />;
+  }
+
+  return <App />;
+};
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <RootRouter />
   </StrictMode>,
 );

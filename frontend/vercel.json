@@ -43,7 +43,7 @@
       ]
     },
     {
-      "source": "/(favicon.*|apple-touch-icon.*|icon-.*|manifest.webmanifest|robots.txt)",
+      "source": "/(favicon.*|apple-touch-icon.*|icon-.*|og-.*|sitemap.xml|manifest.webmanifest|robots.txt)",
       "headers": [
         {
           "key": "Cache-Control",
