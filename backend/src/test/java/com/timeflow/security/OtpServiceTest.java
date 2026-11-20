@@ -1,5 +1,6 @@
 package com.timeflow.security;
 
+import com.timeflow.email.EmailDeliveryException;
 import com.timeflow.email.EmailService;
 import com.timeflow.entity.AppUser;
 import com.timeflow.entity.OtpVerification;
@@ -114,6 +115,21 @@ class OtpServiceTest {
         );
 
         verify(emailService).sendRegistrationOtpEmail(eq("resend@example.com"), eq("user"), anyString());
+    }
+
+    @Test
+    void requestRegistrationOtp_emailFailureThrowsEmailDeliveryExceptionAndCleansUpOtp() {
+        when(emailService.sendRegistrationOtpEmail(anyString(), anyString(), anyString()))
+                .thenReturn(EmailService.EmailSendResult.failure("Resend HTTP 403: restricted", 403));
+
+        EmailDeliveryException ex = assertThrows(EmailDeliveryException.class, () ->
+                otpService.requestRegistrationOtp("fail@example.com", "user", "10.0.0.9")
+        );
+
+        assertEquals(403, ex.getStatusCode());
+        assertTrue(ex.getUserMessage().contains("Email delivery restricted"));
+        // Verification record is saved and then deleted upon delivery failure
+        verify(otpRepository).delete(any(OtpVerification.class));
     }
 
     @Test

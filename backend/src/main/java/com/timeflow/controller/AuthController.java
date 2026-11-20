@@ -1,13 +1,17 @@
 package com.timeflow.controller;
 
+import com.timeflow.email.EmailDeliveryException;
 import com.timeflow.email.EmailService;
 import com.timeflow.entity.*;
 import com.timeflow.repository.UserRepository;
 import com.timeflow.security.JwtService;
 import com.timeflow.security.PasswordResetService;
 import jakarta.validation.constraints.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.*;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -18,6 +22,8 @@ import java.util.*;
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController extends ApiSupport {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
 
     final UserRepository users;
     final PasswordEncoder passwords;
@@ -60,39 +66,39 @@ public class AuthController extends ApiSupport {
         this.emailService = emailService;
     }
 
-    record Signup(
+    public record Signup(
             @Email(message = "Please provide a valid email address") String email,
             @NotBlank @Size(max = 64) String username,
             @NotBlank @Size(min = 8, max = 128) String password
     ) {}
 
-    record Login(
+    public record Login(
             @NotBlank String emailOrUsername,
             @NotBlank String password
     ) {}
 
-    record RegisterOtpRequest(
+    public record RegisterOtpRequest(
             @Email(message = "Please provide a valid email address") @NotBlank(message = "Email is required") String email,
             @NotBlank(message = "Username is required") @Size(max = 64, message = "Username must not exceed 64 characters") String username,
             @NotBlank(message = "Password is required") @Size(min = 8, max = 128, message = "Password must be between 8 and 128 characters") String password
     ) {}
 
-    record VerifyOtpRequest(
+    public record VerifyOtpRequest(
             @NotBlank(message = "Email is required") @Email(message = "Please provide a valid email address") String email,
             @NotBlank(message = "Verification code is required") @Pattern(regexp = "^[0-9]{6}$", message = "Verification code must be 6 digits") String otp
     ) {}
 
-    record ResendOtpRequest(
+    public record ResendOtpRequest(
             @NotBlank(message = "Email is required") @Email(message = "Please provide a valid email address") String email
     ) {}
 
-    record ForgotPasswordRequest(
+    public record ForgotPasswordRequest(
             @NotBlank(message = "Email is required")
             @Email(message = "Please provide a valid email address")
             String email
     ) {}
 
-    record ResetPasswordRequest(
+    public record ResetPasswordRequest(
             @NotBlank(message = "Token is required")
             String token,
             @NotBlank(message = "New password is required")
@@ -138,6 +144,25 @@ public class AuthController extends ApiSupport {
         return m("user", user(u), "token", jwt.issue(u.id));
     }
 
+    @GetMapping({"/check-username", "/register/check-username"})
+    public ResponseEntity<?> checkUsername(@RequestParam(name = "username", required = false) String username) {
+        if (username == null || username.trim().isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Username is required"));
+        }
+        String clean = username.trim();
+        boolean available = users.findByUsernameIgnoreCase(clean).isEmpty();
+        if (!available) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                    "available", false,
+                    "error", "Username is already in use"
+            ));
+        }
+        return ResponseEntity.ok(Map.of(
+                "available", true,
+                "message", "Username is available"
+        ));
+    }
+
     @PostMapping("/register/send-otp")
     ResponseEntity<?> requestRegistrationOtp(
             @RequestBody @jakarta.validation.Valid RegisterOtpRequest r,
@@ -146,36 +171,28 @@ public class AuthController extends ApiSupport {
         String email = r.email().trim().toLowerCase();
         String username = r.username().trim();
 
-        // Check if a VERIFIED user already exists with this email or username
+        // Check if an account already exists with this email
         Optional<AppUser> existingEmailUser = users.findByEmailIgnoreCase(email);
-        if (existingEmailUser.isPresent() && existingEmailUser.get().emailVerified) {
+        if (existingEmailUser.isPresent()) {
             throw new IllegalArgumentException("Email or username is already in use");
         }
 
+        // Check username availability before creating an account (conflicting username returns HTTP 409)
         Optional<AppUser> existingNameUser = users.findByUsernameIgnoreCase(username);
-        if (existingNameUser.isPresent() && existingNameUser.get().emailVerified
-                && (existingEmailUser.isEmpty() || !existingEmailUser.get().id.equals(existingNameUser.get().id))) {
-            throw new IllegalArgumentException("Email or username is already in use");
+        if (existingNameUser.isPresent()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", "Username is already in use"));
         }
 
         String clientIp = clientIpResolver != null
                 ? clientIpResolver.resolve(req.getRemoteAddr(), java.util.Collections.list(req.getHeaders("X-Forwarded-For")))
                 : req.getRemoteAddr();
 
-        // Create or update unverified user account
-        AppUser u;
-        if (existingEmailUser.isPresent()) {
-            u = existingEmailUser.get();
-            u.username = username;
-            u.passwordHash = passwords.encode(r.password());
-            u.emailVerified = false;
-        } else {
-            u = new AppUser(email, username, passwords.encode(r.password()), false);
-        }
-        users.save(u);
+        // Hash password securely - NO AppUser is created or saved to the users table at this stage!
+        String passwordHash = passwords.encode(r.password());
 
         if (otpService != null) {
-            otpService.requestRegistrationOtp(email, username, clientIp);
+            otpService.requestRegistrationOtp(email, username, passwordHash, clientIp);
         }
 
         return ResponseEntity.ok(Map.of(
@@ -188,10 +205,11 @@ public class AuthController extends ApiSupport {
     @PostMapping(path = {"/register/verify-otp", "/verify-registration-otp"})
     ResponseEntity<?> verifyRegistrationOtp(@RequestBody @jakarta.validation.Valid VerifyOtpRequest r) {
         String email = r.email().trim().toLowerCase();
-        AppUser u = users.findByEmailIgnoreCase(email)
-                .orElseThrow(() -> new IllegalArgumentException("No pending registration found for this email."));
 
-        if (u.emailVerified) {
+        // If the user was already created/verified, return their session
+        Optional<AppUser> existing = users.findByEmailIgnoreCase(email);
+        if (existing.isPresent()) {
+            AppUser u = existing.get();
             return ResponseEntity.ok(Map.of(
                     "message", "Email is already verified. You can log in.",
                     "user", user(u),
@@ -199,12 +217,55 @@ public class AuthController extends ApiSupport {
             ));
         }
 
+        com.timeflow.security.OtpService.PendingRegistration pending = null;
         if (otpService != null) {
-            otpService.verifyRegistrationOtp(email, r.otp().trim());
+            try {
+                pending = otpService.verifyAndConsumeRegistrationOtp(email, r.otp().trim());
+            } catch (IllegalArgumentException e) {
+                // If concurrent request created user while waiting for lock, return that user
+                Optional<AppUser> concurrentUser = users.findByEmailIgnoreCase(email);
+                if (concurrentUser.isPresent()) {
+                    AppUser u = concurrentUser.get();
+                    return ResponseEntity.ok(Map.of(
+                            "message", "Email is already verified. You can log in.",
+                            "user", user(u),
+                            "token", jwt.issue(u.id)
+                    ));
+                }
+                throw e;
+            }
         }
 
-        u.emailVerified = true;
-        users.save(u);
+        if (pending == null || pending.username() == null || pending.username().isBlank()) {
+            throw new IllegalArgumentException("No pending registration found for this email.");
+        }
+
+        // Check if username became taken during the pending verification window
+        Optional<AppUser> existingNameUser = users.findByUsernameIgnoreCase(pending.username());
+        if (existingNameUser.isPresent()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", "Username is already in use"));
+        }
+
+        // Create the registered user account only after OTP verification succeeds
+        AppUser u = new AppUser(email, pending.username(), pending.passwordHash(), true);
+        try {
+            users.save(u);
+            users.flush();
+        } catch (DataIntegrityViolationException e) {
+            log.warn("Database constraint violation during user creation for '{}': {}", pending.username(), e.getMessage());
+            String msg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
+            if (msg.contains("users_username_key") || msg.contains("username")) {
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body(Map.of("error", "Username is already in use"));
+            }
+            if (msg.contains("users_email_key") || msg.contains("email")) {
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body(Map.of("error", "Email is already in use"));
+            }
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", "Email or username is already in use"));
+        }
 
         if (emailService != null) {
             emailService.sendWelcomeEmail(u.email, u.username);
@@ -222,10 +283,8 @@ public class AuthController extends ApiSupport {
             @RequestBody @jakarta.validation.Valid ResendOtpRequest r,
             jakarta.servlet.http.HttpServletRequest req) {
         String email = r.email().trim().toLowerCase();
-        AppUser u = users.findByEmailIgnoreCase(email)
-                .orElseThrow(() -> new IllegalArgumentException("No registration found for this email."));
 
-        if (u.emailVerified) {
+        if (users.findByEmailIgnoreCase(email).isPresent()) {
             throw new IllegalArgumentException("This email is already verified. Please sign in.");
         }
 
@@ -234,7 +293,7 @@ public class AuthController extends ApiSupport {
                 : req.getRemoteAddr();
 
         if (otpService != null) {
-            otpService.requestRegistrationOtp(email, u.username, clientIp);
+            otpService.resendRegistrationOtp(email, clientIp);
         }
 
         return ResponseEntity.ok(Map.of(

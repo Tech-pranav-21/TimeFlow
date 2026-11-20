@@ -6,7 +6,7 @@ public interface EmailService {
     void sendPasswordChangedEmail(String toEmail, String username);
     void sendFeedbackConfirmationEmail(String toEmail, String name, String feedbackId, String category, String subject);
     void sendSecurityAlertEmail(String toEmail, String username, String message);
-    void sendRegistrationOtpEmail(String toEmail, String username, String otpCode);
+    EmailSendResult sendRegistrationOtpEmail(String toEmail, String username, String otpCode);
     void sendPasswordResetOtpEmail(String toEmail, String username, String otpCode);
     void sendTaskReminderEmail(String toEmail, String username, String taskTitle, String taskTime, String deadline, String priority, boolean isOverdue);
     void sendTimetableReminderEmail(String toEmail, String username, String eventTitle, String startTime, String endTime);

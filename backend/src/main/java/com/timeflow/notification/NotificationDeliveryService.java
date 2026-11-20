@@ -50,7 +50,12 @@ public class NotificationDeliveryService {
     public boolean queueAndSendEmail(AppUser user, String dedupKey, String toEmail, String subject,
                                     String bodyHtml, String bodyText) {
         if (toEmail == null || toEmail.isBlank()) {
-            log.warn("Cannot send email: user {} has no email address", user.id);
+            log.warn("Cannot send email: user {} has no email address", user != null ? user.id : "null");
+            return false;
+        }
+
+        if ((user != null && user.isDemo) || toEmail.toLowerCase().endsWith("@timeflow.demo")) {
+            log.debug("Skipping email delivery for demo user/account: {}", toEmail);
             return false;
         }
 
@@ -79,6 +84,9 @@ public class NotificationDeliveryService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<NotificationDelivery> claimDelivery(AppUser user, String channel, String dedupKey,
                                                         String toEmail, String subject, String bodyHtml, String bodyText) {
+        if ((user != null && user.isDemo) || (toEmail != null && toEmail.toLowerCase().endsWith("@timeflow.demo"))) {
+            return Optional.empty();
+        }
         Instant now = Instant.now();
         Optional<NotificationDelivery> existingOpt = deliveryRepo.findByUserIdAndChannelAndDedupKey(user.id, channel, dedupKey);
 
@@ -154,26 +162,43 @@ public class NotificationDeliveryService {
             delivery.updatedAt = now;
             log.info("Email delivery {} confirmed DELIVERED by provider (messageId: {})", deliveryId, result.messageId());
         } else {
-            delivery.retryCount += 1;
             delivery.errorMessage = result.errorMessage() != null
                     ? result.errorMessage().substring(0, Math.min(result.errorMessage().length(), 950))
                     : "Provider failure";
             delivery.updatedAt = now;
 
-            if (delivery.retryCount >= MAX_RETRIES) {
+            if (isPermanentFailure(result.statusCode(), result.errorMessage())) {
                 delivery.status = NotificationDelivery.STATUS_FAILED;
                 delivery.nextRetryAt = null;
-                log.warn("Email delivery {} permanently FAILED after {} retries: {}", deliveryId, delivery.retryCount, delivery.errorMessage);
+                log.warn("Email delivery {} permanently FAILED without retries (non-retryable provider status {}): {}",
+                        deliveryId, result.statusCode(), delivery.errorMessage);
             } else {
-                delivery.status = NotificationDelivery.STATUS_RETRY_PENDING;
-                long backoffMinutes = (long) Math.pow(2, delivery.retryCount);
-                delivery.nextRetryAt = now.plus(Duration.ofMinutes(backoffMinutes));
-                log.info("Email delivery {} set to RETRY_PENDING (attempt {}/{}, next retry in {}m)",
-                        deliveryId, delivery.retryCount, MAX_RETRIES, backoffMinutes);
+                delivery.retryCount += 1;
+                if (delivery.retryCount >= MAX_RETRIES) {
+                    delivery.status = NotificationDelivery.STATUS_FAILED;
+                    delivery.nextRetryAt = null;
+                    log.warn("Email delivery {} permanently FAILED after {} retries: {}", deliveryId, delivery.retryCount, delivery.errorMessage);
+                } else {
+                    delivery.status = NotificationDelivery.STATUS_RETRY_PENDING;
+                    long backoffMinutes = (long) Math.pow(2, delivery.retryCount);
+                    delivery.nextRetryAt = now.plus(Duration.ofMinutes(backoffMinutes));
+                    log.info("Email delivery {} set to RETRY_PENDING (attempt {}/{}, next retry in {}m)",
+                            deliveryId, delivery.retryCount, MAX_RETRIES, backoffMinutes);
+                }
             }
         }
 
         deliveryRepo.save(delivery);
+    }
+
+    public static boolean isPermanentFailure(int statusCode, String errorMessage) {
+        if (statusCode == 403) return true;
+        if (errorMessage != null && (errorMessage.contains("403")
+                || errorMessage.contains("Forbidden")
+                || errorMessage.contains("testing emails to your own email address"))) {
+            return true;
+        }
+        return false;
     }
 
     /**

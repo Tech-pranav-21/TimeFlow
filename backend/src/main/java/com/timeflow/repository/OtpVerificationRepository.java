@@ -35,4 +35,8 @@ public interface OtpVerificationRepository extends JpaRepository<OtpVerification
     void deleteByEmailIgnoreCaseAndPurpose(
             @Param("email") String email,
             @Param("purpose") OtpVerification.Purpose purpose);
+
+    @Modifying
+    @Query("DELETE FROM OtpVerification o WHERE o.expiresAt < :cutoff")
+    int deleteByExpiresAtBefore(@Param("cutoff") java.time.Instant cutoff);
 }

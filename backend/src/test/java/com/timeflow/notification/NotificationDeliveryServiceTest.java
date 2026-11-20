@@ -225,4 +225,41 @@ class NotificationDeliveryServiceTest {
         assertEquals(1, delivery.retryCount);
         assertTrue(delivery.errorMessage.contains("Connect timed out"));
     }
+
+    @Test
+    void recordOutcome_http403Forbidden_transitionsToFailedImmediatelyWithoutRetries() {
+        NotificationDelivery delivery = new NotificationDelivery(user, "EMAIL", "dedup-403", NotificationDelivery.STATUS_SENDING);
+        delivery.id = deliveryId;
+        delivery.retryCount = 0;
+        when(deliveryRepo.findById(deliveryId)).thenReturn(Optional.of(delivery));
+
+        EmailSendResult failureResult = EmailSendResult.failure(
+                "Resend rejected email with status 403: You can only send testing emails to your own email address", 403
+        );
+        deliveryService.recordOutcome(deliveryId, failureResult);
+
+        // Immediately marked FAILED without any retry
+        assertEquals(NotificationDelivery.STATUS_FAILED, delivery.status);
+        assertEquals(0, delivery.retryCount);
+        assertNull(delivery.nextRetryAt);
+        assertTrue(delivery.errorMessage.contains("403"));
+        verify(deliveryRepo).save(delivery);
+    }
+
+    @Test
+    void queueAndSendEmail_demoUser_skippedWithoutDeliveryClaim() {
+        AppUser demoUser = new AppUser("demo-123@timeflow.demo", "demo-123", "hash");
+        demoUser.id = UUID.randomUUID();
+        demoUser.isDemo = true;
+
+        boolean result = deliveryService.queueAndSendEmail(
+                demoUser, "DEDUP:demo", "demo-123@timeflow.demo", "Subject", "<p>Html</p>", "Text"
+        );
+
+        assertFalse(result);
+        // Never saved to delivery repository
+        verify(deliveryRepo, never()).save(any());
+        // Never sent to email provider
+        verify(emailService, never()).sendEmailSync(any(), any(), any(), any(), any());
+    }
 }

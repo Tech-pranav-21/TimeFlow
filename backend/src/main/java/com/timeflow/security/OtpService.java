@@ -1,6 +1,9 @@
 package com.timeflow.security;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.timeflow.email.EmailDeliveryException;
 import com.timeflow.email.EmailService;
+import com.timeflow.email.EmailService.EmailSendResult;
 import com.timeflow.email.TransactionalEmailService;
 import com.timeflow.entity.AppUser;
 import com.timeflow.entity.OtpVerification;
@@ -12,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +36,8 @@ public class OtpService {
 
     private static final Logger log = LoggerFactory.getLogger(OtpService.class);
 
+    public record PendingRegistration(String username, String passwordHash) {}
+
     public static final Duration OTP_EXPIRY = Duration.ofMinutes(10);
     public static final Duration RESEND_COOLDOWN = Duration.ofSeconds(60);
     public static final int MAX_ATTEMPTS = 5;
@@ -47,7 +53,9 @@ public class OtpService {
     private final PasswordEncoder passwordEncoder;
     private final EmailService emailService;
     private final String otpSecretKey;
+    private final String testCode;
     private final SecureRandom secureRandom = new SecureRandom();
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     private final ConcurrentHashMap<String, Deque<Instant>> ipRequestLog = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Deque<Instant>> emailRequestLog = new ConcurrentHashMap<>();
@@ -59,7 +67,17 @@ public class OtpService {
             PasswordResetTokenRepository tokenRepository,
             PasswordEncoder passwordEncoder,
             EmailService emailService) {
-        this(userRepository, otpRepository, tokenRepository, passwordEncoder, emailService, "test-otp-secret-key-at-least-32-bytes");
+        this(userRepository, otpRepository, tokenRepository, passwordEncoder, emailService, "test-otp-secret-key-at-least-32-bytes", null);
+    }
+
+    public OtpService(
+            UserRepository userRepository,
+            OtpVerificationRepository otpRepository,
+            PasswordResetTokenRepository tokenRepository,
+            PasswordEncoder passwordEncoder,
+            EmailService emailService,
+            String otpSecretKey) {
+        this(userRepository, otpRepository, tokenRepository, passwordEncoder, emailService, otpSecretKey, null);
     }
 
     @Autowired
@@ -69,7 +87,8 @@ public class OtpService {
             PasswordResetTokenRepository tokenRepository,
             PasswordEncoder passwordEncoder,
             @Autowired(required = false) EmailService emailService,
-            @Value("${app.otp.secret:${app.jwt.secret:timeflow-default-otp-secret-key-at-least-32-bytes}}") String otpSecretKey) {
+            @Value("${app.otp.secret:${app.jwt.secret:timeflow-default-otp-secret-key-at-least-32-bytes}}") String otpSecretKey,
+            @Value("${app.otp.test-code:}") String testCode) {
         this.userRepository = userRepository;
         this.otpRepository = otpRepository;
         this.tokenRepository = tokenRepository;
@@ -78,6 +97,7 @@ public class OtpService {
         this.otpSecretKey = (otpSecretKey != null && !otpSecretKey.isBlank())
                 ? otpSecretKey.trim()
                 : "timeflow-default-otp-secret-key-at-least-32-bytes";
+        this.testCode = (testCode != null && !testCode.isBlank()) ? testCode.trim() : null;
     }
 
     // -------------------------------------------------------------------------
@@ -86,6 +106,11 @@ public class OtpService {
 
     @Transactional
     public void requestRegistrationOtp(String email, String username, String clientIp) {
+        requestRegistrationOtp(email, username, null, clientIp);
+    }
+
+    @Transactional
+    public void requestRegistrationOtp(String email, String username, String passwordHash, String clientIp) {
         if (email == null || email.isBlank()) {
             throw new IllegalArgumentException("Email is required");
         }
@@ -114,11 +139,20 @@ public class OtpService {
         Instant expiresAt = now.plus(OTP_EXPIRY);
         Instant resendAvailableAt = now.plus(RESEND_COOLDOWN);
 
+        String metadata = null;
+        if (username != null) {
+            try {
+                metadata = objectMapper.writeValueAsString(new PendingRegistration(username, passwordHash));
+            } catch (Exception e) {
+                log.error("Failed to serialize pending registration metadata", e);
+            }
+        }
+
         OtpVerification verification = new OtpVerification(
                 normalizedEmail,
                 OtpVerification.Purpose.REGISTRATION,
                 hashedOtp,
-                null,
+                metadata,
                 expiresAt,
                 resendAvailableAt,
                 MAX_ATTEMPTS
@@ -126,12 +160,71 @@ public class OtpService {
         otpRepository.save(verification);
 
         if (emailService != null) {
-            emailService.sendRegistrationOtpEmail(normalizedEmail, username, otpCode);
+            EmailSendResult sendResult = emailService.sendRegistrationOtpEmail(normalizedEmail, username != null ? username : "User", otpCode);
+            if (sendResult != null && !sendResult.success()) {
+                otpRepository.delete(verification);
+                log.warn("Registration OTP email delivery rejected by provider for {}: status={}, error={}",
+                        normalizedEmail, sendResult.statusCode(), sendResult.errorMessage());
+                throw new EmailDeliveryException(sendResult.statusCode(), sendResult.errorMessage());
+            }
+        }
+    }
+
+    @Transactional
+    public void resendRegistrationOtp(String email, String clientIp) {
+        if (email == null || email.isBlank()) {
+            throw new IllegalArgumentException("Email is required");
+        }
+        String normalizedEmail = email.trim().toLowerCase();
+        String safeIp = clientIp != null && !clientIp.isBlank() ? clientIp.trim() : "unknown";
+
+        verifyEmailDeliveryCapability();
+        checkRateLimit(safeIp, normalizedEmail);
+
+        Instant now = Instant.now();
+        List<OtpVerification> list = otpRepository.findTopForUpdate(normalizedEmail, OtpVerification.Purpose.REGISTRATION);
+        if (list == null || list.isEmpty()) {
+            throw new IllegalArgumentException("No registration found for this email.");
+        }
+        OtpVerification otp = list.get(0);
+
+        if (otp.isVerified()) {
+            throw new IllegalArgumentException("This email is already verified. Please sign in.");
+        }
+
+        if (!otp.isResendAllowed(now)) {
+            long remainingSecs = Duration.between(now, otp.resendAvailableAt).toSeconds();
+            long wait = Math.max(1, remainingSecs);
+            throw new IllegalArgumentException("Please wait " + wait + " second" + (wait == 1 ? "" : "s") + " before requesting a new code.");
+        }
+
+        PendingRegistration pending = parsePendingRegistration(otp.metadata);
+        String username = pending != null && pending.username() != null ? pending.username() : "User";
+
+        String otpCode = generateOtpCode();
+        otp.otpHash = hashOtp(otpCode, normalizedEmail);
+        otp.attempts = 0;
+        otp.expiresAt = now.plus(OTP_EXPIRY);
+        otp.resendAvailableAt = now.plus(RESEND_COOLDOWN);
+        otpRepository.save(otp);
+
+        if (emailService != null) {
+            EmailSendResult sendResult = emailService.sendRegistrationOtpEmail(normalizedEmail, username, otpCode);
+            if (sendResult != null && !sendResult.success()) {
+                log.warn("Registration OTP resend rejected by provider for {}: status={}, error={}",
+                        normalizedEmail, sendResult.statusCode(), sendResult.errorMessage());
+                throw new EmailDeliveryException(sendResult.statusCode(), sendResult.errorMessage());
+            }
         }
     }
 
     @Transactional
     public void verifyRegistrationOtp(String email, String rawOtp) {
+        verifyAndConsumeRegistrationOtp(email, rawOtp);
+    }
+
+    @Transactional
+    public PendingRegistration verifyAndConsumeRegistrationOtp(String email, String rawOtp) {
         if (email == null || email.isBlank()) {
             throw new IllegalArgumentException("Email is required");
         }
@@ -181,6 +274,35 @@ public class OtpService {
 
         otp.verifiedAt = now;
         otpRepository.save(otp);
+
+        return parsePendingRegistration(otp.metadata);
+    }
+
+    public PendingRegistration parsePendingRegistration(String metadata) {
+        if (metadata == null || metadata.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(metadata, PendingRegistration.class);
+        } catch (Exception e) {
+            log.error("Failed to deserialize pending registration metadata", e);
+            return null;
+        }
+    }
+
+    @Scheduled(fixedDelay = 15 * 60 * 1000, initialDelay = 2 * 60 * 1000)
+    @Transactional
+    public int cleanupExpiredOtps() {
+        try {
+            int deleted = otpRepository.deleteByExpiresAtBefore(Instant.now());
+            if (deleted > 0) {
+                log.info("Cleaned up {} expired OTP verification record(s)", deleted);
+            }
+            return deleted;
+        } catch (Exception e) {
+            log.warn("Failed to cleanup expired OTPs: {}", e.getMessage());
+            return 0;
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -364,6 +486,9 @@ public class OtpService {
     }
 
     private String generateOtpCode() {
+        if (testCode != null && !testCode.isBlank()) {
+            return testCode.trim();
+        }
         int code = 100000 + secureRandom.nextInt(900000);
         return String.valueOf(code);
     }

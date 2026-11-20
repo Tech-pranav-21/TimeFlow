@@ -54,6 +54,9 @@ public class NotificationService {
                 }
             }
             NotificationPreference np = new NotificationPreference(targetUser);
+            if (targetUser.isDemo) {
+                np.emailEnabled = false;
+            }
             return preferenceRepo.save(np);
         });
     }

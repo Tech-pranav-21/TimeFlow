@@ -4,6 +4,7 @@ import com.timeflow.config.SecurityConfig;
 import com.timeflow.controller.AuthController;
 import com.timeflow.controller.HealthController;
 import com.timeflow.controller.TaskController;
+import com.timeflow.email.EmailDeliveryException;
 import com.timeflow.email.EmailService;
 import com.timeflow.entity.AppUser;
 import com.timeflow.repository.*;
@@ -16,6 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
@@ -24,10 +26,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -77,13 +81,9 @@ class OtpAuthenticationHttpTest {
     // -------------------------------------------------------------------------
 
     @Test
-    void requestRegistrationOtp_createsUnverifiedUserAndDispatchesOtp() throws Exception {
+    void requestRegistrationOtp_storesPendingRegistrationAndDispatchesOtpWithoutCreatingUser() throws Exception {
         when(users.findByEmailIgnoreCase("new@example.com")).thenReturn(Optional.empty());
         when(users.findByUsernameIgnoreCase("newuser")).thenReturn(Optional.empty());
-
-        AppUser savedUser = new AppUser("new@example.com", "newuser", "hash", false);
-        savedUser.id = UUID.randomUUID();
-        when(users.save(any(AppUser.class))).thenReturn(savedUser);
 
         mvc.perform(post("/api/auth/register/send-otp")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -93,18 +93,14 @@ class OtpAuthenticationHttpTest {
                 .andExpect(jsonPath("$.email").value("new@example.com"))
                 .andExpect(jsonPath("$.cooldownSeconds").value(60));
 
-        verify(otpService).requestRegistrationOtp(eq("new@example.com"), eq("newuser"), any());
-        verify(users).save(argThat(u -> !u.emailVerified && "new@example.com".equals(u.email)));
+        verify(otpService).requestRegistrationOtp(eq("new@example.com"), eq("newuser"), anyString(), any());
+        verify(users, never()).save(any(AppUser.class));
     }
 
     @Test
     void legacySignupEndpoint_doesNotBypassOtpAndSendsVerificationCode() throws Exception {
         when(users.findByEmailIgnoreCase("legacy@example.com")).thenReturn(Optional.empty());
         when(users.findByUsernameIgnoreCase("legacyuser")).thenReturn(Optional.empty());
-
-        AppUser savedUser = new AppUser("legacy@example.com", "legacyuser", "hash", false);
-        savedUser.id = UUID.randomUUID();
-        when(users.save(any(AppUser.class))).thenReturn(savedUser);
 
         mvc.perform(post("/api/auth/signup")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -114,8 +110,8 @@ class OtpAuthenticationHttpTest {
                 .andExpect(jsonPath("$.token").doesNotExist())
                 .andExpect(jsonPath("$.cooldownSeconds").value(60));
 
-        verify(otpService).requestRegistrationOtp(eq("legacy@example.com"), eq("legacyuser"), any());
-        verify(users).save(argThat(u -> !u.emailVerified && "legacy@example.com".equals(u.email)));
+        verify(otpService).requestRegistrationOtp(eq("legacy@example.com"), eq("legacyuser"), anyString(), any());
+        verify(users, never()).save(any(AppUser.class));
     }
 
     @Test
@@ -129,15 +125,20 @@ class OtpAuthenticationHttpTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("Email or username is already in use"));
 
-        verify(otpService, never()).requestRegistrationOtp(any(), any(), any());
+        verify(otpService, never()).requestRegistrationOtp(any(), any(), any(), any());
     }
 
     @Test
-    void verifyRegistrationOtp_validOtpMarksEmailVerifiedAndIssuesToken() throws Exception {
-        AppUser user = new AppUser("pending@example.com", "pendinguser", "hash", false);
-        user.id = UUID.randomUUID();
-
-        when(users.findByEmailIgnoreCase("pending@example.com")).thenReturn(Optional.of(user));
+    void verifyRegistrationOtp_validOtpCreatesUserAndIssuesToken() throws Exception {
+        when(users.findByEmailIgnoreCase("pending@example.com")).thenReturn(Optional.empty());
+        when(users.findByUsernameIgnoreCase("pendinguser")).thenReturn(Optional.empty());
+        when(otpService.verifyAndConsumeRegistrationOtp("pending@example.com", "123456"))
+                .thenReturn(new OtpService.PendingRegistration("pendinguser", "hash123"));
+        when(users.save(any(AppUser.class))).thenAnswer(inv -> {
+            AppUser u = inv.getArgument(0);
+            u.id = UUID.randomUUID();
+            return u;
+        });
 
         mvc.perform(post("/api/auth/register/verify-otp")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -147,19 +148,15 @@ class OtpAuthenticationHttpTest {
                 .andExpect(jsonPath("$.token").exists())
                 .andExpect(jsonPath("$.user.emailVerified").value(true));
 
-        verify(otpService).verifyRegistrationOtp("pending@example.com", "123456");
-        assertTrue(user.emailVerified);
-        verify(users).save(user);
+        verify(users).save(argThat(u -> u.emailVerified && "pending@example.com".equals(u.email) && "pendinguser".equals(u.username)));
         verify(emailService).sendWelcomeEmail("pending@example.com", "pendinguser");
     }
 
     @Test
     void verifyRegistrationOtp_invalidOtpFails() throws Exception {
-        AppUser user = new AppUser("pending@example.com", "pendinguser", "hash", false);
-        when(users.findByEmailIgnoreCase("pending@example.com")).thenReturn(Optional.of(user));
-
+        when(users.findByEmailIgnoreCase("pending@example.com")).thenReturn(Optional.empty());
         doThrow(new IllegalArgumentException("Invalid verification code. 4 attempts remaining."))
-                .when(otpService).verifyRegistrationOtp("pending@example.com", "000000");
+                .when(otpService).verifyAndConsumeRegistrationOtp("pending@example.com", "000000");
 
         mvc.perform(post("/api/auth/register/verify-otp")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -167,7 +164,7 @@ class OtpAuthenticationHttpTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("Invalid verification code. 4 attempts remaining."));
 
-        assertFalse(user.emailVerified);
+        verify(users, never()).save(any(AppUser.class));
     }
 
     @Test
@@ -240,5 +237,78 @@ class OtpAuthenticationHttpTest {
                 .andExpect(jsonPath("$.message").value("Password has been successfully reset. You may now log in with your new password."));
 
         verify(passwordResetService).resetPassword("valid-token", "newSecretPassword123");
+    }
+
+    @Test
+    void requestRegistrationOtp_rejectsDuplicateUsernameWithHttp409() throws Exception {
+        AppUser existingUser = new AppUser("existing@example.com", "Pranav", "hash", true);
+        existingUser.id = UUID.randomUUID();
+        when(users.findByEmailIgnoreCase("newemail@example.com")).thenReturn(Optional.empty());
+        when(users.findByUsernameIgnoreCase("Pranav")).thenReturn(Optional.of(existingUser));
+
+        mvc.perform(post("/api/auth/register/send-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"newemail@example.com\",\"username\":\"Pranav\",\"password\":\"password123\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("Username is already in use"));
+
+        verify(otpService, never()).requestRegistrationOtp(any(), any(), any(), any());
+    }
+
+    @Test
+    void verifyRegistrationOtp_handlesDatabaseConstraintViolationWithHttp409() throws Exception {
+        when(users.findByEmailIgnoreCase("concurrent@example.com")).thenReturn(Optional.empty());
+        when(users.findByUsernameIgnoreCase("Pranav")).thenReturn(Optional.empty());
+        when(otpService.verifyAndConsumeRegistrationOtp("concurrent@example.com", "123456"))
+                .thenReturn(new OtpService.PendingRegistration("Pranav", "hash123"));
+        doThrow(new DataIntegrityViolationException(
+                "could not execute statement [ERROR: duplicate key value violates unique constraint \"users_username_key\"\n"
+                        + "  Detail: Key (username)=(Pranav) already exists.]"))
+                .when(users).flush();
+
+        mvc.perform(post("/api/auth/register/verify-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"concurrent@example.com\",\"otp\":\"123456\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("Username is already in use"));
+    }
+
+    @Test
+    void requestRegistrationOtp_handlesResendHttp403WithClearError() throws Exception {
+        when(users.findByEmailIgnoreCase("user@example.com")).thenReturn(Optional.empty());
+        when(users.findByUsernameIgnoreCase("user123")).thenReturn(Optional.empty());
+        doThrow(new EmailDeliveryException(403, "Resend 403 Forbidden: testing mode restriction"))
+                .when(otpService).requestRegistrationOtp(eq("user@example.com"), eq("user123"), anyString(), any());
+
+        mvc.perform(post("/api/auth/register/send-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"user@example.com\",\"username\":\"user123\",\"password\":\"password123\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value(containsString("Email delivery restricted")));
+
+        verify(users, never()).save(any(AppUser.class));
+    }
+
+    @Test
+    void checkUsername_returnsAvailableAndConflict() throws Exception {
+        AppUser existingUser = new AppUser("existing@example.com", "Pranav", "hash", true);
+        when(users.findByUsernameIgnoreCase("Pranav")).thenReturn(Optional.of(existingUser));
+        when(users.findByUsernameIgnoreCase("available_user")).thenReturn(Optional.empty());
+
+        // Taken username returns 409
+        mvc.perform(get("/api/auth/check-username?username=Pranav"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.available").value(false))
+                .andExpect(jsonPath("$.error").value("Username is already in use"));
+
+        // Available username returns 200
+        mvc.perform(get("/api/auth/check-username?username=available_user"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(true));
+
+        // Missing/blank username returns 400
+        mvc.perform(get("/api/auth/check-username?username="))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Username is required"));
     }
 }

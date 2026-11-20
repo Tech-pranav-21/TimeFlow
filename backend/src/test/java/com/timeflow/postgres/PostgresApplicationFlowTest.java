@@ -49,7 +49,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 @EnabledIfEnvironmentVariable(named = PostgresTestDatabase.URL_ENV, matches = ".+")
 @SpringBootTest(properties = {
         "app.jwt.secret=postgres-integration-test-secret-0123456789-abcdefghijklmnop",
-        "app.jwt.expiry-minutes=60"
+        "app.jwt.expiry-minutes=60",
+        "app.otp.test-code=123456"
 })
 @AutoConfigureMockMvc
 class PostgresApplicationFlowTest {
@@ -467,7 +468,8 @@ class PostgresApplicationFlowTest {
                             request.setRemoteAddr("192.0.2." + (n % 250 + 1));
                             return request;
                         }), null, 200);
-        PostgresTestDatabase.exec("UPDATE users SET email_verified = true WHERE email = '" + email + "'");
+        call(post("/api/auth/register/verify-otp").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(body("email", email, "otp", "123456"))), null, 200);
         JsonNode login = call(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(body("emailOrUsername", email, "password", PASSWORD))), null, 200);
         return new Account(login.path("token").asText(), login.path("user").path("id").asText(), email, username);

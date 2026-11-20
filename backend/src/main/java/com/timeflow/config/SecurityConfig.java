@@ -97,6 +97,7 @@ public class SecurityConfig {
                         "/api/auth/forgot-password/**",
                         "/api/auth/reset-password",
                         "/api/auth/register/**",
+                        "/api/auth/check-username",
                         "/api/auth/verify-registration-otp",
                         "/api/health",
                         "/actuator/health",

@@ -205,7 +205,7 @@ public class TransactionalEmailService implements EmailService {
     }
 
     @Override
-    public void sendRegistrationOtpEmail(String toEmail, String username, String otpCode) {
+    public EmailSendResult sendRegistrationOtpEmail(String toEmail, String username, String otpCode) {
         String subject = "TimeFlow - Verify Your Email Address";
         String displayName = username != null && !username.isBlank() ? username : "there";
         String html = """
@@ -230,7 +230,7 @@ public class TransactionalEmailService implements EmailService {
                 + "If you did not create a TimeFlow account, please ignore this email.\n\n"
                 + "TimeFlow - Personal Productivity & Time-Management System";
 
-        sendAsync(toEmail, subject, html, text);
+        return sendEmailSync(toEmail, subject, html, text, "REG_OTP:" + toEmail + ":" + otpCode);
     }
 
     @Override
@@ -442,7 +442,8 @@ public class TransactionalEmailService implements EmailService {
                 log.info("Transactional email accepted by Resend for {} (id: {}, status: {})", toEmail, messageId, status);
                 return EmailSendResult.success(messageId, status);
             } else {
-                String errorMsg = "Resend rejected email to " + toEmail + " with status " + status + ": " + response.body();
+                String cleanDetail = extractErrorMessage(response.body(), status);
+                String errorMsg = "Resend rejected email to " + toEmail + " with status " + status + ": " + cleanDetail;
                 log.warn("Transactional email provider rejected message to {}: status={}, body={}", toEmail, status, response.body());
                 return EmailSendResult.failure(errorMsg, status);
             }
@@ -455,6 +456,17 @@ public class TransactionalEmailService implements EmailService {
             log.error("Unexpected error sending email to {}: {}", toEmail, e.getMessage());
             return EmailSendResult.failure(errorMsg, 500);
         }
+    }
+
+    private String extractErrorMessage(String responseBody, int status) {
+        if (responseBody == null || responseBody.isBlank()) return "HTTP " + status;
+        try {
+            var node = mapper.readTree(responseBody);
+            if (node.has("message") && !node.get("message").asText().isBlank()) {
+                return node.get("message").asText();
+            }
+        } catch (Exception ignored) {}
+        return responseBody;
     }
 
     private String extractMessageId(String responseBody) {

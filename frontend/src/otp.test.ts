@@ -70,6 +70,62 @@ describe('Phase 4: OTP Authentication & Password Recovery API', () => {
     assert.equal(res.cooldownSeconds, 60);
   });
 
+  test('requestRegistrationOtp handles duplicate username HTTP 409 conflict error', async () => {
+    mockFetchResponse = {
+      status: 409,
+      ok: false,
+      json: async () => ({
+        error: 'Username is already in use',
+      }),
+    };
+
+    await assert.rejects(
+      async () => {
+        await api.requestRegistrationOtp('new@example.com', 'Pranav', 'password123');
+      },
+      (err: Error) => {
+        assert.equal(err.message, 'Username is already in use');
+        return true;
+      }
+    );
+  });
+
+  test('requestRegistrationOtp handles Resend restriction HTTP 403 error', async () => {
+    mockFetchResponse = {
+      status: 403,
+      ok: false,
+      json: async () => ({
+        error: 'Email delivery restricted: Email provider is in testing mode and only permits sending to verified addresses.',
+      }),
+    };
+
+    await assert.rejects(
+      async () => {
+        await api.requestRegistrationOtp('new@example.com', 'testuser', 'password123');
+      },
+      (err: Error) => {
+        assert.ok(err.message.includes('Email delivery restricted'));
+        return true;
+      }
+    );
+  });
+
+  test('checkUsername queries /auth/check-username for availability', async () => {
+    mockFetchResponse = {
+      status: 200,
+      ok: true,
+      json: async () => ({
+        available: true,
+        message: 'Username is available',
+      }),
+    };
+
+    const res = await api.checkUsername('newuser');
+    assert.ok(capturedFetch);
+    assert.ok(capturedFetch.url.includes('/auth/check-username?username=newuser'));
+    assert.equal(res.available, true);
+  });
+
   test('verifyRegistrationOtp sends POST to /auth/register/verify-otp and stores session', async () => {
     mockFetchResponse = {
       status: 200,

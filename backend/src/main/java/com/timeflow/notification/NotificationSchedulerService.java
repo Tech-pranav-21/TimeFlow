@@ -187,7 +187,7 @@ public class NotificationSchedulerService {
                             );
                             if (n.isPresent()) {
                                 count++;
-                                if (pref.emailEnabled && deliveryService != null) {
+                                if (pref.emailEnabled && !user.isDemo && deliveryService != null) {
                                     deliveryService.sendTaskReminderEmail(user, dedupKey, task.title, task.time, task.deadline, task.priority, false);
                                 }
                             }
@@ -222,7 +222,7 @@ public class NotificationSchedulerService {
                             );
                             if (n.isPresent()) {
                                 count++;
-                                if (pref.emailEnabled && deliveryService != null) {
+                                if (pref.emailEnabled && !user.isDemo && deliveryService != null) {
                                     deliveryService.sendTaskReminderEmail(user, dedupKey, task.title, task.time, task.deadline, task.priority, false);
                                 }
                             }
@@ -269,7 +269,7 @@ public class NotificationSchedulerService {
                             );
                             if (n.isPresent()) {
                                 count++;
-                                if (pref.emailEnabled && deliveryService != null) {
+                                if (pref.emailEnabled && !user.isDemo && deliveryService != null) {
                                     deliveryService.sendTaskReminderEmail(user, dedupKey, task.title, task.time, task.deadline, task.priority, true);
                                 }
                             }
@@ -314,7 +314,7 @@ public class NotificationSchedulerService {
                     );
                     if (n.isPresent()) {
                         count++;
-                        if (pref.emailEnabled && deliveryService != null) {
+                        if (pref.emailEnabled && !user.isDemo && deliveryService != null) {
                             deliveryService.sendTimetableReminderEmail(user, dedupKey, entry.title, entry.startTime, entry.endTime);
                         }
                     }
@@ -420,7 +420,7 @@ public class NotificationSchedulerService {
         );
 
         if (n.isPresent()) {
-            if (pref.emailEnabled && deliveryService != null) {
+            if (pref.emailEnabled && !user.isDemo && deliveryService != null) {
                 deliveryService.sendDailyDigestEmail(user, dedupKey, pendingCount, eventCount);
             }
             if (pref.pushEnabled) {
@@ -474,7 +474,7 @@ public class NotificationSchedulerService {
             }
 
             // Email Delivery
-            if (("EMAIL".equals(deliveryPref) || "BOTH".equals(deliveryPref)) && pref.emailEnabled && pref.customRemindersEnabled && deliveryService != null) {
+            if (("EMAIL".equals(deliveryPref) || "BOTH".equals(deliveryPref)) && pref.emailEnabled && !user.isDemo && pref.customRemindersEnabled && deliveryService != null) {
                 deliveryService.sendCustomReminderEmail(user, dedupKey, reminder.title, reminder.description);
             }
 

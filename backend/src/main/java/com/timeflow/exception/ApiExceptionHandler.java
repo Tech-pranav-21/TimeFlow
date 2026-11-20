@@ -179,6 +179,13 @@ public class ApiExceptionHandler {
         return clientError(HttpStatus.TOO_MANY_REQUESTS, e.getMessage(), e);
     }
 
+    @ExceptionHandler(com.timeflow.email.EmailDeliveryException.class)
+    ResponseEntity<?> emailDeliveryFailed(com.timeflow.email.EmailDeliveryException e) {
+        log.warn("Email delivery rejected by provider (status {}): {}", e.getStatusCode(), e.getMessage());
+        HttpStatus status = e.getStatusCode() == 403 ? HttpStatus.FORBIDDEN : HttpStatus.BAD_REQUEST;
+        return clientError(status, e.getUserMessage(), e);
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<?> denied(AccessDeniedException e) {
         log.debug("Access denied detail", e);

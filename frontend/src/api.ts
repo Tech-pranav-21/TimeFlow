@@ -887,6 +887,10 @@ export const api = {
     return res.feedbacks || [];
   },
 
+  async checkUsername(username: string): Promise<{ available: boolean; message?: string; error?: string }> {
+    return fetchApi<{ available: boolean; message?: string; error?: string }>(`/auth/check-username?username=${encodeURIComponent(username)}`);
+  },
+
   async requestRegistrationOtp(email: string, username: string, password: string): Promise<{ message: string; email: string; cooldownSeconds: number }> {
     return fetchApi<{ message: string; email: string; cooldownSeconds: number }>('/auth/register/send-otp', {
       method: 'POST',
