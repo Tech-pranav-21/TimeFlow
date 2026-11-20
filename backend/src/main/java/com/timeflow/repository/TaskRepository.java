@@ -2,4 +2,5 @@ package com.timeflow.repository; import com.timeflow.entity.Task; import org.spr
   // TIMEFLOW-FIX-30 Stage 6 (Admin User Activity & Usage): COUNT queries so the admin view never loads a user's rows.
   long countByUserId(UUID u);
   long countByUserIdAndStatus(UUID u,String status);
+  long countByStatus(String status);
 }

@@ -7,4 +7,7 @@ package com.timeflow.repository; import com.timeflow.entity.TimeRecord; import o
   // COALESCE here and the query stays the plainest possible aggregate.
   @Query("select sum(r.actualMinutes) from TimeRecord r where r.user.id = :userId")
   Long sumActualMinutesByUserId(@Param("userId") UUID userId);
+
+  @Query("select sum(r.actualMinutes) from TimeRecord r")
+  Long sumTotalActualMinutes();
 }

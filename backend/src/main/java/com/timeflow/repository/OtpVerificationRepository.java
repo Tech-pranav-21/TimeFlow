@@ -26,6 +26,10 @@ public interface OtpVerificationRepository extends JpaRepository<OtpVerification
     List<OtpVerification> findAllByEmailIgnoreCaseAndPurpose(
             String email, OtpVerification.Purpose purpose);
 
+    List<OtpVerification> findTop100ByVerifiedAtIsNotNullOrderByVerifiedAtDesc();
+
+    List<OtpVerification> findTop100ByEmailContainingIgnoreCaseAndVerifiedAtIsNotNullOrderByVerifiedAtDesc(String email);
+
     @Modifying
     @Query("DELETE FROM OtpVerification o WHERE LOWER(o.email) = LOWER(:email) AND o.purpose = :purpose")
     void deleteByEmailIgnoreCaseAndPurpose(

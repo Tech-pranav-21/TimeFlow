@@ -3,6 +3,7 @@ import { ShieldCheck } from 'lucide-react';
 import { Spinner } from '../components/ui/Spinner.js';
 import { markAdminNavigation } from './adminFocus.js';
 import { AdminAuthProvider, useAdminAuth } from './AdminAuthContext.js';
+import { AdminToastProvider } from './AdminToastContext.js';
 import { AdminAuditLogsPage } from './AdminAuditLogsPage.js';
 import { AdminDashboardPage } from './AdminDashboardPage.js';
 import { AdminDemosPage } from './AdminDemosPage.js';
@@ -12,6 +13,8 @@ import { AdminSettingsPage } from './AdminSettingsPage.js';
 import { AdminSystemHealthPage } from './AdminSystemHealthPage.js';
 import { AdminUserActivityPage } from './AdminUserActivityPage.js';
 import { AdminUsersPage } from './AdminUsersPage.js';
+import { AdminAnalyticsPage } from './AdminAnalyticsPage.js';
+import { AdminActivityPage } from './AdminActivityPage.js';
 import {
   adminPathForSection,
   adminSectionForPath,
@@ -103,6 +106,14 @@ const AdminShell: React.FC = () => {
     return <AdminUserActivityPage key={activityUserId} userId={activityUserId} onNavigate={navigate} />;
   }
 
+  if (section === 'analytics') {
+    return <AdminAnalyticsPage onNavigate={navigate} />;
+  }
+
+  if (section === 'activity') {
+    return <AdminActivityPage onNavigate={navigate} />;
+  }
+
   if (section === 'audit-logs') {
     return <AdminAuditLogsPage onNavigate={navigate} />;
   }
@@ -136,7 +147,9 @@ const AdminShell: React.FC = () => {
 
 export const AdminApp: React.FC = () => (
   <AdminAuthProvider>
-    <AdminShell />
+    <AdminToastProvider>
+      <AdminShell />
+    </AdminToastProvider>
   </AdminAuthProvider>
 );
 

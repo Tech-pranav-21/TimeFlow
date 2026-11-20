@@ -2,12 +2,22 @@ package com.timeflow.controller;
 
 import com.timeflow.admin.AdminSystemHealth;
 import com.timeflow.admin.SystemHealthService;
+import com.timeflow.audit.AuditLogEntry;
+import com.timeflow.audit.AuditLogPage;
+import com.timeflow.audit.AuditLogQuery;
+import com.timeflow.audit.AuditLogService;
+import com.timeflow.audit.AuditResult;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseBody;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 /**
  * TIMEFLOW-FIX-30 Stage 9: Admin System Health - one read-only endpoint, {@code GET /api/admin/system-health}.
@@ -39,13 +49,51 @@ public class AdminSystemHealthController {
 
   private final SystemHealthService health;
 
+  @Autowired(required = false)
+  private AuditLogService audit;
+
   public AdminSystemHealthController(SystemHealthService health) {
     this.health = health;
   }
 
+  public void setAuditLogService(AuditLogService audit) {
+    this.audit = audit;
+  }
+
   @GetMapping
-  ResponseEntity<AdminSystemHealth> systemHealth() {
+  public ResponseEntity<AdminSystemHealth> systemHealth() {
     // no-store: a health reading is only true at the moment it was taken, so no browser or proxy may replay it.
     return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(health.check());
+  }
+
+  @GetMapping("/metrics")
+  public ResponseEntity<Map<String, Object>> metrics() {
+    long failedLogins = 0;
+    long failedActions = 0;
+    List<Map<String, String>> recentErrors = new ArrayList<>();
+    if (audit != null) {
+      AuditLogPage failures = audit.search(AuditLogQuery.of(null, AuditResult.FAILURE, null, 0, 10));
+      if (failures != null && failures.items() != null) {
+        for (AuditLogEntry entry : failures.items()) {
+          if (entry.action() != null && entry.action().contains("LOGIN")) {
+            failedLogins++;
+          } else {
+            failedActions++;
+          }
+          recentErrors.add(Map.of(
+              "timestamp", entry.timestamp() != null ? entry.timestamp() : "",
+              "action", entry.action() != null ? entry.action() : "",
+              "details", entry.details() != null ? entry.details() : "Operation rejected"
+          ));
+        }
+      }
+    }
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(Map.of(
+            "failedLogins", failedLogins,
+            "failedActions", failedActions,
+            "recentErrors", recentErrors
+        ));
   }
 }

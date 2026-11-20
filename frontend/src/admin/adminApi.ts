@@ -88,6 +88,114 @@ export interface AdminUserSummary {
   lastLoginAt?: string;
   status: AdminAccountStatus;
   bannedUntil?: string;
+  emailVerified?: boolean;
+}
+
+export interface AdminUserListQuery {
+  q?: string;
+  status?: string;
+  startDate?: string;
+  endDate?: string;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+  page?: number;
+  size?: number;
+}
+
+export interface AdminUserListResponse {
+  users: AdminUserSummary[];
+  page: number;
+  size: number;
+  totalUsers: number;
+  totalPages: number;
+}
+
+export interface DailyTrend {
+  date: string;
+  label: string;
+  count: number;
+  cumulative: number;
+}
+
+export interface MonthlyTrend {
+  month: string;
+  label: string;
+  count: number;
+}
+
+export interface StatusDistribution {
+  active: number;
+  temporarilyBanned: number;
+  disabled: number;
+  total: number;
+}
+
+export interface VerificationStats {
+  verified: number;
+  unverified: number;
+  total: number;
+  rate: number;
+}
+
+export interface UserActivityOverviewStats {
+  totalUsers: number;
+  activeUsers: number;
+  inactiveUsers: number;
+  blockedUsers: number;
+  totalTasks: number;
+  completedTasks: number;
+  totalTrackedMinutes: number;
+  totalRoadmapTopics: number;
+}
+
+export interface DemoAnalyticsStats {
+  activeSessions: number;
+  sessionsToday: number;
+  sessionsThisWeek: number;
+  totalSessions: number;
+}
+
+export interface AdminAnalyticsData {
+  range: string;
+  registrationTrends: DailyTrend[];
+  monthlyRegistrations: MonthlyTrend[];
+  statusDistribution: StatusDistribution;
+  verificationStats: VerificationStats;
+  userActivityOverview: UserActivityOverviewStats;
+  demoStats: DemoAnalyticsStats;
+}
+
+export interface AdminOverviewExtra {
+  inactiveUsers: number;
+  blockedUsers: number;
+  verifiedUsers: number;
+  totalUsers: number;
+}
+
+export interface PlatformActivityItem {
+  id: string;
+  type: string;
+  category: string;
+  timestamp: string;
+  userEmail: string;
+  username?: string;
+  userId?: string;
+  result: string;
+  details: string;
+}
+
+export interface PlatformActivityResponse {
+  items: PlatformActivityItem[];
+  page: number;
+  size: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+export interface AdminSystemHealthMetrics {
+  failedLogins: number;
+  failedActions: number;
+  recentErrors: { timestamp: string; action: string; details: string }[];
 }
 
 // TIMEFLOW-FIX-30 Stage 5: Admin Dashboard statistics - exactly the ten counts the backend's
@@ -419,9 +527,49 @@ export const adminApi = {
 
   // ---- Stage 2: Admin User Management ----
 
-  async listUsers(q?: string): Promise<AdminUserSummary[]> {
-    const query = q && q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
-    return fetchAdminApi<AdminUserSummary[]>(`/users${query}`);
+  async listUsers(param?: string | AdminUserListQuery): Promise<AdminUserSummary[]> {
+    if (typeof param === 'string' || param === undefined) {
+      const query = param && param.trim() ? `?q=${encodeURIComponent(param.trim())}` : '';
+      return fetchAdminApi<AdminUserSummary[]>(`/users${query}`);
+    }
+    const params = new URLSearchParams();
+    if (param.q) params.set('q', param.q.trim());
+    if (param.status) params.set('status', param.status);
+    if (param.startDate) params.set('startDate', param.startDate);
+    if (param.endDate) params.set('endDate', param.endDate);
+    if (param.sortBy) params.set('sortBy', param.sortBy);
+    if (param.sortDir) params.set('sortDir', param.sortDir);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await fetchAdminApi<any>(`/users${qs}`);
+    return Array.isArray(res) ? res : res.users || [];
+  },
+
+  async getPagedUsers(query: AdminUserListQuery = {}): Promise<AdminUserListResponse> {
+    const params = new URLSearchParams();
+    if (query.q) params.set('q', query.q.trim());
+    if (query.status) params.set('status', query.status);
+    if (query.startDate) params.set('startDate', query.startDate);
+    if (query.endDate) params.set('endDate', query.endDate);
+    if (query.sortBy) params.set('sortBy', query.sortBy);
+    if (query.sortDir) params.set('sortDir', query.sortDir);
+    if (query.page !== undefined) params.set('page', String(query.page));
+    if (query.size !== undefined) params.set('size', String(query.size));
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await fetchAdminApi<any>(`/users${qs}`);
+    if (Array.isArray(res)) {
+      return {
+        users: res,
+        page: 0,
+        size: res.length,
+        totalUsers: res.length,
+        totalPages: 1
+      };
+    }
+    return res;
+  },
+
+  async getUser(id: string): Promise<AdminUserSummary> {
+    return fetchAdminApi<AdminUserSummary>(`/users/${encodeURIComponent(id)}`);
   },
 
   async banUser(id: string, minutes: number): Promise<AdminUserSummary> {
@@ -451,6 +599,30 @@ export const adminApi = {
 
   async getDashboardStats(): Promise<AdminDashboardStats> {
     return fetchAdminApi<AdminDashboardStats>('/dashboard/stats');
+  },
+
+  async getAnalytics(range: string = '30d'): Promise<AdminAnalyticsData> {
+    return fetchAdminApi<AdminAnalyticsData>(`/dashboard/analytics?range=${encodeURIComponent(range)}`);
+  },
+
+  async getOverviewExtra(): Promise<AdminOverviewExtra> {
+    return fetchAdminApi<AdminOverviewExtra>('/dashboard/overview-extra');
+  },
+
+  // ---- Phase 5: Activity Feed ----
+
+  async getActivityFeed(query: { type?: string; search?: string; page?: number; size?: number } = {}): Promise<PlatformActivityResponse> {
+    const params = new URLSearchParams();
+    if (query.type) params.set('type', query.type);
+    if (query.search) params.set('search', query.search);
+    if (query.page !== undefined) params.set('page', String(query.page));
+    if (query.size !== undefined) params.set('size', String(query.size));
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return fetchAdminApi<PlatformActivityResponse>(`/activity${qs}`);
+  },
+
+  async getSystemHealthMetrics(): Promise<AdminSystemHealthMetrics> {
+    return fetchAdminApi<AdminSystemHealthMetrics>('/system-health/metrics');
   },
 
   // ---- Stage 6: Admin User Activity & Usage ----

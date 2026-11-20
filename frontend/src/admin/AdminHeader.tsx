@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Activity, FlaskConical, LayoutDashboard, LogOut, MessageSquare, ScrollText, Settings, ShieldCheck, Users } from 'lucide-react';
+import { Activity, BarChart3, FlaskConical, History, LayoutDashboard, LogOut, MessageSquare, ScrollText, Settings, ShieldCheck, Users } from 'lucide-react';
 import { useAdminAuth } from './AdminAuthContext.js';
 import { consumeAdminNavigation } from './adminFocus.js';
 import { adminPathForSection, isPlainLeftClick, type AdminSection } from './adminRoute.js';
@@ -72,6 +72,22 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({ title, section, onNavi
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('analytics')}
+            className={adminButton(section === 'analytics' ? 'primary' : 'secondary', 'md', 'shrink-0')}
+            aria-label="Analytics"
+          >
+            <BarChart3 aria-hidden="true" className="h-4 w-4" /> Analytics
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('activity')}
+            className={adminButton(section === 'activity' ? 'primary' : 'secondary', 'md', 'shrink-0')}
+            aria-label="User and platform activity"
+          >
+            <History aria-hidden="true" className="h-4 w-4" /> Activity
+          </button>
           <button
             type="button"
             onClick={() => onNavigate('feedback')}

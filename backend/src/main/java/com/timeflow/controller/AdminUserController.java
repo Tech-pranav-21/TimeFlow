@@ -79,12 +79,92 @@ public class AdminUserController extends ApiSupport {
   record BanRequest(@NotNull @Min(1) @Max(MAX_BAN_MINUTES) Long minutes) {}
 
   @GetMapping
-  List<Map<String, Object>> list(@RequestParam(name = "q", required = false) String q) {
+  public Object list(
+      @RequestParam(name = "q", required = false) String q,
+      @RequestParam(name = "status", required = false) String status,
+      @RequestParam(name = "startDate", required = false) String startDate,
+      @RequestParam(name = "endDate", required = false) String endDate,
+      @RequestParam(name = "sortBy", required = false) String sortBy,
+      @RequestParam(name = "sortDir", required = false) String sortDir,
+      @RequestParam(name = "page", required = false) Integer page,
+      @RequestParam(name = "size", required = false) Integer size) {
     Instant now = Instant.now();
-    List<AppUser> found = (q == null || q.isBlank())
+
+    // Preserve exact existing method signature and mock verification if no pagination/filter parameters given
+    if (status == null && startDate == null && endDate == null && sortBy == null && page == null && size == null) {
+      List<AppUser> found = (q == null || q.isBlank())
+          ? users.findAllByOrderByCreatedAtDesc()
+          : users.findByEmailContainingIgnoreCaseOrUsernameContainingIgnoreCaseOrderByCreatedAtDesc(q.trim(), q.trim());
+      return found.stream().map(u -> out(u, now)).toList();
+    }
+
+    // Advanced search, filter, sort, and pagination:
+    List<AppUser> all = (q == null || q.isBlank())
         ? users.findAllByOrderByCreatedAtDesc()
         : users.findByEmailContainingIgnoreCaseOrUsernameContainingIgnoreCaseOrderByCreatedAtDesc(q.trim(), q.trim());
-    return found.stream().map(u -> out(u, now)).toList();
+
+    // Exclude demo users from standard user management
+    java.util.stream.Stream<AppUser> stream = all.stream().filter(u -> !u.isDemo);
+
+    // Status filter
+    if (status != null && !status.isBlank() && !status.equalsIgnoreCase("ALL")) {
+      String filterStatus = status.trim().toUpperCase();
+      if ("BLOCKED".equals(filterStatus)) {
+        stream = stream.filter(u -> u.isBlocked(now));
+      } else {
+        stream = stream.filter(u -> filterStatus.equals(u.effectiveStatus(now)));
+      }
+    }
+
+    // Date range filter on createdAt
+    if (startDate != null && !startDate.isBlank()) {
+      try {
+        Instant start = Instant.parse(startDate.trim());
+        stream = stream.filter(u -> u.createdAt != null && !u.createdAt.isBefore(start));
+      } catch (Exception ignored) {}
+    }
+    if (endDate != null && !endDate.isBlank()) {
+      try {
+        Instant end = Instant.parse(endDate.trim());
+        stream = stream.filter(u -> u.createdAt != null && !u.createdAt.isAfter(end));
+      } catch (Exception ignored) {}
+    }
+
+    // Sorting
+    java.util.Comparator<AppUser> comparator;
+    if ("activity".equalsIgnoreCase(sortBy) || "lastLoginAt".equalsIgnoreCase(sortBy)) {
+      comparator = java.util.Comparator.comparing((AppUser u) -> u.lastLoginAt != null ? u.lastLoginAt : Instant.EPOCH);
+    } else {
+      comparator = java.util.Comparator.comparing((AppUser u) -> u.createdAt != null ? u.createdAt : Instant.EPOCH);
+    }
+    if (!"asc".equalsIgnoreCase(sortDir)) {
+      comparator = comparator.reversed();
+    }
+    List<AppUser> filtered = stream.sorted(comparator).toList();
+
+    // Pagination
+    int pageSize = (size != null && size > 0 && size <= 100) ? size : 20;
+    int pageNum = (page != null && page >= 0) ? page : 0;
+    int totalItems = filtered.size();
+    int totalPages = totalItems == 0 ? 0 : (int) Math.ceil((double) totalItems / pageSize);
+
+    int fromIndex = Math.min(pageNum * pageSize, totalItems);
+    int toIndex = Math.min(fromIndex + pageSize, totalItems);
+    List<Map<String, Object>> paged = filtered.subList(fromIndex, toIndex).stream().map(u -> out(u, now)).toList();
+
+    return Map.of(
+        "users", paged,
+        "page", pageNum,
+        "size", pageSize,
+        "totalUsers", totalItems,
+        "totalPages", totalPages
+    );
+  }
+
+  @GetMapping("/{id}")
+  Map<String, Object> get(@PathVariable UUID id) {
+    AppUser target = users.findById(id).orElseThrow(() -> new NoSuchElementException("User not found"));
+    return out(target, Instant.now());
   }
 
   @PostMapping("/{id}/ban")
@@ -255,7 +335,8 @@ public class AdminUserController extends ApiSupport {
         "createdAt", iso(u.createdAt),
         "lastLoginAt", iso(u.lastLoginAt),
         "status", u.effectiveStatus(now),
-        "bannedUntil", iso(u.bannedUntil)
+        "bannedUntil", iso(u.bannedUntil),
+        "emailVerified", u.emailVerified
     );
   }
 }
