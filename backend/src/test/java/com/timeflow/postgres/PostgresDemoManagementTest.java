@@ -138,12 +138,12 @@ class PostgresDemoManagementTest {
 
     @Test
     void stage8AddedNoMigrationOfItsOwnV1ToV10AreAllAppliedAndStage10AddedOnlyV11() throws SQLException {
-        // Stage 10 (Admin Settings) added V11. What this test has always pinned still holds: the migrations up to V10 -
+        // What this test has always pinned still holds: the migrations up to V10 -
         // everything Stage 8 started from - are all applied, and Stage 8 itself contributed none of them.
         assertEquals("10", PostgresTestDatabase.scalar(
                 "SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL AND version::int <= 10"));
-        assertEquals("11", PostgresTestDatabase.scalar("SELECT max(version::int) FROM flyway_schema_history"));
-        assertEquals("11", PostgresTestDatabase.scalar("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL"));
+        assertEquals("16", PostgresTestDatabase.scalar("SELECT max(version::int) FROM flyway_schema_history"));
+        assertEquals("16", PostgresTestDatabase.scalar("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL"));
     }
 
     @Test

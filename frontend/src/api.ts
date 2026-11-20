@@ -23,7 +23,12 @@ import type {
   LearningItem,
   AvailableTimeSlots,
   FeedbackCategory,
-  FeedbackItem
+  FeedbackItem,
+  AppNotification,
+  NotificationPageResponse,
+  NotificationPreference,
+  CustomReminder,
+  NotificationCategory
 } from './types.js';
 import { USER_MESSAGES, errorForResponse, parseJsonBody, readServerMessage, safeFetch } from './lib/apiErrors.js';
 import { isDemoExpiredMessage } from './lib/demoSession.js';
@@ -931,6 +936,95 @@ export const api = {
     return fetchApi<{ message: string }>('/auth/reset-password', {
       method: 'POST',
       body: JSON.stringify({ token, newPassword }),
+    });
+  },
+
+  // ---------------- Phase 6: Notifications & Reminders ----------------
+
+  async listNotifications(unreadOnly = false, page = 0, size = 20, category?: NotificationCategory): Promise<NotificationPageResponse> {
+    return fetchApi<NotificationPageResponse>(
+      `/notifications?unreadOnly=${unreadOnly}&page=${page}&size=${size}${category ? `&category=${encodeURIComponent(category)}` : ''}`
+    );
+  },
+
+  async getUnreadNotificationCount(): Promise<{ unreadCount: number }> {
+    return fetchApi<{ unreadCount: number }>('/notifications/unread-count');
+  },
+
+  async markNotificationAsRead(id: string): Promise<{ success: boolean; unreadCount: number }> {
+    return fetchApi<{ success: boolean; unreadCount: number }>(`/notifications/${id}/read`, {
+      method: 'PATCH',
+    });
+  },
+
+  async markAllNotificationsAsRead(): Promise<{ success: boolean; updatedCount: number; unreadCount: number }> {
+    return fetchApi<{ success: boolean; updatedCount: number; unreadCount: number }>('/notifications/mark-all-read', {
+      method: 'POST',
+    });
+  },
+
+  async deleteNotification(id: string): Promise<{ success: boolean; unreadCount: number }> {
+    return fetchApi<{ success: boolean; unreadCount: number }>(`/notifications/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getNotificationPreferences(): Promise<NotificationPreference> {
+    return fetchApi<NotificationPreference>('/notifications/preferences');
+  },
+
+  async updateNotificationPreferences(updates: Partial<NotificationPreference>): Promise<NotificationPreference> {
+    return fetchApi<NotificationPreference>('/notifications/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async listCustomReminders(): Promise<CustomReminder[]> {
+    return fetchApi<CustomReminder[]>('/reminders');
+  },
+
+  async createCustomReminder(reminder: {
+    title: string;
+    description?: string;
+    remindAt: string;
+    repeatOption?: string;
+    deliveryPreference?: string;
+  }): Promise<CustomReminder> {
+    return fetchApi<CustomReminder>('/reminders', {
+      method: 'POST',
+      body: JSON.stringify(reminder),
+    });
+  },
+
+  async updateCustomReminder(id: string, updates: Partial<CustomReminder>): Promise<CustomReminder> {
+    return fetchApi<CustomReminder>(`/reminders/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async deleteCustomReminder(id: string): Promise<{ success: boolean }> {
+    return fetchApi<{ success: boolean }>(`/reminders/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getPushPublicKey(): Promise<{ publicKey: string; configured: boolean }> {
+    return fetchApi<{ publicKey: string; configured: boolean }>('/notifications/push/public-key');
+  },
+
+  async subscribePush(endpoint: string, p256dh: string, auth: string): Promise<{ success: boolean }> {
+    return fetchApi<{ success: boolean }>('/notifications/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint, p256dh, auth }),
+    });
+  },
+
+  async unsubscribePush(endpoint: string): Promise<{ success: boolean }> {
+    return fetchApi<{ success: boolean }>('/notifications/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
     });
   },
 };

@@ -36,6 +36,7 @@ class PostgresAdminSettingsMigrationTest {
         return Flyway.configure()
                 .dataSource(PostgresTestDatabase.url(), PostgresTestDatabase.username(), PostgresTestDatabase.password())
                 .locations("classpath:db/migration")
+                .target("11")
                 .load();
     }
 

@@ -30,6 +30,9 @@ export const Navbar: React.FC = () => {
     profile,
     isMobileMenuOpen,
     setIsMobileMenuOpen,
+    unreadNotificationCount,
+    isNotificationsOpen,
+    setIsNotificationsOpen,
   } = useTimeFlow();
 
   const [searchVal, setSearchVal] = useState('');
@@ -117,14 +120,22 @@ export const Navbar: React.FC = () => {
           </div>
         )}
 
-        {/* Notification Bell with red badge */}
+        {/* Notification Bell with unread count badge */}
         <button
           type="button"
-          aria-label="Notifications"
-          className="relative flex h-8 w-8 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink"
+          aria-label={unreadNotificationCount > 0 ? `${unreadNotificationCount} unread notifications` : 'Notifications'}
+          onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
+          className={cn(
+            "relative flex h-8 w-8 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink",
+            isNotificationsOpen && "bg-surface-sunken text-ink"
+          )}
         >
           <Bell className="h-4 w-4" />
-          <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-surface" />
+          {unreadNotificationCount > 0 && (
+            <span className="absolute -top-1 -right-1 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white shadow-xs">
+              {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
+            </span>
+          )}
         </button>
 
         {/* Quick actions dropdown — add task */}

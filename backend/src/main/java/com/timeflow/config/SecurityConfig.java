@@ -101,7 +101,10 @@ public class SecurityConfig {
                         "/api/health",
                         "/actuator/health",
                         "/api/demo/start",
-                        "/api/feedback/public"
+                        "/api/feedback/public",
+                        // TIMEFLOW Phase 6 Part 1: Internal scheduler trigger is invoked by external cron
+                        // with Bearer SCHEDULER_SECRET_KEY, verified and rate-limited inside InternalSchedulerController
+                        "/api/internal/scheduler/trigger"
                 ).permitAll().anyRequest().authenticated())
                 .addFilterBefore(jwt, UsernamePasswordAuthenticationFilter.class)
                 .build();

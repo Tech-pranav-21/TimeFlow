@@ -102,11 +102,11 @@ export const AdminActivityPage: React.FC<{ onNavigate: (section: AdminSection) =
     if (result === 'FAILURE') return adminBadge('danger');
     switch (type) {
       case 'REGISTRATION':
-        return adminBadge('primary');
+        return adminBadge('brand');
       case 'LOGIN':
         return adminBadge('success');
       case 'VERIFICATION':
-        return adminBadge('info');
+        return adminBadge('brand');
       case 'BLOCK':
         return adminBadge('warning');
       case 'UNBLOCK':

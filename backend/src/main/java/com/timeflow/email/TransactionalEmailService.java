@@ -16,6 +16,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 @Service
@@ -261,47 +262,218 @@ public class TransactionalEmailService implements EmailService {
         sendAsync(toEmail, subject, html, text);
     }
 
+    @Override
+    public void sendTaskReminderEmail(String toEmail, String username, String taskTitle, String taskTime, String deadline, String priority, boolean isOverdue) {
+        String displayName = (username != null && !username.isBlank()) ? username : "there";
+        String statusLabel = isOverdue ? "Overdue Task Alert" : "Upcoming Task Reminder";
+        String color = isOverdue ? "#e11d48" : "#1677f2";
+        String subject = (isOverdue ? "[Overdue] " : "[Reminder] ") + taskTitle + " - TimeFlow";
+
+        String html = """
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0d1526; line-height: 1.6; background-color: #ffffff; border: 1px solid #e4e7ef; border-radius: 12px;">
+              <h2 style="color: %s; margin-bottom: 16px;">%s</h2>
+              <p>Hello %s,</p>
+              <p>%s:</p>
+              <div style="background: #f8fafc; border-left: 4px solid %s; border-radius: 4px; padding: 16px; margin: 20px 0;">
+                <h3 style="margin: 0 0 8px 0; color: #0f172a; font-size: 18px;">%s</h3>
+                <p style="margin: 4px 0; font-size: 14px; color: #475569;"><strong>Scheduled Time:</strong> %s</p>
+                <p style="margin: 4px 0; font-size: 14px; color: #475569;"><strong>Deadline:</strong> %s</p>
+                <p style="margin: 4px 0; font-size: 14px; color: #475569;"><strong>Priority:</strong> %s</p>
+              </div>
+              <p><a href="%s" style="display: inline-block; background: %s; color: #ffffff; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: 600;">View in TimeFlow</a></p>
+              <hr style="border: none; border-top: 1px solid #e4e7ef; margin: 32px 0 16px 0;" />
+              <p style="font-size: 12px; color: #5e6f84;">TimeFlow &middot; Personal Productivity & Time-Management System</p>
+            </div>
+            """.formatted(color, statusLabel, escapeHtml(displayName),
+                isOverdue ? "You have a task that is currently overdue" : "Here is a reminder for your upcoming task",
+                color, escapeHtml(taskTitle),
+                taskTime != null ? escapeHtml(taskTime) : "Today",
+                deadline != null ? escapeHtml(deadline) : "None specified",
+                escapeHtml(priority != null ? priority.toUpperCase() : "MEDIUM"),
+                frontendUrl, color);
+
+        String text = "Hello " + displayName + ",\n\n"
+                + (isOverdue ? "Overdue Task Alert: " : "Upcoming Task Reminder: ") + taskTitle + "\n"
+                + "Scheduled: " + (taskTime != null ? taskTime : "Today") + "\n"
+                + "Deadline: " + (deadline != null ? deadline : "None") + "\n"
+                + "Priority: " + (priority != null ? priority : "medium") + "\n\n"
+                + "View your task: " + frontendUrl + "\n\n"
+                + "TimeFlow - Personal Productivity";
+
+        sendAsync(toEmail, subject, html, text);
+    }
+
+    @Override
+    public void sendTimetableReminderEmail(String toEmail, String username, String eventTitle, String startTime, String endTime) {
+        String displayName = (username != null && !username.isBlank()) ? username : "there";
+        String subject = "[Timetable] Upcoming: " + eventTitle + " (" + startTime + ") - TimeFlow";
+
+        String html = """
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0d1526; line-height: 1.6; background-color: #ffffff; border: 1px solid #e4e7ef; border-radius: 12px;">
+              <h2 style="color: #1677f2; margin-bottom: 16px;">Upcoming Timetable Block</h2>
+              <p>Hello %s,</p>
+              <p>Your scheduled block is starting soon:</p>
+              <div style="background: #f8fafc; border-left: 4px solid #1677f2; border-radius: 4px; padding: 16px; margin: 20px 0;">
+                <h3 style="margin: 0 0 8px 0; color: #0f172a; font-size: 18px;">%s</h3>
+                <p style="margin: 4px 0; font-size: 14px; color: #475569;"><strong>Time:</strong> %s - %s</p>
+              </div>
+              <p><a href="%s" style="display: inline-block; background: #1677f2; color: #ffffff; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: 600;">Open Timetable</a></p>
+              <hr style="border: none; border-top: 1px solid #e4e7ef; margin: 32px 0 16px 0;" />
+              <p style="font-size: 12px; color: #5e6f84;">TimeFlow &middot; Personal Productivity & Time-Management System</p>
+            </div>
+            """.formatted(escapeHtml(displayName), escapeHtml(eventTitle),
+                escapeHtml(startTime), escapeHtml(endTime != null ? endTime : ""), frontendUrl);
+
+        String text = "Hello " + displayName + ",\n\n"
+                + "Upcoming Timetable Block: " + eventTitle + "\n"
+                + "Time: " + startTime + (endTime != null ? " - " + endTime : "") + "\n\n"
+                + "Open Timetable: " + frontendUrl;
+
+        sendAsync(toEmail, subject, html, text);
+    }
+
+    @Override
+    public void sendDailyDigestEmail(String toEmail, String username, int pendingTasksCount, int todayEventsCount) {
+        String displayName = (username != null && !username.isBlank()) ? username : "there";
+        String subject = "Your Daily Productivity Briefing - TimeFlow";
+
+        String html = """
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0d1526; line-height: 1.6; background-color: #ffffff; border: 1px solid #e4e7ef; border-radius: 12px;">
+              <h2 style="color: #1677f2; margin-bottom: 16px;">Good Morning, %s!</h2>
+              <p>Here is your daily productivity summary for today:</p>
+              <div style="display: flex; gap: 16px; margin: 20px 0;">
+                <div style="flex: 1; background: #eff6ff; border-radius: 8px; padding: 16px; text-align: center;">
+                  <span style="font-size: 28px; font-weight: 700; color: #1677f2;">%d</span>
+                  <p style="margin: 4px 0 0 0; font-size: 13px; color: #1e40af; font-weight: 600;">Pending Tasks</p>
+                </div>
+                <div style="flex: 1; background: #f0fdf4; border-radius: 8px; padding: 16px; text-align: center;">
+                  <span style="font-size: 28px; font-weight: 700; color: #16a34a;">%d</span>
+                  <p style="margin: 4px 0 0 0; font-size: 13px; color: #166534; font-weight: 600;">Scheduled Events</p>
+                </div>
+              </div>
+              <p>Take a few moments to review your schedule and set your focus for the day.</p>
+              <p><a href="%s" style="display: inline-block; background: #1677f2; color: #ffffff; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: 600;">Plan Your Day</a></p>
+              <hr style="border: none; border-top: 1px solid #e4e7ef; margin: 32px 0 16px 0;" />
+              <p style="font-size: 12px; color: #5e6f84;">TimeFlow &middot; Personal Productivity & Time-Management System</p>
+            </div>
+            """.formatted(escapeHtml(displayName), pendingTasksCount, todayEventsCount, frontendUrl);
+
+        String text = "Good Morning " + displayName + "!\n\n"
+                + "Today's Productivity Briefing:\n"
+                + "- " + pendingTasksCount + " pending tasks\n"
+                + "- " + todayEventsCount + " scheduled events\n\n"
+                + "Plan your day: " + frontendUrl;
+
+        sendAsync(toEmail, subject, html, text);
+    }
+
+    @Override
+    public void sendCustomReminderEmail(String toEmail, String username, String reminderTitle, String reminderDescription) {
+        String displayName = (username != null && !username.isBlank()) ? username : "there";
+        String subject = "[Reminder] " + reminderTitle + " - TimeFlow";
+
+        String html = """
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0d1526; line-height: 1.6; background-color: #ffffff; border: 1px solid #e4e7ef; border-radius: 12px;">
+              <h2 style="color: #1677f2; margin-bottom: 16px;">Reminder: %s</h2>
+              <p>Hello %s,</p>
+              <p>This is a reminder you scheduled in TimeFlow:</p>
+              <div style="background: #f8fafc; border-left: 4px solid #1677f2; border-radius: 4px; padding: 16px; margin: 20px 0;">
+                <h3 style="margin: 0 0 8px 0; color: #0f172a; font-size: 18px;">%s</h3>
+                %s
+              </div>
+              <p><a href="%s" style="display: inline-block; background: #1677f2; color: #ffffff; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: 600;">Open TimeFlow</a></p>
+              <hr style="border: none; border-top: 1px solid #e4e7ef; margin: 32px 0 16px 0;" />
+              <p style="font-size: 12px; color: #5e6f84;">TimeFlow &middot; Personal Productivity & Time-Management System</p>
+            </div>
+            """.formatted(escapeHtml(reminderTitle), escapeHtml(displayName), escapeHtml(reminderTitle),
+                reminderDescription != null && !reminderDescription.isBlank()
+                    ? "<p style=\"margin: 4px 0; font-size: 14px; color: #475569;\">" + escapeHtml(reminderDescription) + "</p>"
+                    : "",
+                frontendUrl);
+
+        String text = "Hello " + displayName + ",\n\n"
+                + "Reminder: " + reminderTitle + "\n"
+                + (reminderDescription != null ? reminderDescription + "\n\n" : "\n")
+                + "Open TimeFlow: " + frontendUrl;
+
+        sendAsync(toEmail, subject, html, text);
+    }
+
+    @Override
+    public EmailSendResult sendEmailSync(String toEmail, String subject, String html, String text, String idempotencyKey) {
+        if (!isConfigured()) {
+            if (isProduction) {
+                log.error("CRITICAL: Cannot send transactional email '{}' to {}: RESEND_API_KEY is not configured in production.", subject, toEmail);
+                return EmailSendResult.failure("RESEND_API_KEY is not configured in production", 500);
+            } else {
+                log.info("[MOCK EMAIL] To: {} | Subject: {} | Length: {} chars | Idempotency-Key: {}",
+                        toEmail, subject, text != null ? text.length() : 0, idempotencyKey);
+                return EmailSendResult.success("mock-resend-" + UUID.randomUUID(), 200);
+            }
+        }
+
+        try {
+            Map<String, Object> body = Map.of(
+                    "from", fromEmail,
+                    "to", List.of(toEmail),
+                    "subject", subject,
+                    "html", html != null ? html : "",
+                    "text", text != null ? text : ""
+            );
+
+            String jsonBody = mapper.writeValueAsString(body);
+
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.resend.com/emails"))
+                    .header("Authorization", "Bearer " + apiKey)
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(10))
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody));
+
+            if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+                builder.header("Idempotency-Key", idempotencyKey);
+            }
+
+            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            int status = response.statusCode();
+
+            if (status >= 200 && status < 300) {
+                String messageId = extractMessageId(response.body());
+                log.info("Transactional email accepted by Resend for {} (id: {}, status: {})", toEmail, messageId, status);
+                return EmailSendResult.success(messageId, status);
+            } else {
+                String errorMsg = "Resend rejected email to " + toEmail + " with status " + status + ": " + response.body();
+                log.warn("Transactional email provider rejected message to {}: status={}, body={}", toEmail, status, response.body());
+                return EmailSendResult.failure(errorMsg, status);
+            }
+        } catch (java.net.http.HttpTimeoutException e) {
+            String errorMsg = "Resend request timed out after 10s: " + e.getMessage();
+            log.warn("Network timeout sending email to {}: {}", toEmail, e.getMessage());
+            return EmailSendResult.failure(errorMsg, 504);
+        } catch (Exception e) {
+            String errorMsg = "Failed to send email to " + toEmail + ": " + e.getMessage();
+            log.error("Unexpected error sending email to {}: {}", toEmail, e.getMessage());
+            return EmailSendResult.failure(errorMsg, 500);
+        }
+    }
+
+    private String extractMessageId(String responseBody) {
+        if (responseBody == null || responseBody.isBlank()) return "resend-msg";
+        try {
+            var node = mapper.readTree(responseBody);
+            if (node.has("id")) {
+                return node.get("id").asText();
+            }
+        } catch (Exception ignored) {}
+        return "resend-msg";
+    }
+
     private void sendAsync(String toEmail, String subject, String html, String text) {
         CompletableFuture.runAsync(() -> {
             try {
-                if (!isConfigured()) {
-                    if (isProduction) {
-                        log.error("CRITICAL: Dropping transactional email '{}' to {} because RESEND_API_KEY is not configured in production environment.", subject, toEmail);
-                    } else {
-                        // In development/test mock mode, log delivery without leaking reset tokens or sensitive email body contents
-                        log.info("[MOCK EMAIL] To: {} | Subject: {} | Length: {} chars", toEmail, subject, text.length());
-                    }
-                    return;
-                }
-
-                Map<String, Object> body = Map.of(
-                        "from", fromEmail,
-                        "to", List.of(toEmail),
-                        "subject", subject,
-                        "html", html,
-                        "text", text
-                );
-
-                String jsonBody = mapper.writeValueAsString(body);
-
-                HttpRequest request = HttpRequest.newBuilder()
-                        .uri(URI.create("https://api.resend.com/emails"))
-                        .header("Authorization", "Bearer " + apiKey)
-                        .header("Content-Type", "application/json")
-                        .timeout(Duration.ofSeconds(10))
-                        .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
-                        .build();
-
-                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-
-                if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                    log.info("Transactional email sent successfully to {} (status: {})", toEmail, response.statusCode());
-                } else {
-                    log.warn("Transactional email provider rejected message to {}: status={}, body={}", toEmail, response.statusCode(), response.body());
-                }
+                sendEmailSync(toEmail, subject, html, text, null);
             } catch (Exception e) {
-                // Ensure email failures never disrupt or roll back primary transactional workflows
-                log.error("Failed to send transactional email to {}: {}", toEmail, e.getMessage());
+                log.error("Failed to send async email to {}: {}", toEmail, e.getMessage());
             }
         });
     }

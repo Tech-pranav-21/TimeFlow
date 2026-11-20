@@ -60,6 +60,10 @@ interface TimeFlowContextType {
   setIsFeedbackModalOpen: (open: boolean) => void;
   isMobileMenuOpen: boolean;
   setIsMobileMenuOpen: (open: boolean) => void;
+  unreadNotificationCount: number;
+  refreshUnreadNotificationCount: () => Promise<void>;
+  isNotificationsOpen: boolean;
+  setIsNotificationsOpen: (open: boolean) => void;
   toastMessage: { id: number; text: string; type: 'success' | 'info' | 'warning' | 'error' } | null;
   showToast: (text: string, type?: 'success' | 'info' | 'warning' | 'error') => void;
   dismissToast: () => void;
@@ -97,6 +101,21 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
   const [isCategoriesModalOpen, setIsCategoriesModalOpen] = useState(false);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState<number>(0);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState<boolean>(false);
+
+  const refreshUnreadNotificationCount = useCallback(async () => {
+    if (!user) {
+      setUnreadNotificationCount(0);
+      return;
+    }
+    try {
+      const res = await api.getUnreadNotificationCount();
+      setUnreadNotificationCount(res.unreadCount || 0);
+    } catch (e) {
+      // Fail silently for background unread count fetch
+    }
+  }, [user]);
 
   const openAddTaskModal = useCallback((initialDate?: string, initialTime?: string) => {
     setTaskModalInitialDate(initialDate);
@@ -201,6 +220,9 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       refreshProfile();
       refreshSettings();
       refreshTimer();
+      refreshUnreadNotificationCount();
+      const interval = setInterval(refreshUnreadNotificationCount, 60000);
+      return () => clearInterval(interval);
     } else {
       setCategories([]);
       setProfile(null);
@@ -209,8 +231,9 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       setSettingsError(null);
       setActiveTimer(null);
       setElapsedSeconds(0);
+      setUnreadNotificationCount(0);
     }
-  }, [user, refreshCategories, refreshProfile, refreshSettings, refreshTimer]);
+  }, [user, refreshCategories, refreshProfile, refreshSettings, refreshTimer, refreshUnreadNotificationCount]);
 
   // Live timer tick
   useEffect(() => {
@@ -296,6 +319,10 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
         setIsFeedbackModalOpen,
         isMobileMenuOpen,
         setIsMobileMenuOpen,
+        unreadNotificationCount,
+        refreshUnreadNotificationCount,
+        isNotificationsOpen,
+        setIsNotificationsOpen,
         toastMessage,
         showToast,
         dismissToast,

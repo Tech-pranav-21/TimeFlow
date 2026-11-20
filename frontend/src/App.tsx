@@ -49,6 +49,7 @@ import { AddTaskModal } from './components/modals/AddTaskModal.js';
 import { AddActivityModal } from './components/modals/AddActivityModal.js';
 import { CategoriesModal } from './components/categories/CategoriesModal.js';
 import { FeedbackModal } from './components/modals/FeedbackModal.js';
+import { NotificationCenter } from './components/notifications/NotificationCenter.js';
 
 // Lightweight fallback shown while a lazily-loaded view's chunk is fetched.
 // Intentionally small/inline (not the full-page splash used during auth
@@ -70,6 +71,8 @@ const MainLayout: React.FC = () => {
     setIsCategoriesModalOpen,
     isFeedbackModalOpen,
     setIsFeedbackModalOpen,
+    isNotificationsOpen,
+    setIsNotificationsOpen,
     toastMessage,
     dismissToast,
   } = useTimeFlow();
@@ -184,6 +187,12 @@ const MainLayout: React.FC = () => {
           onClose={() => setIsFeedbackModalOpen(false)}
         />
       )}
+
+      {/* Phase 6: In-App Notification Center */}
+      <NotificationCenter
+        isOpen={isNotificationsOpen}
+        onClose={() => setIsNotificationsOpen(false)}
+      />
 
       {/* Toast notifications (live regions) */}
       <ToastRegion toast={toastMessage} onDismiss={dismissToast} />

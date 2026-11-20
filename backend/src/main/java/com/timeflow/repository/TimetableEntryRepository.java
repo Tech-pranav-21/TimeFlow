@@ -8,4 +8,6 @@ import java.util.UUID;
 
 public interface TimetableEntryRepository extends JpaRepository<TimetableEntry, UUID> {
     Optional<TimetableEntry> findByIdAndTimetableMonthUserId(UUID id, UUID userId);
+    java.util.List<TimetableEntry> findByTimetableMonthUserIdAndDate(UUID userId, java.time.LocalDate date);
+    java.util.List<TimetableEntry> findByTimetableMonthUserIdAndDateBetween(UUID userId, java.time.LocalDate start, java.time.LocalDate end);
 }

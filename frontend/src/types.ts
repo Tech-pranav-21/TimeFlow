@@ -238,6 +238,63 @@ export interface ReminderNotification {
   isRead: boolean;
 }
 
+export type NotificationCategory = 'TASK' | 'TIMETABLE' | 'ROADMAP' | 'DAILY' | 'CUSTOM' | 'SYSTEM';
+export type NotificationPriority = 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  title: string;
+  message: string;
+  category: NotificationCategory;
+  priority: NotificationPriority;
+  read: boolean;
+  readAt?: string;
+  referenceType?: 'task' | 'timetable' | 'roadmap' | 'custom_reminder' | 'dashboard';
+  referenceId?: string;
+  createdAt: string;
+}
+
+export interface NotificationPageResponse {
+  items: AppNotification[];
+  totalElements: number;
+  totalPages: number;
+  currentPage: number;
+  pageSize: number;
+  unreadCount: number;
+}
+
+export interface NotificationPreference {
+  userId: string;
+  inAppEnabled: boolean;
+  emailEnabled: boolean;
+  pushEnabled: boolean;
+  taskReminders: boolean;
+  deadlineReminders: boolean;
+  overdueReminders: boolean;
+  timetableReminders: boolean;
+  roadmapReminders: boolean;
+  dailyDigestEnabled: boolean;
+  dailyDigestTime: string;
+  customRemindersEnabled: boolean;
+  reminderLeadTimeMinutes: number;
+  timezone: string;
+  updatedAt: string;
+}
+
+export interface CustomReminder {
+  id: string;
+  userId: string;
+  title: string;
+  description?: string;
+  remindAt: string;
+  repeatOption: 'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY';
+  active: boolean;
+  deliveryPreference: 'IN_APP' | 'EMAIL' | 'BOTH' | 'PUSH';
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DashboardData {
   currentDate: string; // "YYYY-MM-DD"
   currentTime: string; // "HH:mm"

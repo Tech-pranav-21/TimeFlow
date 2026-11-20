@@ -8,6 +8,7 @@ public interface UserRepository extends JpaRepository<AppUser,UUID>{
   // (e.g. RoadmapRepository#findByUserIdOrderByCreatedAtDesc).
   List<AppUser> findAllByOrderByCreatedAtDesc();
   List<AppUser> findByEmailContainingIgnoreCaseOrUsernameContainingIgnoreCaseOrderByCreatedAtDesc(String email,String username);
+  List<AppUser> findByDisabledFalse();
   // TIMEFLOW-FIX-30 Stage 3: every current demo session, so DemoSessionCleanupService can check
   // each one against DemoSessionPolicy directly instead of duplicating that policy as JPQL.
   List<AppUser> findByIsDemoTrue();

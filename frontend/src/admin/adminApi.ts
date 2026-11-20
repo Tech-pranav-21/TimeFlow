@@ -528,9 +528,13 @@ export const adminApi = {
   // ---- Stage 2: Admin User Management ----
 
   async listUsers(param?: string | AdminUserListQuery): Promise<AdminUserSummary[]> {
-    if (typeof param === 'string' || param === undefined) {
-      const query = param && param.trim() ? `?q=${encodeURIComponent(param.trim())}` : '';
+    if (typeof param === 'string') {
+      const trimmed = param.trim();
+      const query = trimmed ? `?q=${encodeURIComponent(trimmed)}` : '';
       return fetchAdminApi<AdminUserSummary[]>(`/users${query}`);
+    }
+    if (!param) {
+      return fetchAdminApi<AdminUserSummary[]>('/users');
     }
     const params = new URLSearchParams();
     if (param.q) params.set('q', param.q.trim());

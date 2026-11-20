@@ -19,6 +19,8 @@ import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { useAuth } from '../../context/AuthContext.js';
 import type { UserSettings } from '../../types.js';
 import { THEME_STORAGE_KEY, applyTheme } from '../../lib/userPreferences.js';
+import { NotificationSettingsSection } from './NotificationSettingsSection.js';
+import { CustomRemindersModal } from '../modals/CustomRemindersModal.js';
 import {
   Alert,
   Button,
@@ -71,6 +73,7 @@ export const SettingsView: React.FC = () => {
   const [deadlineReminderTiming, setDeadlineReminderTiming] = useState(settings?.deadlineReminderTiming || '1 day before');
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [isCustomRemindersOpen, setIsCustomRemindersOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -373,43 +376,13 @@ export const SettingsView: React.FC = () => {
 
         {/* Right Column: Notifications & Holidays */}
         <div className="space-y-6">
-          {/* Notifications & reminders */}
-          <Card as="section" aria-labelledby="notifications-title" className="shadow-card">
-            <SectionHeading id="notifications-title" icon={<Bell />} title="Notifications & reminders" description="Configure when and how TimeFlow alerts you." />
+          {/* Notifications & Reminders Center (Phase 6) */}
+          <NotificationSettingsSection onOpenCustomReminders={() => setIsCustomRemindersOpen(true)} />
 
-            <div className="mt-4 divide-y divide-line">
-              <Switch checked={notifications} onChange={setNotifications} label="Enable notifications" description="Master switch for all TimeFlow notifications." />
-
-              <div className="pt-2">
-                <Switch checked={timetableReminders} onChange={setTimetableReminders} disabled={!notifications} label="Timetable reminders" description="Get notified about upcoming scheduled blocks." />
-                <Switch checked={taskReminders} onChange={setTaskReminders} disabled={!notifications} label="Task reminders" description="Get notified about upcoming tasks." />
-                <Switch checked={deadlineReminders} onChange={setDeadlineReminders} disabled={!notifications} label="Deadline reminders" description="Get notified as task deadlines approach." />
-                <Switch checked={incompleteReminders} onChange={setIncompleteReminders} disabled={!notifications} label="Incomplete task reminders" description="Get reminded about tasks left incomplete." />
-
-                <div className="grid grid-cols-1 gap-4 pt-4 sm:grid-cols-2">
-                  <Field label="Reminder timing">
-                    <Select disabled={!notifications} value={reminderTimingMinutes} onChange={e => setReminderTimingMinutes(Number(e.target.value))}>
-                      {REMINDER_TIMING_OPTIONS.map(mins => (
-                        <option key={mins} value={mins}>
-                          {mins} minutes before
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-
-                  <Field label="Deadline reminder timing">
-                    <Select disabled={!notifications} value={deadlineReminderTiming} onChange={e => setDeadlineReminderTiming(e.target.value)}>
-                      {DEADLINE_TIMING_OPTIONS.map(opt => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                </div>
-              </div>
-            </div>
-          </Card>
+          <CustomRemindersModal
+            isOpen={isCustomRemindersOpen}
+            onClose={() => setIsCustomRemindersOpen(false)}
+          />
 
           {/* Holiday dates */}
           <Card as="section" aria-labelledby="holidays-title" className="space-y-4 shadow-card">

@@ -51,11 +51,11 @@ final class PostgresTestDatabase {
     }
 
     static String url() {
-        return requiredEnv(URL_ENV);
+        return requiredEnv(URL_ENV).trim();
     }
 
     static String username() {
-        return requiredEnv(USERNAME_ENV);
+        return requiredEnv(USERNAME_ENV).trim();
     }
 
     static String password() {
