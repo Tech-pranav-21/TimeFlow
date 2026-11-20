@@ -33,6 +33,12 @@ app:
     # fails fast at startup instead of silently running with a known secret.
     secret: ${TIMEFLOW_JWT_SECRET:${JWT_SECRET:}}
     expiry-minutes: ${JWT_EXPIRY_MINUTES:2880}
+  otp:
+    # Phase 4 HMAC-SHA256 secret for OTP storage. Defaults to TIMEFLOW_JWT_SECRET if unset.
+    secret: ${TIMEFLOW_OTP_SECRET:${TIMEFLOW_JWT_SECRET:${JWT_SECRET:}}}
+    expiry-minutes: ${OTP_EXPIRY_MINUTES:10}
+    cooldown-seconds: ${OTP_COOLDOWN_SECONDS:60}
+    max-attempts: ${OTP_MAX_ATTEMPTS:5}
   demo-login:
     # Disabled everywhere by default, including local development. The old
     # shared demo pair (alex@example.com / password123) is rejected by

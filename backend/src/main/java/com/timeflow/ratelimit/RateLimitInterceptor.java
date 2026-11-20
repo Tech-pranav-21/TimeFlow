@@ -35,7 +35,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class RateLimitInterceptor implements HandlerInterceptor {
 
     static final String[] PROTECTED_PATHS = {
-            "/api/auth/login", "/api/auth/signup", "/api/admin/auth/login", "/api/demo/start"
+            "/api/auth/login", "/api/auth/signup", "/api/admin/auth/login", "/api/demo/start",
+            "/api/auth/register/send-otp"
     };
 
     private static final Logger log = LoggerFactory.getLogger(RateLimitInterceptor.class);
@@ -127,7 +128,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         return switch (path) {
             case "/api/auth/login" -> RateLimitBucket.LOGIN;
             case "/api/admin/auth/login" -> RateLimitBucket.ADMIN_LOGIN;
-            case "/api/auth/signup" -> RateLimitBucket.SIGNUP;
+            case "/api/auth/signup", "/api/auth/register/send-otp" -> RateLimitBucket.SIGNUP;
             case "/api/demo/start" -> RateLimitBucket.DEMO_START;
             default -> null;
         };

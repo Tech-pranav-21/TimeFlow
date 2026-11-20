@@ -16,6 +16,7 @@ interface AuthContextType {
   loading: boolean;
   login: (emailOrUsername: string, password: string) => Promise<void>;
   signup: (email: string, username: string, password: string) => Promise<void>;
+  verifyRegistrationOtp: (email: string, otp: string) => Promise<void>;
   logout: () => Promise<void>;
   quickDemoLogin: () => Promise<void>;
   // TIMEFLOW-FIX-30 Stage 3 (Public Demo Mode) - unrelated to quickDemoLogin above (that's the
@@ -152,6 +153,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSessionExpiredMessage(null);
   };
 
+  const verifyRegistrationOtp = async (email: string, otp: string) => {
+    const res = await api.verifyRegistrationOtp(email, otp);
+    setUser(res.user);
+    setDemoExpiredMessage(null);
+    setSessionExpiredMessage(null);
+  };
+
   const logout = async () => {
     try {
       await api.logout();
@@ -191,6 +199,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         login,
         signup,
+        verifyRegistrationOtp,
         logout,
         quickDemoLogin,
         startDemo,

@@ -40,8 +40,11 @@ public class AppUser {
   // account and for every demo session that predates Stage 10, which then use the original 30-minute default
   // (DemoSessionPolicy#INACTIVITY_TIMEOUT). Read only through DemoSessionPolicy#inactivityTimeout.
   @Column(name="demo_inactivity_timeout_minutes") public Integer demoInactivityTimeoutMinutes;
+  // Phase 4: OTP Authentication and Email Verification. Default true so pre-Phase-4 users remain verified.
+  @Column(name="email_verified", nullable=false) public boolean emailVerified = true;
   protected AppUser() {}
-  public AppUser(String email, String username, String passwordHash) { this.email=email; this.username=username; this.passwordHash=passwordHash; }
+  public AppUser(String email, String username, String passwordHash) { this.email=email; this.username=username; this.passwordHash=passwordHash; this.emailVerified=true; }
+  public AppUser(String email, String username, String passwordHash, boolean emailVerified) { this.email=email; this.username=username; this.passwordHash=passwordHash; this.emailVerified=emailVerified; }
 
   /**
    * True when this account cannot currently authenticate or use authenticated endpoints:

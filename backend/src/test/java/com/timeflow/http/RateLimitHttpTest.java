@@ -437,8 +437,8 @@ class RateLimitHttpTest {
         });
         for (int i = 1; i <= 5; i++) {
             signup("203.0.113.30", "new" + i + "@example.com", "newuser" + i, PASSWORD)
-                    .andExpect(status().isCreated())
-                    .andExpect(jsonPath("$.token").exists());
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.cooldownSeconds").value(60));
         }
         signup("203.0.113.30", "new6@example.com", "newuser6", PASSWORD)
                 .andExpect(status().isTooManyRequests())

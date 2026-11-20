@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Clock, ShieldCheck, CheckCircle2, ArrowRight, UserCheck, Compass, Zap, Target, BarChart3, MessageSquare } from 'lucide-react';
+import { Clock, ShieldCheck, CheckCircle2, ArrowRight, ArrowLeft, UserCheck, Compass, Zap, Target, BarChart3, MessageSquare, Mail, RefreshCw } from 'lucide-react';
 import { useAuth, isDemoLoginEnabled } from '../../context/AuthContext.js';
-import { Alert, Button, Field, Input, PasswordInput, SegmentedControl } from '../ui/index.js';
+import { api } from '../../api.js';
+import { Alert, Button, Field, Input, PasswordInput, SegmentedControl, OtpInput } from '../ui/index.js';
 import { FeedbackModal } from '../modals/FeedbackModal.js';
 import { PasswordResetModal } from '../modals/PasswordResetModal.js';
 
@@ -24,11 +25,16 @@ const FEATURES = [
 ];
 
 export const AuthPage: React.FC = () => {
-  const { login, signup, quickDemoLogin, startDemo, demoExpiredMessage, clearDemoExpiredMessage, sessionExpiredMessage, clearSessionExpiredMessage } = useAuth();
+  const { login, signup, verifyRegistrationOtp, quickDemoLogin, startDemo, demoExpiredMessage, clearDemoExpiredMessage, sessionExpiredMessage, clearSessionExpiredMessage } = useAuth();
   const [isLogin, setIsLogin] = useState(true);
+  const [signupStage, setSignupStage] = useState<'form' | 'otp'>('form');
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [registrationOtp, setRegistrationOtp] = useState('');
+  const [cooldown, setCooldown] = useState(0);
+  const [resending, setResending] = useState(false);
+  const [resendSuccess, setResendSuccess] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
@@ -49,26 +55,99 @@ export const AuthPage: React.FC = () => {
     }
   }, []);
 
+  // Cooldown countdown timer for registration OTP resend
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const interval = setInterval(() => {
+      setCooldown(prev => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [cooldown]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setResendSuccess(false);
     setLoading(true);
     try {
       if (isLogin) {
         await login(email, password);
       } else {
-        if (!username) {
+        if (!email.trim() || !email.includes('@')) {
+          setError('Please provide a valid email address');
+          setLoading(false);
+          return;
+        }
+        if (!username.trim()) {
           setError('Please provide a username');
           setLoading(false);
           return;
         }
-        await signup(email, username, password);
+        if (password.length < 8) {
+          setError('Password must be at least 8 characters');
+          setLoading(false);
+          return;
+        }
+        const res = await api.requestRegistrationOtp(email.trim(), username.trim(), password);
+        setCooldown(res.cooldownSeconds || 60);
+        setRegistrationOtp('');
+        setSignupStage('otp');
       }
     } catch (err: any) {
       setError(err.message || 'Authentication failed');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleVerifyRegistrationOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setResendSuccess(false);
+    const cleanOtp = registrationOtp.trim();
+    if (cleanOtp.length !== 6) {
+      setError('Please enter the full 6-digit verification code');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await verifyRegistrationOtp(email.trim(), cleanOtp);
+    } catch (err: any) {
+      setError(err.message || 'Failed to verify verification code. Please check your code and try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendRegistrationOtp = async () => {
+    if (cooldown > 0 || resending) return;
+    setError('');
+    setResendSuccess(false);
+    setResending(true);
+    try {
+      const res = await api.resendRegistrationOtp(email.trim());
+      setCooldown(res.cooldownSeconds || 60);
+      setRegistrationOtp('');
+      setResendSuccess(true);
+    } catch (err: any) {
+      setError(err.message || 'Failed to resend verification code');
+    } finally {
+      setResending(false);
+    }
+  };
+
+  const handleBackToRegistration = () => {
+    setSignupStage('form');
+    setError('');
+    setResendSuccess(false);
+    setRegistrationOtp('');
   };
 
   const handleDemo = async () => {
@@ -97,7 +176,11 @@ export const AuthPage: React.FC = () => {
 
   const switchMode = (login: boolean) => {
     setIsLogin(login);
+    setSignupStage('form');
+    setRegistrationOtp('');
+    setCooldown(0);
     setError('');
+    setResendSuccess(false);
     clearDemoExpiredMessage();
     clearSessionExpiredMessage();
   };
@@ -170,127 +253,265 @@ export const AuthPage: React.FC = () => {
             <span className="text-xl font-bold tracking-tight text-ink">TimeFlow</span>
           </div>
 
-          <h1 className="text-2xl font-bold tracking-tight text-ink">
-            {isLogin ? 'Welcome back' : 'Create your account'}
-          </h1>
-          <p className="mt-1.5 text-sm text-ink-muted">
-            {isLogin ? 'Sign in to pick up where you left off.' : 'Start planning and tracking your time in minutes.'}
-          </p>
-
-          <SegmentedControl
-            label="Sign in or create an account"
-            value={isLogin ? 'signin' : 'signup'}
-            onChange={v => switchMode(v === 'signin')}
-            options={[
-              { value: 'signin', label: 'Sign In' },
-              { value: 'signup', label: 'Create Account' },
-            ]}
-            className="mt-6 w-full [&>button]:flex-1"
-          />
-
-          <div className="mt-5 space-y-3 empty:hidden">
-            {demoExpiredMessage && <Alert tone="warning">{demoExpiredMessage}</Alert>}
-            {sessionExpiredMessage && <Alert tone="warning">{sessionExpiredMessage}</Alert>}
-            {error && <Alert tone="danger">{error}</Alert>}
-          </div>
-
-          <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
-            <Field label={isLogin ? 'Email or username' : 'Email address'} required>
-              <Input
-                type={isLogin ? 'text' : 'email'}
-                autoComplete="username"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                placeholder={isLogin ? 'alex@example.com or alex' : 'yourname@example.com'}
-              />
-            </Field>
-
-            {!isLogin && (
-              <Field label="Full name / username" required>
-                <Input
-                  type="text"
-                  autoComplete="name"
-                  value={username}
-                  onChange={e => setUsername(e.target.value)}
-                  placeholder="Alex Rivers"
-                />
-              </Field>
-            )}
-
+          {!isLogin && signupStage === 'otp' ? (
+            /* Dedicated OTP Verification Screen */
             <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-semibold text-ink">
-                  Password <span className="text-rose-500">*</span>
-                </label>
-                {isLogin && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUrlResetToken(undefined);
-                      setIsPasswordResetOpen(true);
-                    }}
-                    className="text-xs text-brand-600 hover:text-brand-700 font-medium hover:underline"
-                  >
-                    Forgot password?
-                  </button>
+              <h1 className="text-2xl font-bold tracking-tight text-ink">
+                Verify Your Email
+              </h1>
+              <p className="mt-1.5 text-sm text-ink-muted">
+                We've sent a 6-digit verification code to your email address.
+              </p>
+
+              {/* Display receiving email address & Change Email option */}
+              <div className="mt-6 flex items-center justify-between gap-3 rounded-card border border-line bg-surface-sunken p-3.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-brand-100 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300">
+                    <Mail className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs text-ink-muted">Sent to</p>
+                    <p className="truncate text-sm font-semibold text-ink" title={email}>
+                      {email}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleBackToRegistration}
+                  className="shrink-0 text-xs font-semibold text-brand-600 hover:text-brand-700 hover:underline"
+                >
+                  Change Email
+                </button>
+              </div>
+
+              {/* Error and Success Alerts */}
+              <div className="mt-4 space-y-2 empty:hidden">
+                {resendSuccess && (
+                  <Alert tone="success">
+                    A new 6-digit verification code has been sent to your email.
+                  </Alert>
+                )}
+                {error && (
+                  <Alert tone="danger">
+                    {error}
+                  </Alert>
                 )}
               </div>
-              <PasswordInput
-                autoComplete={isLogin ? 'current-password' : 'new-password'}
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                placeholder="••••••••"
-              />
-              {!isLogin && <p className="mt-1 text-xs text-ink-subtle">Minimum 8 characters</p>}
+
+              {/* OTP Form */}
+              <form className="mt-5 space-y-5" onSubmit={handleVerifyRegistrationOtp}>
+                <div>
+                  <label className="mb-2 block text-xs font-semibold text-ink">
+                    Verification Code <span className="text-rose-500">*</span>
+                  </label>
+                  <OtpInput
+                    value={registrationOtp}
+                    onChange={(val) => {
+                      setRegistrationOtp(val);
+                      if (error) setError('');
+                    }}
+                    disabled={loading}
+                    autoFocus
+                  />
+                  <p className="mt-2 text-center text-xs text-ink-subtle">
+                    Enter the 6 numbers from the email we sent you.
+                  </p>
+                </div>
+
+                <Button
+                  type="submit"
+                  size="lg"
+                  fullWidth
+                  loading={loading}
+                  disabled={registrationOtp.trim().length !== 6 || demoLoading}
+                  trailingIcon={<ArrowRight aria-hidden="true" className="h-4 w-4" />}
+                >
+                  {loading ? 'Verifying email…' : 'Verify Email'}
+                </Button>
+
+                {/* Resend Section */}
+                <div className="pt-1 text-center">
+                  {cooldown > 0 ? (
+                    <p className="text-xs text-ink-muted">
+                      Didn't receive the code?{' '}
+                      <span className="font-semibold text-ink">Resend in {cooldown}s</span>
+                    </p>
+                  ) : (
+                    <div className="flex items-center justify-center gap-1.5 text-xs">
+                      <span className="text-ink-muted">Didn't receive the code?</span>
+                      <button
+                        type="button"
+                        onClick={handleResendRegistrationOtp}
+                        disabled={resending}
+                        className="inline-flex items-center gap-1 font-semibold text-brand-600 hover:text-brand-700 hover:underline disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${resending ? 'animate-spin' : ''}`} aria-hidden="true" />
+                        {resending ? 'Sending…' : 'Resend Code'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Back to Registration Option */}
+                <div className="border-t border-line pt-4 text-center">
+                  <button
+                    type="button"
+                    onClick={handleBackToRegistration}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-ink hover:underline"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    Back to Registration
+                  </button>
+                </div>
+              </form>
             </div>
+          ) : (
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-ink">
+                {isLogin ? 'Welcome back' : 'Create your account'}
+              </h1>
+              <p className="mt-1.5 text-sm text-ink-muted">
+                {isLogin
+                  ? 'Sign in to pick up where you left off.'
+                  : 'Start planning and tracking your time in minutes.'}
+              </p>
 
-            <Button
-              type="submit"
-              size="lg"
-              fullWidth
-              loading={loading}
-              disabled={demoLoading}
-              trailingIcon={<ArrowRight aria-hidden="true" className="h-4 w-4" />}
-              className="mt-2"
-            >
-              {loading ? (isLogin ? 'Signing in…' : 'Creating account…') : isLogin ? 'Sign In' : 'Create TimeFlow Account'}
-            </Button>
-          </form>
+              <SegmentedControl
+                label="Sign in or create an account"
+                value={isLogin ? 'signin' : 'signup'}
+                onChange={v => switchMode(v === 'signin')}
+                options={[
+                  { value: 'signin', label: 'Sign In' },
+                  { value: 'signup', label: 'Create Account' },
+                ]}
+                className="mt-6 w-full [&>button]:flex-1"
+              />
 
-          {/* Try Demo */}
-          <div className="my-6 flex items-center gap-3" role="separator" aria-label="or">
-            <span aria-hidden="true" className="h-px flex-1 bg-line" />
-            <span aria-hidden="true" className="text-xs font-semibold uppercase tracking-wider text-ink-subtle">or</span>
-            <span aria-hidden="true" className="h-px flex-1 bg-line" />
-          </div>
+              <div className="mt-5 space-y-3 empty:hidden">
+                {demoExpiredMessage && <Alert tone="warning">{demoExpiredMessage}</Alert>}
+                {sessionExpiredMessage && <Alert tone="warning">{sessionExpiredMessage}</Alert>}
+                {error && (
+                  <Alert tone="danger">
+                    <div>{error}</div>
+                    {error.includes('Email is not verified') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsLogin(false);
+                          setSignupStage('otp');
+                          setError('');
+                          setResendSuccess(false);
+                          setRegistrationOtp('');
+                        }}
+                        className="mt-2 text-xs font-semibold underline hover:no-underline text-rose-700 dark:text-rose-300 block"
+                      >
+                        Enter verification code for {email}
+                      </button>
+                    )}
+                  </Alert>
+                )}
+              </div>
 
-          <Button
-            variant="secondary"
-            size="lg"
-            fullWidth
-            loading={demoLoading}
-            disabled={loading}
-            onClick={handleTryDemo}
-            leadingIcon={<Compass aria-hidden="true" className="h-4 w-4 text-brand-600" />}
-          >
-            {demoLoading ? 'Setting up your demo…' : 'Try Demo — No Sign-up Required'}
-          </Button>
-          <p className="mt-2 text-center text-xs text-ink-subtle">Opens a private, temporary workspace with sample data.</p>
+              <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
+                <Field label={isLogin ? 'Email or username' : 'Email address'} required>
+                  <Input
+                    type={isLogin ? 'text' : 'email'}
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    placeholder={isLogin ? 'alex@example.com or alex' : 'yourname@example.com'}
+                  />
+                </Field>
 
-          {/* Quick Demo Access (opt-in only) */}
-          {isDemoLoginEnabled() && (
-            <div className="mt-6 border-t border-line pt-6">
+                {!isLogin && (
+                  <Field label="Full name / username" required>
+                    <Input
+                      type="text"
+                      autoComplete="name"
+                      value={username}
+                      onChange={e => setUsername(e.target.value)}
+                      placeholder="Alex Rivers"
+                    />
+                  </Field>
+                )}
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-semibold text-ink">
+                      Password <span className="text-rose-500">*</span>
+                    </label>
+                    {isLogin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUrlResetToken(undefined);
+                          setIsPasswordResetOpen(true);
+                        }}
+                        className="text-xs text-brand-600 hover:text-brand-700 font-medium hover:underline"
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
+                  <PasswordInput
+                    autoComplete={isLogin ? 'current-password' : 'new-password'}
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                  />
+                  {!isLogin && <p className="mt-1 text-xs text-ink-subtle">Minimum 8 characters</p>}
+                </div>
+
+                <Button
+                  type="submit"
+                  size="lg"
+                  fullWidth
+                  loading={loading}
+                  disabled={demoLoading}
+                  trailingIcon={<ArrowRight aria-hidden="true" className="h-4 w-4" />}
+                  className="mt-2"
+                >
+                  {loading ? (isLogin ? 'Signing in…' : 'Sending verification code…') : isLogin ? 'Sign In' : 'Create TimeFlow Account'}
+                </Button>
+              </form>
+
+              {/* Try Demo */}
+              <div className="my-6 flex items-center gap-3" role="separator" aria-label="or">
+                <span aria-hidden="true" className="h-px flex-1 bg-line" />
+                <span aria-hidden="true" className="text-xs font-semibold uppercase tracking-wider text-ink-subtle">or</span>
+                <span aria-hidden="true" className="h-px flex-1 bg-line" />
+              </div>
+
               <Button
-                variant="subtle"
+                variant="secondary"
+                size="lg"
                 fullWidth
-                disabled={busy}
-                onClick={handleDemo}
-                leadingIcon={<UserCheck aria-hidden="true" className="h-4 w-4" />}
+                loading={demoLoading}
+                disabled={loading}
+                onClick={handleTryDemo}
+                leadingIcon={<Compass aria-hidden="true" className="h-4 w-4 text-brand-600" />}
               >
-                Continue with Demo Account (Instant Login)
+                {demoLoading ? 'Setting up your demo…' : 'Try Demo — No Sign-up Required'}
               </Button>
+              <p className="mt-2 text-center text-xs text-ink-subtle">Opens a private, temporary workspace with sample data.</p>
+
+              {/* Quick Demo Access (opt-in only) */}
+              {isDemoLoginEnabled() && (
+                <div className="mt-6 border-t border-line pt-6">
+                  <Button
+                    variant="subtle"
+                    fullWidth
+                    disabled={busy}
+                    onClick={handleDemo}
+                    leadingIcon={<UserCheck aria-hidden="true" className="h-4 w-4" />}
+                  >
+                    Continue with Demo Account (Instant Login)
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 

@@ -12,6 +12,8 @@ export interface User {
   // existing code that builds/mocks a User without these fields keeps compiling.
   isDemo?: boolean;
   demoExpiresAt?: string;
+  // Phase 4: OTP Authentication & Email Verification
+  emailVerified?: boolean;
 }
 
 export interface UserProfile {

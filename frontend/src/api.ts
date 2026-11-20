@@ -882,8 +882,46 @@ export const api = {
     return res.feedbacks || [];
   },
 
-  async requestPasswordReset(email: string): Promise<{ message: string }> {
-    return fetchApi<{ message: string }>('/auth/forgot-password', {
+  async requestRegistrationOtp(email: string, username: string, password: string): Promise<{ message: string; email: string; cooldownSeconds: number }> {
+    return fetchApi<{ message: string; email: string; cooldownSeconds: number }>('/auth/register/send-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email, username, password }),
+    }, USER_MESSAGES.signupRateLimited);
+  },
+
+  async verifyRegistrationOtp(email: string, otp: string): Promise<{ message: string; user: User; token: string }> {
+    const data = await fetchApi<{ message: string; user: User; token: string }>('/auth/register/verify-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email, otp }),
+    });
+    authStorage.setToken(data.token);
+    authStorage.setUser(data.user);
+    return data;
+  },
+
+  async resendRegistrationOtp(email: string): Promise<{ message: string; email: string; cooldownSeconds: number }> {
+    return fetchApi<{ message: string; email: string; cooldownSeconds: number }>('/auth/register/resend-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  async requestPasswordReset(email: string): Promise<{ message: string; cooldownSeconds?: number }> {
+    return fetchApi<{ message: string; cooldownSeconds?: number }>('/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  async verifyPasswordResetOtp(email: string, otp: string): Promise<{ message: string; resetToken: string }> {
+    return fetchApi<{ message: string; resetToken: string }>('/auth/forgot-password/verify-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email, otp }),
+    });
+  },
+
+  async resendPasswordResetOtp(email: string): Promise<{ message: string; cooldownSeconds?: number }> {
+    return fetchApi<{ message: string; cooldownSeconds?: number }>('/auth/forgot-password/resend-otp', {
       method: 'POST',
       body: JSON.stringify({ email }),
     });

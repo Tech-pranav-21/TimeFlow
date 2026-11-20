@@ -21,3 +21,5 @@ export type { ToastType } from './Toast.js';
 export { useModalBehavior } from './useModal.js';
 export { usePrefersReducedMotion } from './usePrefersReducedMotion.js';
 export { ChoiceButton } from './ChoiceButton.js';
+export { OtpInput } from './OtpInput.js';
+export type { OtpInputProps } from './OtpInput.js';

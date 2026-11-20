@@ -203,6 +203,64 @@ public class TransactionalEmailService implements EmailService {
         sendAsync(toEmail, subject, html, text);
     }
 
+    @Override
+    public void sendRegistrationOtpEmail(String toEmail, String username, String otpCode) {
+        String subject = "TimeFlow - Verify Your Email Address";
+        String displayName = username != null && !username.isBlank() ? username : "there";
+        String html = """
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0d1526; line-height: 1.6; background-color: #ffffff; border: 1px solid #e4e7ef; border-radius: 12px;">
+              <h2 style="color: #1677f2; margin-bottom: 16px;">Verify Your Email Address</h2>
+              <p>Hello %s,</p>
+              <p>Thank you for signing up for TimeFlow! Please use the 6-digit verification code below to complete your registration:</p>
+              <div style="background: #f4f5fa; border: 1px solid #d0d7e5; border-radius: 8px; padding: 20px; text-align: center; margin: 24px 0;">
+                <span style="font-family: 'Courier New', Courier, monospace; font-size: 32px; font-weight: 700; letter-spacing: 8px; color: #1677f2;">%s</span>
+              </div>
+              <p style="font-size: 13px; color: #5e6f84; margin-bottom: 8px;">&bull; This code is valid for <strong>10 minutes</strong>.</p>
+              <p style="font-size: 13px; color: #5e6f84; margin-bottom: 24px;">&bull; If you did not create a TimeFlow account, you can safely ignore this email.</p>
+              <hr style="border: none; border-top: 1px solid #e4e7ef; margin: 32px 0 16px 0;" />
+              <p style="font-size: 12px; color: #5e6f84;">TimeFlow &middot; Personal Productivity & Time-Management System</p>
+            </div>
+            """.formatted(escapeHtml(displayName), escapeHtml(otpCode));
+
+        String text = "Hello " + displayName + ",\n\n"
+                + "Thank you for signing up for TimeFlow! Please use the following 6-digit verification code to complete your registration:\n\n"
+                + otpCode + "\n\n"
+                + "This code is valid for 10 minutes.\n"
+                + "If you did not create a TimeFlow account, please ignore this email.\n\n"
+                + "TimeFlow - Personal Productivity & Time-Management System";
+
+        sendAsync(toEmail, subject, html, text);
+    }
+
+    @Override
+    public void sendPasswordResetOtpEmail(String toEmail, String username, String otpCode) {
+        String subject = "TimeFlow - Password Reset Verification Code";
+        String displayName = username != null && !username.isBlank() ? username : "there";
+        String html = """
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0d1526; line-height: 1.6; background-color: #ffffff; border: 1px solid #e4e7ef; border-radius: 12px;">
+              <h2 style="color: #1677f2; margin-bottom: 16px;">Password Recovery Code</h2>
+              <p>Hello %s,</p>
+              <p>We received a request to reset your TimeFlow account password. Enter the 6-digit verification code below to proceed:</p>
+              <div style="background: #f4f5fa; border: 1px solid #d0d7e5; border-radius: 8px; padding: 20px; text-align: center; margin: 24px 0;">
+                <span style="font-family: 'Courier New', Courier, monospace; font-size: 32px; font-weight: 700; letter-spacing: 8px; color: #1677f2;">%s</span>
+              </div>
+              <p style="font-size: 13px; color: #5e6f84; margin-bottom: 8px;">&bull; This code is valid for <strong>10 minutes</strong>.</p>
+              <p style="font-size: 13px; color: #5e6f84; margin-bottom: 24px;">&bull; If you did not request a password reset, please secure your account immediately or contact support.</p>
+              <hr style="border: none; border-top: 1px solid #e4e7ef; margin: 32px 0 16px 0;" />
+              <p style="font-size: 12px; color: #5e6f84;">TimeFlow &middot; Personal Productivity & Time-Management System</p>
+            </div>
+            """.formatted(escapeHtml(displayName), escapeHtml(otpCode));
+
+        String text = "Hello " + displayName + ",\n\n"
+                + "We received a request to reset your TimeFlow account password. Enter the 6-digit verification code below:\n\n"
+                + otpCode + "\n\n"
+                + "This code is valid for 10 minutes.\n"
+                + "If you did not request a password reset, please secure your account immediately.\n\n"
+                + "TimeFlow - Personal Productivity & Time-Management System";
+
+        sendAsync(toEmail, subject, html, text);
+    }
+
     private void sendAsync(String toEmail, String subject, String html, String text) {
         CompletableFuture.runAsync(() -> {
             try {

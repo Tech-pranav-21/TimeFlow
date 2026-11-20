@@ -421,7 +421,7 @@ class PostgresApplicationFlowTest {
         for (int i = 1; i <= 5; i++) {
             String username = "rl_signup_" + i + "_" + UUID.randomUUID().toString().substring(0, 6);
             fromAddress("198.51.100.20", post("/api/auth/signup").contentType(MediaType.APPLICATION_JSON)
-                    .content(mapper.writeValueAsString(body("email", username + "@example.test", "username", username, "password", PASSWORD))), 201);
+                    .content(mapper.writeValueAsString(body("email", username + "@example.test", "username", username, "password", PASSWORD))), 200);
         }
         JsonNode limited = fromAddress("198.51.100.20", post("/api/auth/signup").contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(body("email", "sixth@example.test", "username", "sixth_user", "password", PASSWORD))), 429);
@@ -461,13 +461,16 @@ class PostgresApplicationFlowTest {
         // tests create many accounts, so each signup comes from its own (documentation-range) address;
         // the limit itself is exercised by the rateLimit* tests below, on dedicated addresses.
         int n = SIGNUP_SEQUENCE.incrementAndGet();
-        JsonNode response = call(post("/api/auth/signup").contentType(MediaType.APPLICATION_JSON)
+        call(post("/api/auth/signup").contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(body("email", email, "username", username, "password", PASSWORD)))
                         .with(request -> {
                             request.setRemoteAddr("192.0.2." + (n % 250 + 1));
                             return request;
-                        }), null, 201);
-        return new Account(response.path("token").asText(), response.path("user").path("id").asText(), email, username);
+                        }), null, 200);
+        PostgresTestDatabase.exec("UPDATE users SET email_verified = true WHERE email = '" + email + "'");
+        JsonNode login = call(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(body("emailOrUsername", email, "password", PASSWORD))), null, 200);
+        return new Account(login.path("token").asText(), login.path("user").path("id").asText(), email, username);
     }
 
     /** Sends the request (with the bearer token when given), checks the status and returns the parsed JSON body. */
