@@ -12,6 +12,7 @@ import com.timeflow.security.OtpService;
 import com.timeflow.security.PasswordResetService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -86,7 +87,7 @@ class StrictOtpAccountCreationTest {
 
         passwordResetService = new PasswordResetService(userRepository, tokenRepository, passwordEncoder, emailService);
 
-        authController = new AuthController(userRepository, passwordEncoder, jwtService, false);
+        authController = new AuthController(userRepository, passwordEncoder, jwtService, false, true);
         authController.setOtpService(otpService);
         authController.setEmailService(emailService);
         authController.setPasswordResetService(passwordResetService);
@@ -116,10 +117,19 @@ class StrictOtpAccountCreationTest {
 
         when(userRepository.save(any(AppUser.class))).thenAnswer(inv -> {
             AppUser u = inv.getArgument(0);
-            if (u.id == null) {
-                u.id = UUID.randomUUID();
+            synchronized (usersDb) {
+                boolean duplicate = usersDb.values().stream()
+                        .anyMatch(x -> (u.id == null || !u.id.equals(x.id)) &&
+                                ((x.username != null && x.username.equalsIgnoreCase(u.username)) ||
+                                 (x.email != null && x.email.equalsIgnoreCase(u.email))));
+                if (duplicate) {
+                    throw new DataIntegrityViolationException("duplicate key value violates unique constraint \"users_username_key\"");
+                }
+                if (u.id == null) {
+                    u.id = UUID.randomUUID();
+                }
+                usersDb.put(u.id, u);
             }
-            usersDb.put(u.id, u);
             return u;
         });
 

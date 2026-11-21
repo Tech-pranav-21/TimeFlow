@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Clock, ShieldCheck, CheckCircle2, ArrowRight, ArrowLeft, UserCheck, Compass, Zap, Target, BarChart3, MessageSquare, Mail, RefreshCw } from 'lucide-react';
-import { useAuth, isDemoLoginEnabled } from '../../context/AuthContext.js';
+import { useAuth, isDemoLoginEnabled, isRegistrationOtpEnabled } from '../../context/AuthContext.js';
 import { api } from '../../api.js';
 import { Alert, Button, Field, Input, PasswordInput, SegmentedControl, OtpInput } from '../ui/index.js';
 import { FeedbackModal } from '../modals/FeedbackModal.js';
@@ -41,6 +41,20 @@ export const AuthPage: React.FC = () => {
   const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
   const [isPasswordResetOpen, setIsPasswordResetOpen] = useState(false);
   const [urlResetToken, setUrlResetToken] = useState<string | undefined>(undefined);
+  const [otpEnabled, setOtpEnabled] = useState<boolean>(() => isRegistrationOtpEnabled());
+
+  useEffect(() => {
+    // If explicitly configured via Vite env, honor it; otherwise probe backend config
+    if (import.meta.env.VITE_REGISTRATION_OTP_ENABLED !== undefined && import.meta.env.VITE_REGISTRATION_OTP_ENABLED !== '') {
+      setOtpEnabled(import.meta.env.VITE_REGISTRATION_OTP_ENABLED === 'true');
+    } else {
+      api.getAuthConfig().then(cfg => {
+        if (cfg && typeof cfg.registrationOtpEnabled === 'boolean') {
+          setOtpEnabled(cfg.registrationOtpEnabled);
+        }
+      }).catch(() => {});
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -94,10 +108,14 @@ export const AuthPage: React.FC = () => {
           setLoading(false);
           return;
         }
-        const res = await api.requestRegistrationOtp(email.trim(), username.trim(), password);
-        setCooldown(res.cooldownSeconds || 60);
-        setRegistrationOtp('');
-        setSignupStage('otp');
+        if (otpEnabled) {
+          const res = await api.requestRegistrationOtp(email.trim(), username.trim(), password);
+          setCooldown(res.cooldownSeconds || 60);
+          setRegistrationOtp('');
+          setSignupStage('otp');
+        } else {
+          await signup(email.trim(), username.trim(), password);
+        }
       }
     } catch (err: any) {
       setError(err.message || 'Authentication failed');
@@ -253,7 +271,7 @@ export const AuthPage: React.FC = () => {
             <span className="text-xl font-bold tracking-tight text-ink">TimeFlow</span>
           </div>
 
-          {!isLogin && signupStage === 'otp' ? (
+          {!isLogin && signupStage === 'otp' && otpEnabled ? (
             /* Dedicated OTP Verification Screen */
             <div>
               <h1 className="text-2xl font-bold tracking-tight text-ink">
@@ -394,7 +412,7 @@ export const AuthPage: React.FC = () => {
                 {error && (
                   <Alert tone="danger">
                     <div>{error}</div>
-                    {error.includes('Email is not verified') && (
+                    {error.includes('Email is not verified') && otpEnabled && (
                       <button
                         type="button"
                         onClick={() => {
@@ -474,7 +492,7 @@ export const AuthPage: React.FC = () => {
                   trailingIcon={<ArrowRight aria-hidden="true" className="h-4 w-4" />}
                   className="mt-2"
                 >
-                  {loading ? (isLogin ? 'Signing in…' : 'Sending verification code…') : isLogin ? 'Sign In' : 'Create TimeFlow Account'}
+                  {loading ? (isLogin ? 'Signing in…' : (otpEnabled ? 'Sending verification code…' : 'Creating account…')) : isLogin ? 'Sign In' : 'Create TimeFlow Account'}
                 </Button>
               </form>
 

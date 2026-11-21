@@ -887,6 +887,14 @@ export const api = {
     return res.feedbacks || [];
   },
 
+  async getAuthConfig(): Promise<{ registrationOtpEnabled: boolean }> {
+    try {
+      return await fetchApi<{ registrationOtpEnabled: boolean }>('/auth/config');
+    } catch {
+      return { registrationOtpEnabled: false };
+    }
+  },
+
   async checkUsername(username: string): Promise<{ available: boolean; message?: string; error?: string }> {
     return fetchApi<{ available: boolean; message?: string; error?: string }>(`/auth/check-username?username=${encodeURIComponent(username)}`);
   },

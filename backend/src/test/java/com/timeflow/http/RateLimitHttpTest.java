@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -438,7 +439,7 @@ class RateLimitHttpTest {
         for (int i = 1; i <= 5; i++) {
             signup("203.0.113.30", "new" + i + "@example.com", "newuser" + i, PASSWORD)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.cooldownSeconds").value(60));
+                    .andExpect(jsonPath("$.token").exists());
         }
         signup("203.0.113.30", "new6@example.com", "newuser6", PASSWORD)
                 .andExpect(status().isTooManyRequests())

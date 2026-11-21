@@ -10,6 +10,7 @@ import { isSessionExpiredMessage, USER_MESSAGES } from '../lib/apiErrors.js';
 // at all. To use it locally, set VITE_ENABLE_DEMO_LOGIN=true (e.g. in a
 // .env.local file) before running the dev server.
 export const isDemoLoginEnabled = (): boolean => import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true';
+export const isRegistrationOtpEnabled = (): boolean => import.meta.env.VITE_REGISTRATION_OTP_ENABLED === 'true';
 
 interface AuthContextType {
   user: User | null;

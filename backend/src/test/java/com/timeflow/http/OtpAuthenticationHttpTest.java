@@ -39,7 +39,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({SecurityConfig.class, JwtService.class})
 @TestPropertySource(properties = {
         "app.jwt.secret=http-test-jwt-secret-value-0123456789ABCDEF",
-        "app.jwt.expiry-minutes=60"
+        "app.jwt.expiry-minutes=60",
+        "app.registration.otp-enabled=true"
 })
 class OtpAuthenticationHttpTest {
 
@@ -310,5 +311,12 @@ class OtpAuthenticationHttpTest {
         mvc.perform(get("/api/auth/check-username?username="))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("Username is required"));
+    }
+
+    @Test
+    void getRegistrationConfig_returnsOtpEnabledFlag() throws Exception {
+        mvc.perform(get("/api/auth/config"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.registrationOtpEnabled").value(true));
     }
 }

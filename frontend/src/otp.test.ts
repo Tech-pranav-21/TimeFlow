@@ -446,4 +446,46 @@ describe('Phase 4: OTP Authentication & Password Recovery API', () => {
     const me = await api.getMe();
     assert.equal(me.user.email, 'saved@example.com');
   });
+
+  // ---------------------------------------------------------------------------
+  // Registration OTP Disabled / Feature Flag Tests
+  // ---------------------------------------------------------------------------
+
+  test('getAuthConfig retrieves feature flag configuration from /auth/config', async () => {
+    mockFetchResponse = {
+      status: 200,
+      ok: true,
+      json: async () => ({ registrationOtpEnabled: false }),
+    };
+
+    const config = await api.getAuthConfig();
+    assert.equal(config.registrationOtpEnabled, false);
+    assert.ok(capturedFetch?.url.endsWith('/auth/config'));
+  });
+
+  test('signup directly registers user without OTP and saves session with unverified email', async () => {
+    mockFetchResponse = {
+      status: 200,
+      ok: true,
+      json: async () => ({
+        token: 'direct-jwt-token-xyz',
+        user: {
+          id: 'new-user-id',
+          email: 'direct@example.com',
+          username: 'directuser',
+          createdAt: new Date().toISOString(),
+          emailVerified: false,
+        },
+        message: 'Registration successful.',
+      }),
+    };
+
+    const res = await api.signup('direct@example.com', 'directuser', 'password123');
+    assert.equal(res.token, 'direct-jwt-token-xyz');
+    assert.equal(res.user.emailVerified, false);
+    assert.equal(authStorage.getToken(), 'direct-jwt-token-xyz');
+    assert.equal(authStorage.getUser()?.email, 'direct@example.com');
+    assert.equal(authStorage.getUser()?.emailVerified, false);
+    assert.ok(capturedFetch?.url.endsWith('/auth/signup'));
+  });
 });

@@ -45,6 +45,11 @@ app:
     # AuthController unless this is explicitly set to true - e.g. to match
     # the frontend's VITE_ENABLE_DEMO_LOGIN for local testing.
     enabled: ${ALLOW_DEMO_LOGIN:false}
+  registration:
+    # Feature flag to temporarily disable registration OTP verification across local and production.
+    # When false, users register without OTP and can log in immediately; email_verified accurately remains false.
+    # Set REGISTRATION_OTP_ENABLED=true in the environment to re-enable registration OTP verification.
+    otp-enabled: ${REGISTRATION_OTP_ENABLED:false}
   admin:
     # TIMEFLOW-FIX-30 Stage 1: a single administrator account, configured entirely through
     # these backend environment variables - never hard-coded, never stored in the database.

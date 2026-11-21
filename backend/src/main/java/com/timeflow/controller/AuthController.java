@@ -29,6 +29,7 @@ public class AuthController extends ApiSupport {
     final PasswordEncoder passwords;
     final JwtService jwt;
     final boolean demoLoginEnabled;
+    final boolean registrationOtpEnabled;
 
     @Autowired(required = false)
     private PasswordResetService passwordResetService;
@@ -42,15 +43,26 @@ public class AuthController extends ApiSupport {
     @Autowired(required = false)
     private com.timeflow.ratelimit.ClientIpResolver clientIpResolver;
 
+    @Autowired
     public AuthController(
             UserRepository u,
             PasswordEncoder p,
             JwtService j,
-            @Value("${app.demo-login.enabled:false}") boolean demoLoginEnabled) {
+            @Value("${app.demo-login.enabled:false}") boolean demoLoginEnabled,
+            @Value("${app.registration.otp-enabled:false}") boolean registrationOtpEnabled) {
         this.users = u;
         this.passwords = p;
         this.jwt = j;
         this.demoLoginEnabled = demoLoginEnabled;
+        this.registrationOtpEnabled = registrationOtpEnabled;
+    }
+
+    public AuthController(
+            UserRepository u,
+            PasswordEncoder p,
+            JwtService j,
+            boolean demoLoginEnabled) {
+        this(u, p, j, demoLoginEnabled, false);
     }
 
     // Setter for testing or programmatic wiring
@@ -122,9 +134,68 @@ public class AuthController extends ApiSupport {
         }
     }
 
+    @GetMapping({"/config", "/register/config"})
+    public ResponseEntity<?> getRegistrationConfig() {
+        return ResponseEntity.ok(Map.of(
+                "registrationOtpEnabled", registrationOtpEnabled
+        ));
+    }
+
     @PostMapping("/signup")
     ResponseEntity<?> signup(@RequestBody @jakarta.validation.Valid Signup r, jakarta.servlet.http.HttpServletRequest req) {
+        if (!registrationOtpEnabled) {
+            return directRegister(r.email(), r.username(), r.password(), req);
+        }
         return requestRegistrationOtp(new RegisterOtpRequest(r.email(), r.username(), r.password()), req);
+    }
+
+    private ResponseEntity<?> directRegister(String rawEmail, String rawUsername, String rawPassword, jakarta.servlet.http.HttpServletRequest req) {
+        rejectKnownDemoCredentials(rawEmail, rawPassword);
+        String email = rawEmail.trim().toLowerCase();
+        String username = rawUsername.trim();
+
+        // Check if an account already exists with this email
+        Optional<AppUser> existingEmailUser = users.findByEmailIgnoreCase(email);
+        if (existingEmailUser.isPresent()) {
+            throw new IllegalArgumentException("Email or username is already in use");
+        }
+
+        // Check username availability before creating an account (conflicting username returns HTTP 409)
+        Optional<AppUser> existingNameUser = users.findByUsernameIgnoreCase(username);
+        if (existingNameUser.isPresent()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", "Username is already in use"));
+        }
+
+        // Create user with emailVerified = false (accurately reflects unverified email)
+        AppUser u = new AppUser(email, username, passwords.encode(rawPassword), false);
+        try {
+            users.save(u);
+            users.flush();
+        } catch (DataIntegrityViolationException e) {
+            log.warn("Database constraint violation during direct registration for username '{}': {}", username, e.getMessage());
+            String msg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
+            if (msg.contains("users_username_key") || msg.contains("username")) {
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body(Map.of("error", "Username is already in use"));
+            }
+            if (msg.contains("users_email_key") || msg.contains("email")) {
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body(Map.of("error", "Email is already in use"));
+            }
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", "Email or username is already in use"));
+        }
+
+        if (emailService != null) {
+            emailService.sendWelcomeEmail(u.email, u.username);
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "user", user(u),
+                "token", jwt.issue(u.id),
+                "message", "Registration successful."
+        ));
     }
 
     @PostMapping("/login")
@@ -136,7 +207,7 @@ public class AuthController extends ApiSupport {
             throw new IllegalArgumentException("Invalid email or password. Please check your details and try again.");
         }
         rejectIfBlocked(u);
-        if (!u.emailVerified) {
+        if (registrationOtpEnabled && !u.emailVerified) {
             throw new IllegalArgumentException("Email is not verified. Please verify your email before logging in.");
         }
         u.lastLoginAt = java.time.Instant.now();
@@ -167,6 +238,9 @@ public class AuthController extends ApiSupport {
     ResponseEntity<?> requestRegistrationOtp(
             @RequestBody @jakarta.validation.Valid RegisterOtpRequest r,
             jakarta.servlet.http.HttpServletRequest req) {
+        if (!registrationOtpEnabled) {
+            return directRegister(r.email(), r.username(), r.password(), req);
+        }
         rejectKnownDemoCredentials(r.email(), r.password());
         String email = r.email().trim().toLowerCase();
         String username = r.username().trim();
@@ -215,6 +289,10 @@ public class AuthController extends ApiSupport {
                     "user", user(u),
                     "token", jwt.issue(u.id)
             ));
+        }
+
+        if (!registrationOtpEnabled) {
+            throw new IllegalArgumentException("Registration OTP verification is currently disabled.");
         }
 
         com.timeflow.security.OtpService.PendingRegistration pending = null;
@@ -282,6 +360,10 @@ public class AuthController extends ApiSupport {
     ResponseEntity<?> resendRegistrationOtp(
             @RequestBody @jakarta.validation.Valid ResendOtpRequest r,
             jakarta.servlet.http.HttpServletRequest req) {
+        if (!registrationOtpEnabled) {
+            throw new IllegalArgumentException("Registration OTP verification is currently disabled.");
+        }
+
         String email = r.email().trim().toLowerCase();
 
         if (users.findByEmailIgnoreCase(email).isPresent()) {
