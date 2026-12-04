@@ -640,10 +640,20 @@ export const api = {
     });
   },
 
-  async addRoadmapTopic(roadmapId: string, title: string, month: string): Promise<RoadmapTopic> {
+  async addRoadmapTopic(
+    roadmapId: string,
+    title: string,
+    month: string,
+    options?: {
+      prerequisiteTopicId?: string;
+      notes?: string;
+      estimatedHours?: number;
+      categoryId?: string;
+    }
+  ): Promise<RoadmapTopic> {
     return fetchApi<RoadmapTopic>(`/roadmaps/${roadmapId}/topics`, {
       method: 'POST',
-      body: JSON.stringify({ title, month }),
+      body: JSON.stringify({ title, month, ...(options || {}) }),
     });
   },
 

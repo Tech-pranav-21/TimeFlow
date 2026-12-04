@@ -158,3 +158,33 @@ test('isSameTimerTarget detects same task/learning/timetable vs different work',
 
   assert.equal(isSameTimerTarget(null, { title: 'Jsbs', taskId: 'task-jsbs', plannedMinutes: 30 }), false);
 });
+
+test('isSameTimerTarget detects roadmapTopicId and preserves target precedence', () => {
+  const activeTopic = makeActive({
+    roadmapTopicId: 'topic-1',
+    learningAreaId: 'area-1',
+    title: 'Trees',
+  });
+  // Same roadmap topic -> same target
+  assert.equal(
+    isSameTimerTarget(activeTopic, { title: 'Trees', roadmapTopicId: 'topic-1', learningAreaId: 'area-1', plannedMinutes: 45 }),
+    true
+  );
+  // Different roadmap topic under same learning area -> switch
+  assert.equal(
+    isSameTimerTarget(activeTopic, { title: 'Graphs', roadmapTopicId: 'topic-2', learningAreaId: 'area-1', plannedMinutes: 45 }),
+    false
+  );
+  // Switching from LearningArea to a specific RoadmapTopic -> switch
+  const activeArea = makeActive({ learningAreaId: 'area-1', title: 'DSA' });
+  assert.equal(
+    isSameTimerTarget(activeArea, { title: 'Trees', roadmapTopicId: 'topic-1', learningAreaId: 'area-1', plannedMinutes: 45 }),
+    false
+  );
+  // Switching from Task (with inherited learningAreaId) to LearningArea -> switch
+  const activeTaskWithArea = makeActive({ taskId: 'task-1', learningAreaId: 'area-1', title: 'Task 1' });
+  assert.equal(
+    isSameTimerTarget(activeTaskWithArea, { title: 'DSA', learningAreaId: 'area-1', plannedMinutes: 45 }),
+    false
+  );
+});

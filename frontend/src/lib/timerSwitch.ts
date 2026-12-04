@@ -34,20 +34,24 @@ export function isSameTimerTarget(
   payload: StartTimerPayload
 ): boolean {
   if (!currentActive) return false;
-  if (payload.taskId && currentActive.taskId) {
-    return payload.taskId === currentActive.taskId;
+  if (payload.taskId || currentActive.taskId) {
+    return Boolean(payload.taskId && currentActive.taskId && payload.taskId === currentActive.taskId);
   }
-  if (payload.timetableEntryId && currentActive.timetableEntryId) {
-    return payload.timetableEntryId === currentActive.timetableEntryId;
+  if (payload.timetableEntryId || currentActive.timetableEntryId) {
+    return Boolean(
+      payload.timetableEntryId &&
+      currentActive.timetableEntryId &&
+      payload.timetableEntryId === currentActive.timetableEntryId
+    );
   }
-  if (
-    payload.learningAreaId &&
-    currentActive.learningAreaId &&
-    !payload.taskId &&
-    !currentActive.taskId &&
-    !payload.roadmapTopicId &&
-    !currentActive.roadmapTopicId
-  ) {
+  if (payload.roadmapTopicId || currentActive.roadmapTopicId) {
+    return Boolean(
+      payload.roadmapTopicId &&
+      currentActive.roadmapTopicId &&
+      payload.roadmapTopicId === currentActive.roadmapTopicId
+    );
+  }
+  if (payload.learningAreaId && currentActive.learningAreaId) {
     return payload.learningAreaId === currentActive.learningAreaId;
   }
   return false;

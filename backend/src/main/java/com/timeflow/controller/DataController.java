@@ -51,6 +51,8 @@ public class DataController extends ApiSupport {
         List<Map<String, Object>> timeRecordsOut = records.findByUserIdOrderByDateDescStartTimeDesc(user.id).stream()
                 .map(r -> m("id", id(r.id), "title", r.title, "taskId", id(r.taskId),
                         "timetableEntryId", id(r.timetableEntryId),
+                        "learningAreaId", id(r.learningAreaId),
+                        "roadmapTopicId", id(r.roadmapTopicId),
                         "categoryId", r.category == null ? null : id(r.category.id),
                         "plannedMinutes", r.plannedMinutes, "actualMinutes", r.actualMinutes,
                         "startTime", iso(r.startTime), "endTime", iso(r.endTime),
@@ -73,7 +75,9 @@ public class DataController extends ApiSupport {
                                 .map(e -> m("id", id(e.id), "date", e.date.toString(), "dayOfWeek", e.dayOfWeek,
                                         "title", e.title, "startTime", e.startTime, "endTime", e.endTime,
                                         "categoryId", e.category == null ? null : id(e.category.id),
-                                        "description", e.description, "isOverride", e.isOverride))
+                                        "description", e.description, "isOverride", e.isOverride,
+                                        "taskId", id(e.taskId), "learningAreaId", id(e.learningAreaId),
+                                        "roadmapTopicId", id(e.roadmapTopicId)))
                                 .toList()))
                 .toList();
 
@@ -103,7 +107,8 @@ public class DataController extends ApiSupport {
                                         "actualHoursSpent", t.actualHoursSpent,
                                         "progressPercentage", t.progressPercentage,
                                         "transferredFromMonth", t.transferredFromMonth,
-                                        "categoryId", t.category == null ? null : id(t.category.id)))
+                                        "categoryId", t.category == null ? null : id(t.category.id),
+                                        "prerequisiteTopicId", id(t.prerequisiteTopicId)))
                                 .toList()))
                 .toList();
 

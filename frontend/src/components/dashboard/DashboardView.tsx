@@ -529,6 +529,9 @@ export const DashboardView: React.FC = () => {
                 if (data.currentActivity && data.currentActivity.type !== 'free') {
                   startTimer({
                     title: data.currentActivity.title,
+                    timetableEntryId: data.currentActivity.isHolidayEntry ? undefined : data.currentActivity.timetableEntryId,
+                    learningAreaId: data.currentActivity.isHolidayEntry ? undefined : data.currentActivity.learningAreaId,
+                    roadmapTopicId: data.currentActivity.isHolidayEntry ? undefined : data.currentActivity.roadmapTopicId,
                     categoryId: data.currentActivity.category?.id || '',
                     plannedMinutes: data.currentActivity.remainingMinutes || 45,
                   });
@@ -612,7 +615,10 @@ export const DashboardView: React.FC = () => {
                           onClick={() =>
                             startTimer({
                               title: item.title,
-                              timetableEntryId: item.id,
+                              timetableEntryId: item.isHolidayEntry || data.isHolidayToday ? undefined : item.id,
+                              taskId: item.taskId,
+                              learningAreaId: item.learningAreaId,
+                              roadmapTopicId: item.roadmapTopicId,
                               categoryId: item.categoryId,
                               plannedMinutes: 45,
                             })

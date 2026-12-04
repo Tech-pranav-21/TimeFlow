@@ -85,6 +85,7 @@ export interface TimetableEntry {
   categoryId?: string; // absent from the API response when the entry has no category (e.g. its category was deleted)
   description?: string;
   isOverride?: boolean;
+  isHolidayEntry?: boolean;
   taskId?: string;
   learningAreaId?: string;
   learningAreaTitle?: string;
@@ -217,6 +218,9 @@ export interface RoadmapTopic {
   progressPercentage?: number;
   transferredFromMonth?: string;
   categoryId?: string;
+  prerequisiteTopicId?: string;
+  prerequisiteTitle?: string;
+  prerequisiteStatus?: TopicStatus;
 }
 
 export interface Roadmap {
@@ -368,6 +372,10 @@ export interface DashboardData {
     timeRange: string;
     category?: Category;
     isHolidaySchedule?: boolean;
+    isHolidayEntry?: boolean;
+    timetableEntryId?: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
     remainingMinutes?: number;
   } | null;
   todaySchedule: (TimetableEntry & { category?: Category })[];

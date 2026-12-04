@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Proves PostgreSQL's ON CONFLICT row locking, not an H2 approximation. */
 @EnabledIfEnvironmentVariable(named = PostgresTestDatabase.URL_ENV, matches = ".+")
 class PostgresSchedulerLeaseServiceTest {
+    private static final String TEST_JOB_NAME = "postgres-lease-service-test-job";
     private static SchedulerLeaseService firstInstance;
     private static SchedulerLeaseService secondInstance;
 
@@ -54,16 +55,16 @@ class PostgresSchedulerLeaseServiceTest {
             Optional<SchedulerLeaseService.Lease> firstLease = first.get();
             Optional<SchedulerLeaseService.Lease> secondLease = second.get();
             assertEquals(1, (firstLease.isPresent() ? 1 : 0) + (secondLease.isPresent() ? 1 : 0));
-            assertEquals(1, PostgresTestDatabase.count("SELECT count(*) FROM scheduler_job_leases WHERE job_name = 'notification-reminder-evaluation'"));
+            assertEquals(1, PostgresTestDatabase.count("SELECT count(*) FROM scheduler_job_leases WHERE job_name = '" + TEST_JOB_NAME + "'"));
         }
     }
 
     @Test
     void expiredLeaseIsRecoveredByANewInstance() throws Exception {
-        SchedulerLeaseService.Lease crashedWorker = firstInstance.claim("notification-reminder-evaluation").orElseThrow();
+        SchedulerLeaseService.Lease crashedWorker = firstInstance.claim(TEST_JOB_NAME).orElseThrow();
         PostgresTestDatabase.exec("UPDATE scheduler_job_leases SET locked_until = clock_timestamp() - interval '1 second'");
 
-        SchedulerLeaseService.Lease recovered = secondInstance.claim("notification-reminder-evaluation").orElseThrow();
+        SchedulerLeaseService.Lease recovered = secondInstance.claim(TEST_JOB_NAME).orElseThrow();
 
         assertNotEquals(crashedWorker.token(), recovered.token());
         assertTrue(secondInstance.complete(recovered));
@@ -71,22 +72,22 @@ class PostgresSchedulerLeaseServiceTest {
 
     @Test
     void staleWorkerCannotCompleteAReclaimedLease() throws Exception {
-        SchedulerLeaseService.Lease stale = firstInstance.claim("notification-reminder-evaluation").orElseThrow();
+        SchedulerLeaseService.Lease stale = firstInstance.claim(TEST_JOB_NAME).orElseThrow();
         PostgresTestDatabase.exec("UPDATE scheduler_job_leases SET locked_until = clock_timestamp() - interval '1 second'");
-        SchedulerLeaseService.Lease current = secondInstance.claim("notification-reminder-evaluation").orElseThrow();
+        SchedulerLeaseService.Lease current = secondInstance.claim(TEST_JOB_NAME).orElseThrow();
 
         assertFalse(firstInstance.complete(stale));
         assertTrue(secondInstance.complete(current));
-        assertEquals(0, PostgresTestDatabase.count("SELECT count(*) FROM scheduler_job_leases"));
+        assertEquals(0, PostgresTestDatabase.count("SELECT count(*) FROM scheduler_job_leases WHERE job_name = '" + TEST_JOB_NAME + "'"));
     }
 
     @Test
     void restartCanRecoverAnExpiredLeaseAndCompletionIsIdempotent() throws Exception {
-        SchedulerLeaseService.Lease beforeRestart = firstInstance.claim("notification-reminder-evaluation").orElseThrow();
-        assertFalse(secondInstance.claim("notification-reminder-evaluation").isPresent());
+        SchedulerLeaseService.Lease beforeRestart = firstInstance.claim(TEST_JOB_NAME).orElseThrow();
+        assertFalse(secondInstance.claim(TEST_JOB_NAME).isPresent());
         PostgresTestDatabase.exec("UPDATE scheduler_job_leases SET locked_until = clock_timestamp() - interval '1 second'");
 
-        SchedulerLeaseService.Lease afterRestart = secondInstance.claim("notification-reminder-evaluation").orElseThrow();
+        SchedulerLeaseService.Lease afterRestart = secondInstance.claim(TEST_JOB_NAME).orElseThrow();
         assertNotEquals(beforeRestart.token(), afterRestart.token());
         assertTrue(secondInstance.complete(afterRestart));
         assertFalse(secondInstance.complete(afterRestart));
@@ -96,6 +97,6 @@ class PostgresSchedulerLeaseServiceTest {
                                                                     CountDownLatch ready, CountDownLatch start) throws Exception {
         ready.countDown();
         start.await();
-        return service.claim("notification-reminder-evaluation");
+        return service.claim(TEST_JOB_NAME);
     }
 }

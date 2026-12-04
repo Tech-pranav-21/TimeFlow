@@ -17,10 +17,15 @@ import {
   TrendingUp,
   Play,
   CalendarPlus,
+  CheckSquare,
+  Milestone,
 } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
-import type { LearningItem, LearningType } from '../../types.js';
+import { appTodayStr } from '../../lib/appDate.js';
+import { computeRelatedTaskStats } from '../../lib/taskRelationships.js';
+import { buildRoadmapsByLearningArea } from '../../lib/roadmapRelationships.js';
+import type { LearningItem, LearningType, Roadmap, Task } from '../../types.js';
 import {
   Badge,
   Button,
@@ -66,12 +71,18 @@ export const LearningView: React.FC = () => {
     activeTimer,
     startTimer,
     openAddActivityModal,
+    openAddTaskModal,
     focusedEntity,
     clearFocusedEntity,
+    navigateToItem,
     setActiveTab,
     showToast,
+    appTimezone,
   } = useTimeFlow();
+  const todayStr = appTodayStr(appTimezone);
   const [items, setItems] = useState<LearningItem[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [roadmaps, setRoadmaps] = useState<Roadmap[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const confirm = useConfirm();
@@ -107,8 +118,14 @@ export const LearningView: React.FC = () => {
   const loadLearning = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await api.getLearningItems();
+      const [data, tasksData, roadmapsData] = await Promise.all([
+        api.getLearningItems(),
+        api.getTasks().catch(() => [] as Task[]),
+        api.getRoadmaps().catch(() => [] as Roadmap[]),
+      ]);
       setItems(data);
+      setTasks(tasksData);
+      setRoadmaps(roadmapsData);
       setLoadFailed(false);
     } catch (e: any) {
       setLoadFailed(true);
@@ -120,10 +137,31 @@ export const LearningView: React.FC = () => {
 
   useEffect(() => {
     loadLearning();
-    const onRecordUpdated = () => loadLearning();
-    window.addEventListener('timeflow_record_updated', onRecordUpdated);
-    return () => window.removeEventListener('timeflow_record_updated', onRecordUpdated);
+    const onRefresh = () => loadLearning();
+    window.addEventListener('timeflow_record_updated', onRefresh);
+    window.addEventListener('timeflow_task_updated', onRefresh);
+    window.addEventListener('timeflow_learning_updated', onRefresh);
+    window.addEventListener('timeflow_roadmap_updated', onRefresh);
+    return () => {
+      window.removeEventListener('timeflow_record_updated', onRefresh);
+      window.removeEventListener('timeflow_task_updated', onRefresh);
+      window.removeEventListener('timeflow_learning_updated', onRefresh);
+      window.removeEventListener('timeflow_roadmap_updated', onRefresh);
+    };
   }, [loadLearning]);
+
+  const roadmapsByArea = useMemo(() => buildRoadmapsByLearningArea(roadmaps), [roadmaps]);
+
+  const tasksByArea = useMemo(() => {
+    const map = new Map<string, Task[]>();
+    for (const t of tasks) {
+      if (!t.learningAreaId) continue;
+      const list = map.get(t.learningAreaId);
+      if (list) list.push(t);
+      else map.set(t.learningAreaId, [t]);
+    }
+    return map;
+  }, [tasks]);
 
   const highlightedId = focusedEntity?.tab === 'learning' ? focusedEntity.id : null;
   useEffect(() => {
@@ -510,6 +548,10 @@ export const LearningView: React.FC = () => {
               const currentProgress = draggingProgress[item.id] !== undefined
                 ? draggingProgress[item.id]
                 : item.progressPercentage;
+              const relatedTasks = tasksByArea.get(item.id) || [];
+              const taskStats = computeRelatedTaskStats(relatedTasks, todayStr);
+              const previewTasks = relatedTasks.slice(0, 2);
+              const linkedRoadmaps = roadmapsByArea.get(item.id) || [];
 
               return (
                 <li key={item.id} id={`learning-card-${item.id}`}>
@@ -651,7 +693,80 @@ export const LearningView: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Quick integration actions: Start/Switch Timer & Schedule Study */}
+                      {/* Linked Roadmaps (separate from manual learning progress & tracked time) */}
+                      {linkedRoadmaps.length > 0 && (
+                        <div className="space-y-1.5 rounded-control border border-line/80 bg-surface-sunken/40 p-2.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-ink-soft">
+                              <Milestone className="h-3.5 w-3.5 text-purple-600" aria-hidden="true" />
+                              Linked roadmaps
+                            </span>
+                            <span className="tabular-nums text-ink-muted">{linkedRoadmaps.length}</span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {linkedRoadmaps.map(rm => {
+                              const doneTopics = rm.topics.filter(t => t.status === 'completed').length;
+                              return (
+                                <button
+                                  key={rm.id}
+                                  type="button"
+                                  onClick={() => navigateToItem('roadmap', rm.id)}
+                                  className="inline-flex max-w-full items-center gap-1.5 rounded bg-purple-50 px-2 py-1 text-[11px] font-semibold text-purple-800 hover:bg-purple-100 dark:bg-purple-950/50 dark:text-purple-300"
+                                  title={`Open roadmap: ${rm.title}`}
+                                >
+                                  <span className="truncate">{rm.title}</span>
+                                  <span className="shrink-0 tabular-nums opacity-75">
+                                    ({doneTopics}/{rm.topics.length})
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Related Tasks summary (separate from learning progress & tracked time) */}
+                      <div className="space-y-2 rounded-control border border-line/80 bg-surface-sunken/40 p-2.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-ink-soft">
+                            <CheckSquare className="h-3.5 w-3.5 text-brand-600" aria-hidden="true" />
+                            Related tasks
+                          </span>
+                          <span className="tabular-nums text-ink-muted">
+                            {taskStats.total === 0
+                              ? 'None yet'
+                              : `${taskStats.completed}/${taskStats.total} done · ${taskStats.incomplete} pending${taskStats.upcoming > 0 ? ` · ${taskStats.upcoming} upcoming` : ''}`}
+                          </span>
+                        </div>
+                        {previewTasks.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {previewTasks.map(t => (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => navigateToItem('tasks', t.id)}
+                                className="inline-flex max-w-full items-center gap-1 rounded bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-soft ring-1 ring-line hover:bg-brand-50 hover:text-brand-700"
+                                title={`Open task: ${t.title}`}
+                              >
+                                <span className={t.status === 'completed' ? 'line-through text-ink-subtle truncate' : 'truncate'}>
+                                  {t.title}
+                                </span>
+                              </button>
+                            ))}
+                            {relatedTasks.length > previewTasks.length && (
+                              <button
+                                type="button"
+                                onClick={() => navigateToItem('tasks', relatedTasks[0].id)}
+                                className="text-[11px] font-semibold text-brand-700 hover:underline"
+                              >
+                                +{relatedTasks.length - previewTasks.length} more
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Quick integration actions: Start/Switch Timer, Add Task & Schedule Study */}
                       <div className="flex flex-wrap items-center gap-2 border-t border-line/60 pt-2.5">
                         {activeTimer?.learningAreaId === item.id ? (
                           <Button
@@ -659,6 +774,7 @@ export const LearningView: React.FC = () => {
                             variant="primary"
                             leadingIcon={<Clock aria-hidden="true" className="h-3.5 w-3.5" />}
                             onClick={() => setActiveTab('tracking')}
+                            className="min-h-11 sm:min-h-0"
                           >
                             Tracking now
                           </Button>
@@ -681,10 +797,26 @@ export const LearningView: React.FC = () => {
                               }
                             }}
                             title={activeTimer ? `Save "${activeTimer.title}" and start timer for ${item.title}` : `Start timer for ${item.title}`}
+                            className="min-h-11 sm:min-h-0"
                           >
                             {activeTimer ? 'Switch timer' : 'Start timer'}
                           </Button>
                         )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          leadingIcon={<Plus aria-hidden="true" className="h-3.5 w-3.5" />}
+                          onClick={() =>
+                            openAddTaskModal({
+                              learningAreaId: item.id,
+                              categoryId: item.categoryId,
+                              title: item.title,
+                            })
+                          }
+                          className="min-h-11 sm:min-h-0"
+                        >
+                          Add task
+                        </Button>
                         <Button
                           size="sm"
                           variant="ghost"
@@ -696,6 +828,7 @@ export const LearningView: React.FC = () => {
                               learningAreaId: item.id,
                             })
                           }
+                          className="min-h-11 sm:min-h-0"
                         >
                           Schedule study
                         </Button>

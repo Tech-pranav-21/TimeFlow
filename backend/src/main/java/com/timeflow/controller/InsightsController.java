@@ -74,12 +74,17 @@ public class InsightsController extends ApiSupport {
             String end = (String) item.get("endTime");
             if (start != null && end != null && nowStr.compareTo(start) >= 0 && nowStr.compareTo(end) < 0) {
                 int rem = (int) Math.max(0, Duration.between(nowTime, LocalTime.parse(end)).toMinutes());
+                boolean isHolidayEntry = Boolean.TRUE.equals(item.get("isHolidayEntry"));
                 currentActivity = m(
                         "type", "timetable",
                         "title", item.get("title"),
                         "timeRange", start + " - " + end,
                         "category", item.get("category"),
                         "isHolidaySchedule", isHolidayToday,
+                        "isHolidayEntry", isHolidayEntry,
+                        "timetableEntryId", isHolidayEntry ? null : item.get("id"),
+                        "learningAreaId", isHolidayEntry ? null : item.get("learningAreaId"),
+                        "roadmapTopicId", isHolidayEntry ? null : item.get("roadmapTopicId"),
                         "remainingMinutes", rem
                 );
                 break;
@@ -358,7 +363,8 @@ public class InsightsController extends ApiSupport {
                                 "icon", e.category.icon
                         ),
                         "description", e.description,
-                        "isOverride", true
+                        "isOverride", true,
+                        "isHolidayEntry", true
                 )).toList();
             }
         }
@@ -407,7 +413,11 @@ public class InsightsController extends ApiSupport {
                         "icon", e.category.icon
                 ),
                 "description", e.description,
-                "isOverride", e.isOverride
+                "isOverride", e.isOverride,
+                "isHolidayEntry", false,
+                "taskId", id(e.taskId),
+                "learningAreaId", id(e.learningAreaId),
+                "roadmapTopicId", id(e.roadmapTopicId)
         );
     }
 

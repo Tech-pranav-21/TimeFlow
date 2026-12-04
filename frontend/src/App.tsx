@@ -67,6 +67,8 @@ const MainLayout: React.FC = () => {
     setIsAddTaskOpen,
     taskModalInitialDate,
     taskModalInitialTime,
+    taskModalDraft,
+    clearTaskModalDraft,
     isAddActivityOpen,
     setIsAddActivityOpen,
     activityModalDraft,
@@ -179,9 +181,13 @@ const MainLayout: React.FC = () => {
       {/* Global Modals */}
       <AddTaskModal
         isOpen={isAddTaskOpen}
-        onClose={() => setIsAddTaskOpen(false)}
+        onClose={() => {
+          setIsAddTaskOpen(false);
+          clearTaskModalDraft();
+        }}
         initialDate={taskModalInitialDate}
         initialTime={taskModalInitialTime}
+        draft={taskModalDraft}
       />
 
       <AddActivityModal

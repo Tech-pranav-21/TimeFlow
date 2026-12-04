@@ -77,11 +77,13 @@ public class TaskController extends ApiSupport {
         if (r.containsKey("categoryId")) t.category = category(uuid(r.get("categoryId")), u, categories);
         if (r.containsKey("estimatedTimeMinutes")) t.estimatedTimeMinutes = number(r.get("estimatedTimeMinutes"), 30);
         if (r.containsKey("deadline")) t.deadline = str(r, "deadline");
-        if (r.containsKey("roadmapTopicId")) {
-            t.roadmapTopicId = OwnedReferences.requireOwned(uuid(r.get("roadmapTopicId")), id -> topics.findByIdAndRoadmapUserId(id, u.id));
-        }
-        if (r.containsKey("learningAreaId")) {
-            t.learningAreaId = OwnedReferences.requireOwned(uuid(r.get("learningAreaId")), id -> areas.findByIdAndUserId(id, u.id));
+        if (r.containsKey("roadmapTopicId") || r.containsKey("learningAreaId")) {
+            UUID rawTopicId = r.containsKey("roadmapTopicId") ? uuid(r.get("roadmapTopicId")) : t.roadmapTopicId;
+            UUID rawAreaId = r.containsKey("learningAreaId") ? uuid(r.get("learningAreaId")) : t.learningAreaId;
+            OwnedReferences.ResolvedRefs refs = OwnedReferences.resolveCrossModuleRefs(
+                    u.id, null, null, rawAreaId, rawTopicId, tasks, null, areas, topics);
+            t.roadmapTopicId = refs.roadmapTopicId();
+            t.learningAreaId = refs.learningAreaId();
         }
         if (r.containsKey("status")) {
             t.status = str(r, "status");

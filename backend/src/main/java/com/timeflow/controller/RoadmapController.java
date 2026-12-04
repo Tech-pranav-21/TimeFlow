@@ -91,8 +91,18 @@ public class RoadmapController extends ApiSupport {
         RoadmapTopic t = topics.findByIdAndRoadmapUserId(id, user.id).orElseThrow();
         if (r.containsKey("title")) t.title = req(r, "title");
         if (r.containsKey("month")) t.month = req(r, "month");
+        if (r.containsKey("prerequisiteTopicId")) {
+            t.prerequisiteTopicId = validatePrerequisite(t.roadmap, t.id, uuid(r.get("prerequisiteTopicId")));
+        }
         if (r.containsKey("status")) {
-            t.status = str(r, "status");
+            String nextStatus = str(r, "status");
+            if ("completed".equals(nextStatus) && t.prerequisiteTopicId != null) {
+                RoadmapTopic prereq = topics.findByIdAndRoadmapUserId(t.prerequisiteTopicId, user.id).orElse(null);
+                if (prereq != null && !"completed".equals(prereq.status)) {
+                    throw new IllegalArgumentException("Complete prerequisite topic \"" + prereq.title + "\" first");
+                }
+            }
+            t.status = nextStatus;
             t.completedAt = "completed".equals(t.status) ? Instant.now() : null;
         }
         if (r.containsKey("notes")) t.notes = str(r, "notes");
@@ -101,9 +111,6 @@ public class RoadmapController extends ApiSupport {
         if (r.containsKey("progressPercentage")) t.progressPercentage = number(r.get("progressPercentage"), 0);
         if (r.containsKey("orderIndex") && r.get("orderIndex") != null) t.orderIndex = number(r.get("orderIndex"), t.orderIndex);
         if (r.containsKey("categoryId")) t.category = category(uuid(r.get("categoryId")), user, categories);
-        if (r.containsKey("prerequisiteTopicId")) {
-            t.prerequisiteTopicId = validatePrerequisite(t.roadmap, t.id, uuid(r.get("prerequisiteTopicId")));
-        }
         return topic(topics.save(t));
     }
 

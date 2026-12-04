@@ -42,6 +42,17 @@ export type NavTab =
 // of treating a null `settings` value as if it were valid, empty data.
 export type SettingsStatus = 'idle' | 'loading' | 'loaded' | 'error';
 
+export interface TaskModalDraft {
+  initialDate?: string;
+  initialTime?: string;
+  title?: string;
+  categoryId?: string;
+  learningAreaId?: string;
+  roadmapTopicId?: string;
+  estimatedTimeMinutes?: number;
+  description?: string;
+}
+
 interface TimeFlowContextType {
   activeTab: NavTab;
   setActiveTab: (tab: NavTab) => void;
@@ -96,7 +107,9 @@ interface TimeFlowContextType {
   setIsAddTaskOpen: (open: boolean) => void;
   taskModalInitialDate?: string;
   taskModalInitialTime?: string;
-  openAddTaskModal: (initialDate?: string, initialTime?: string) => void;
+  taskModalDraft: TaskModalDraft | null;
+  openAddTaskModal: (dateOrDraft?: string | TaskModalDraft, initialTime?: string) => void;
+  clearTaskModalDraft: () => void;
   focusedEntity: { tab: NavTab; id: string } | null;
   navigateToItem: (tab: NavTab, id?: string) => void;
   clearFocusedEntity: () => void;
@@ -172,6 +185,7 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
   const [isAddTaskOpen, setIsAddTaskOpen] = useState(false);
   const [taskModalInitialDate, setTaskModalInitialDate] = useState<string | undefined>(undefined);
   const [taskModalInitialTime, setTaskModalInitialTime] = useState<string | undefined>(undefined);
+  const [taskModalDraft, setTaskModalDraft] = useState<TaskModalDraft | null>(null);
   const [focusedEntity, setFocusedEntity] = useState<{ tab: NavTab; id: string } | null>(null);
   const [isCategoriesModalOpen, setIsCategoriesModalOpen] = useState(false);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
@@ -201,10 +215,28 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user]);
 
-  const openAddTaskModal = useCallback((initialDate?: string, initialTime?: string) => {
-    setTaskModalInitialDate(initialDate);
-    setTaskModalInitialTime(initialTime);
+  const openAddTaskModal = useCallback((dateOrDraft?: string | TaskModalDraft, initialTime?: string) => {
+    if (typeof dateOrDraft === 'object' && dateOrDraft !== null) {
+      setTaskModalDraft(dateOrDraft);
+      setTaskModalInitialDate(dateOrDraft.initialDate);
+      setTaskModalInitialTime(dateOrDraft.initialTime);
+    } else {
+      const dateStr = typeof dateOrDraft === 'string' ? dateOrDraft : undefined;
+      const draft: TaskModalDraft | null =
+        dateStr !== undefined || initialTime !== undefined
+          ? { initialDate: dateStr, initialTime }
+          : null;
+      setTaskModalDraft(draft);
+      setTaskModalInitialDate(dateStr);
+      setTaskModalInitialTime(initialTime);
+    }
     setIsAddTaskOpen(true);
+  }, []);
+
+  const clearTaskModalDraft = useCallback(() => {
+    setTaskModalDraft(null);
+    setTaskModalInitialDate(undefined);
+    setTaskModalInitialTime(undefined);
   }, []);
 
   const openAddActivityModal = useCallback((draft?: {
@@ -452,6 +484,12 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       if (result.stoppedRecord) {
         window.dispatchEvent(new CustomEvent('timeflow_record_updated'));
         window.dispatchEvent(new CustomEvent('timeflow_task_updated'));
+        if (result.stoppedRecord.roadmapTopicId) {
+          window.dispatchEvent(new CustomEvent('timeflow_roadmap_updated'));
+        }
+        if (result.stoppedRecord.learningAreaId) {
+          window.dispatchEvent(new CustomEvent('timeflow_learning_updated'));
+        }
       }
 
       const initialPause = pauseStateFromActiveTimer(result.active) ?? createInitialPauseState(result.active.id);
@@ -539,6 +577,12 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       showToast(`Logged ${record.actualMinutes}m for "${record.title}"`, 'success');
       window.dispatchEvent(new CustomEvent('timeflow_record_updated'));
       window.dispatchEvent(new CustomEvent('timeflow_task_updated'));
+      if (record.roadmapTopicId) {
+        window.dispatchEvent(new CustomEvent('timeflow_roadmap_updated'));
+      }
+      if (record.learningAreaId) {
+        window.dispatchEvent(new CustomEvent('timeflow_learning_updated'));
+      }
       return record;
     } catch (e: any) {
       showToast(e.message || 'Failed to stop timer', 'error');
@@ -582,7 +626,9 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
         setIsAddTaskOpen,
         taskModalInitialDate,
         taskModalInitialTime,
+        taskModalDraft,
         openAddTaskModal,
+        clearTaskModalDraft,
         focusedEntity,
         navigateToItem,
         clearFocusedEntity,

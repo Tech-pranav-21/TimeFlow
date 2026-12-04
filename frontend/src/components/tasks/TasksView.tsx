@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { CheckSquare, Circle, CheckCircle2, Clock, Calendar, AlertTriangle, Play, Trash2, Plus, MoreVertical, ChevronUp, ChevronDown } from 'lucide-react';
+import { CheckSquare, Circle, CheckCircle2, Clock, Calendar, AlertTriangle, Play, Trash2, Plus, ChevronUp, ChevronDown, Edit3, GraduationCap, Milestone } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appTodayStr } from '../../lib/appDate.js';
 import { formatTimeOfDay } from '../../lib/userPreferences.js';
-import type { Task, Priority, TaskStatus } from '../../types.js';
+import { buildLearningAreaLookup, buildTopicLookup } from '../../lib/taskRelationships.js';
+import type { Task, Priority, TaskStatus, LearningArea, Roadmap } from '../../types.js';
+import { AddTaskModal } from '../modals/AddTaskModal.js';
 import {
   Badge,
   Button,
@@ -30,8 +32,23 @@ type TaskDateScope = 'all' | 'today' | 'upcoming' | 'overdue';
 const PRIORITY_ORDER: Record<Priority, number> = { urgent: 4, high: 3, medium: 2, low: 1 };
 
 export const TasksView: React.FC = () => {
-  const { categories, activeTimer, timerBusy, startTimer, setIsAddTaskOpen, showToast, appTimezone, timeFormat } = useTimeFlow();
+  const {
+    categories,
+    activeTimer,
+    timerBusy,
+    startTimer,
+    setIsAddTaskOpen,
+    focusedEntity,
+    clearFocusedEntity,
+    navigateToItem,
+    showToast,
+    appTimezone,
+    timeFormat,
+  } = useTimeFlow();
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [learningAreas, setLearningAreas] = useState<LearningArea[]>([]);
+  const [roadmaps, setRoadmaps] = useState<Roadmap[]>([]);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const confirm = useConfirm();
@@ -50,8 +67,14 @@ export const TasksView: React.FC = () => {
   const loadTasks = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await api.getTasks();
-      setTasks(data);
+      const [tasksData, areasData, roadmapsData] = await Promise.all([
+        api.getTasks(),
+        api.getLearningAreas().catch(() => [] as LearningArea[]),
+        api.getRoadmaps().catch(() => [] as Roadmap[]),
+      ]);
+      setTasks(tasksData);
+      setLearningAreas(areasData);
+      setRoadmaps(roadmapsData);
       setLoadFailed(false);
     } catch (e: any) {
       setLoadFailed(true);
@@ -65,10 +88,34 @@ export const TasksView: React.FC = () => {
     loadTasks();
     const handleRefresh = () => loadTasks();
     window.addEventListener('timeflow_task_updated', handleRefresh);
-    return () => window.removeEventListener('timeflow_task_updated', handleRefresh);
+    window.addEventListener('timeflow_learning_updated', handleRefresh);
+    window.addEventListener('timeflow_roadmap_updated', handleRefresh);
+    return () => {
+      window.removeEventListener('timeflow_task_updated', handleRefresh);
+      window.removeEventListener('timeflow_learning_updated', handleRefresh);
+      window.removeEventListener('timeflow_roadmap_updated', handleRefresh);
+    };
   }, [loadTasks]);
 
+  const highlightedId = focusedEntity?.tab === 'tasks' ? focusedEntity.id : null;
+  useEffect(() => {
+    if (!highlightedId) return;
+    setFilterMode('all');
+    setDateScope('all');
+    setSelectedCategory('all');
+    setSelectedPriority('all');
+    setSearchQuery('');
+    const el = document.getElementById(`task-row-${highlightedId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    const timer = window.setTimeout(() => clearFocusedEntity(), 4000);
+    return () => window.clearTimeout(timer);
+  }, [highlightedId, tasks.length, clearFocusedEntity]);
+
   const catMap = useMemo(() => new Map(categories.map(c => [c.id, c])), [categories]);
+  const areaMap = useMemo(() => buildLearningAreaLookup(learningAreas), [learningAreas]);
+  const topicMap = useMemo(() => buildTopicLookup(roadmaps), [roadmaps]);
 
   const handleStatusChange = async (task: Task, newStatus: TaskStatus) => {
     try {
@@ -311,6 +358,8 @@ export const TasksView: React.FC = () => {
                   const isCompleted = task.status === 'completed';
                   const isOverdue = !isCompleted && task.date < todayStr;
                   const cat = task.categoryId ? catMap.get(task.categoryId) : undefined;
+                  const linkedArea = task.learningAreaId ? areaMap.get(task.learningAreaId) : undefined;
+                  const linkedTopicInfo = task.roadmapTopicId ? topicMap.get(task.roadmapTopicId) : undefined;
                   const estHours = task.estimatedTimeMinutes
                     ? task.estimatedTimeMinutes >= 60
                       ? `${Math.floor(task.estimatedTimeMinutes / 60)}h`
@@ -318,7 +367,15 @@ export const TasksView: React.FC = () => {
                     : '—';
 
                   return (
-                    <li key={task.id} className={cn('transition-colors hover:bg-surface-sunken/30', isCompleted && 'opacity-70')}>
+                    <li
+                      key={task.id}
+                      id={`task-row-${task.id}`}
+                      className={cn(
+                        'transition-colors hover:bg-surface-sunken/30',
+                        isCompleted && 'opacity-70',
+                        highlightedId === task.id && 'bg-brand-50/40 ring-2 ring-inset ring-brand-500 dark:bg-brand-950/20'
+                      )}
+                    >
                       {/* Mobile layout */}
                       <div className="flex flex-col gap-3 p-4 md:hidden">
                         <div className="flex items-start gap-2">
@@ -350,18 +407,43 @@ export const TasksView: React.FC = () => {
                               <PriorityBadge priority={task.priority} />
                               {task.status === 'in_progress' && <Badge tone="brand">In progress</Badge>}
                               {cat && <CategoryChip name={cat.name} color={cat.color} />}
+                              {linkedArea && (
+                                <button
+                                  type="button"
+                                  onClick={() => navigateToItem('learning', linkedArea.id)}
+                                  className="inline-flex max-w-full items-center gap-1 rounded-md bg-cyan-50 px-2 py-0.5 text-[11px] font-semibold text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300"
+                                  title={`Open learning area: ${linkedArea.title}`}
+                                >
+                                  <GraduationCap className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span className="truncate">{linkedArea.title}</span>
+                                </button>
+                              )}
+                              {linkedTopicInfo && (
+                                <button
+                                  type="button"
+                                  onClick={() => navigateToItem('roadmap', linkedTopicInfo.topic.id)}
+                                  className="inline-flex max-w-full items-center gap-1 rounded-md bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-800 hover:bg-purple-100 dark:bg-purple-950/50 dark:text-purple-300"
+                                  title={`Open roadmap topic: ${linkedTopicInfo.roadmap.title} — ${linkedTopicInfo.topic.title}`}
+                                >
+                                  <Milestone className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span className="truncate">{linkedTopicInfo.roadmap.title}: {linkedTopicInfo.topic.title}</span>
+                                </button>
+                              )}
                               {isOverdue && <Badge tone="danger" icon={<AlertTriangle aria-hidden="true" />}>Overdue</Badge>}
                             </div>
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2 pl-9">
-                          <div className="flex items-center gap-3 text-xs text-ink-muted">
+                          <div className="flex flex-wrap items-center gap-3 text-xs text-ink-muted">
                             <span className="flex items-center gap-1 tabular-nums">
                               <Calendar className="h-3.5 w-3.5" />
                               {task.deadline ? (
                                 <span className="font-medium text-rose-600">{task.deadline}</span>
                               ) : (
                                 task.date
+                              )}
+                              {task.time && (
+                                <span className="ml-1 font-medium text-ink-soft">· {formatTimeOfDay(task.time, timeFormat)}</span>
                               )}
                             </span>
                             <span className="flex items-center gap-1 tabular-nums">
@@ -391,6 +473,8 @@ export const TasksView: React.FC = () => {
                                   startTimer({
                                     title: task.title,
                                     taskId: task.id,
+                                    learningAreaId: task.learningAreaId,
+                                    roadmapTopicId: task.roadmapTopicId,
                                     categoryId: task.categoryId,
                                     plannedMinutes: task.estimatedTimeMinutes || 30,
                                   })
@@ -400,6 +484,14 @@ export const TasksView: React.FC = () => {
                                 {activeTimer?.taskId === task.id ? 'Tracking' : 'Track'}
                               </Button>
                             )}
+                            <IconButton
+                              label={`Edit task ${task.title}`}
+                              size="sm"
+                              variant="ghost"
+                              icon={<Edit3 aria-hidden="true" className="h-4 w-4" />}
+                              onClick={() => setEditingTask(task)}
+                              className="min-h-11 min-w-11"
+                            />
                             <IconButton
                               label={`Delete task ${task.title}`}
                               size="sm"
@@ -441,10 +533,36 @@ export const TasksView: React.FC = () => {
                           {task.description && (
                             <span className="block truncate text-xs text-ink-muted">{task.description}</span>
                           )}
-                          {isOverdue && (
-                            <span className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-rose-600">
-                              <AlertTriangle className="h-3 w-3" /> Overdue
-                            </span>
+                          {(linkedArea || linkedTopicInfo || isOverdue) && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              {linkedArea && (
+                                <button
+                                  type="button"
+                                  onClick={() => navigateToItem('learning', linkedArea.id)}
+                                  className="inline-flex max-w-48 items-center gap-1 rounded bg-cyan-50 px-1.5 py-0.5 text-[11px] font-semibold text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300"
+                                  title={`Open learning area: ${linkedArea.title}`}
+                                >
+                                  <GraduationCap className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span className="truncate">{linkedArea.title}</span>
+                                </button>
+                              )}
+                              {linkedTopicInfo && (
+                                <button
+                                  type="button"
+                                  onClick={() => navigateToItem('roadmap', linkedTopicInfo.topic.id)}
+                                  className="inline-flex max-w-56 items-center gap-1 rounded bg-purple-50 px-1.5 py-0.5 text-[11px] font-semibold text-purple-800 hover:bg-purple-100 dark:bg-purple-950/50 dark:text-purple-300"
+                                  title={`Open roadmap topic: ${linkedTopicInfo.roadmap.title} — ${linkedTopicInfo.topic.title}`}
+                                >
+                                  <Milestone className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span className="truncate">{linkedTopicInfo.roadmap.title}: {linkedTopicInfo.topic.title}</span>
+                                </button>
+                              )}
+                              {isOverdue && (
+                                <span className="inline-flex items-center gap-1 text-xs font-medium text-rose-600">
+                                  <AlertTriangle className="h-3 w-3" /> Overdue
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
 
@@ -459,13 +577,18 @@ export const TasksView: React.FC = () => {
                         </div>
 
                         {/* Due date */}
-                        <div className="w-24 text-xs text-ink-muted">
+                        <div className="w-28 text-xs text-ink-muted">
                           {task.deadline ? (
                             <span className="font-medium text-rose-600">{task.deadline}</span>
                           ) : (
                             <span className="flex items-center gap-1">
-                              <Calendar className="h-3 w-3" />
-                              {task.date}
+                              <Calendar className="h-3 w-3 shrink-0" />
+                              <span className="tabular-nums">{task.date}</span>
+                            </span>
+                          )}
+                          {task.time && (
+                            <span className="mt-0.5 block tabular-nums text-[11px] text-ink-soft">
+                              {formatTimeOfDay(task.time, timeFormat)}
                             </span>
                           )}
                         </div>
@@ -476,7 +599,7 @@ export const TasksView: React.FC = () => {
                         </div>
 
                         {/* Actions */}
-                        <div className="flex w-28 items-center justify-end gap-1">
+                        <div className="flex w-32 items-center justify-end gap-1">
                           {!isCompleted && (
                             <Button
                               variant="ghost"
@@ -498,6 +621,8 @@ export const TasksView: React.FC = () => {
                                 startTimer({
                                   title: task.title,
                                   taskId: task.id,
+                                  learningAreaId: task.learningAreaId,
+                                  roadmapTopicId: task.roadmapTopicId,
                                   categoryId: task.categoryId,
                                   plannedMinutes: task.estimatedTimeMinutes || 30,
                                 })
@@ -509,6 +634,13 @@ export const TasksView: React.FC = () => {
                               )}
                             />
                           )}
+                          <IconButton
+                            label={`Edit task ${task.title}`}
+                            size="sm"
+                            variant="ghost"
+                            icon={<Edit3 aria-hidden="true" className="h-3.5 w-3.5" />}
+                            onClick={() => setEditingTask(task)}
+                          />
                           <IconButton
                             label={`Delete task ${task.title}`}
                             size="sm"
@@ -533,6 +665,11 @@ export const TasksView: React.FC = () => {
           )}
         </>
       )}
+      <AddTaskModal
+        isOpen={!!editingTask}
+        onClose={() => setEditingTask(null)}
+        editingTask={editingTask}
+      />
     </div>
   );
 };

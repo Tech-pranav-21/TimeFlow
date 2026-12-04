@@ -1,14 +1,17 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Milestone, Plus, CheckCircle2, Circle, ChevronLeft, ChevronRight, Trash2, Edit3, Check, X, RotateCw, BookOpen, Target, ArrowUp, ArrowDown } from 'lucide-react';
+import { Milestone, Plus, CheckCircle2, Circle, ChevronLeft, ChevronRight, Trash2, Edit3, Check, X, RotateCw, BookOpen, Target, ArrowUp, ArrowDown, Play, CheckSquare, GraduationCap, Link2 } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appTodayStr, monthStrOf } from '../../lib/appDate.js';
-import type { Roadmap, RoadmapTopic, TopicStatus } from '../../types.js';
+import { computeRelatedTaskStats, buildLearningAreaLookup } from '../../lib/taskRelationships.js';
+import { getAvailablePrerequisites, isTopicBlockedByPrerequisite } from '../../lib/roadmapRelationships.js';
+import type { LearningArea, Roadmap, RoadmapTopic, Task, TopicStatus } from '../../types.js';
 import {
   Alert,
   Badge,
   Button,
   Card,
+  Dialog,
   EmptyState,
   ErrorState,
   Field,
@@ -36,14 +39,27 @@ const TOPIC_PALETTES = [
 ];
 
 export const RoadmapView: React.FC = () => {
-  const { showToast, appTimezone } = useTimeFlow();
+  const {
+    showToast,
+    appTimezone,
+    openAddTaskModal,
+    startTimer,
+    activeTimer,
+    timerBusy,
+    focusedEntity,
+    clearFocusedEntity,
+    navigateToItem,
+  } = useTimeFlow();
   // App-timezone "current month", not the browser's own clock (Issue 24) -
   // keeps the "Current Month"/"Past Record"/"Upcoming Plan" labels below
   // consistent with what the backend (and the rest of the app) considers
   // the current month.
-  const currentMonthStr = monthStrOf(appTodayStr(appTimezone));
+  const todayStr = appTodayStr(appTimezone);
+  const currentMonthStr = monthStrOf(todayStr);
 
   const [roadmaps, setRoadmaps] = useState<Roadmap[]>([]);
+  const [learningAreas, setLearningAreas] = useState<LearningArea[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [monthlySelections, setMonthlySelections] = useState<Record<string, string>>({});
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthStr);
   const [selectedRoadmapId, setSelectedRoadmapId] = useState<string | null>(null);
@@ -53,13 +69,24 @@ export const RoadmapView: React.FC = () => {
 
   // Form states
   const [newTopicTitle, setNewTopicTitle] = useState('');
+  const [newTopicPrerequisiteId, setNewTopicPrerequisiteId] = useState('');
   const [newRoadmapTitle, setNewRoadmapTitle] = useState('');
   const [newRoadmapDesc, setNewRoadmapDesc] = useState('');
+  const [newRoadmapLearningAreaId, setNewRoadmapLearningAreaId] = useState('');
   const [showCreateRoadmap, setShowCreateRoadmap] = useState(false);
+
+  // Edit roadmap modal state
+  const [editingRoadmap, setEditingRoadmap] = useState<Roadmap | null>(null);
+  const [editRoadmapTitle, setEditRoadmapTitle] = useState('');
+  const [editRoadmapDesc, setEditRoadmapDesc] = useState('');
+  const [editRoadmapLearningAreaId, setEditRoadmapLearningAreaId] = useState('');
+  const [savingRoadmap, setSavingRoadmap] = useState(false);
 
   // Topic inline edit state
   const [editingTopicId, setEditingTopicId] = useState<string | null>(null);
   const [editingTopicTitle, setEditingTopicTitle] = useState('');
+  const [editingTopicPrerequisiteId, setEditingTopicPrerequisiteId] = useState('');
+  const [localHighlightedTopicId, setLocalHighlightedTopicId] = useState<string | null>(null);
 
   // Filter state for topic view
   const [topicFilter, setTopicFilter] = useState<TopicFilter>('all');
@@ -98,17 +125,21 @@ export const RoadmapView: React.FC = () => {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   };
 
-  // Load roadmaps and monthly roadmap selections
+  // Load roadmaps, monthly selections, learning areas, and related tasks
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [roadmapsData, selectionsData] = await Promise.all([
+      const [roadmapsData, selectionsData, areasData, tasksData] = await Promise.all([
         api.getRoadmaps(),
         api.getMonthlyRoadmapSelections(),
+        api.getLearningAreas().catch(() => [] as LearningArea[]),
+        api.getTasks().catch(() => [] as Task[]),
       ]);
 
       setRoadmaps(roadmapsData);
       setMonthlySelections(selectionsData || {});
+      setLearningAreas(areasData);
+      setTasks(tasksData);
       setLoadFailed(false);
     } catch (e: any) {
       setLoadFailed(true);
@@ -120,7 +151,64 @@ export const RoadmapView: React.FC = () => {
 
   useEffect(() => {
     loadData();
+    const handleRefresh = () => loadData();
+    window.addEventListener('timeflow_task_updated', handleRefresh);
+    window.addEventListener('timeflow_roadmap_updated', handleRefresh);
+    window.addEventListener('timeflow_learning_updated', handleRefresh);
+    return () => {
+      window.removeEventListener('timeflow_task_updated', handleRefresh);
+      window.removeEventListener('timeflow_roadmap_updated', handleRefresh);
+      window.removeEventListener('timeflow_learning_updated', handleRefresh);
+    };
   }, [loadData]);
+
+  const areaLookup = useMemo(() => buildLearningAreaLookup(learningAreas), [learningAreas]);
+
+  const highlightedTopicId = useMemo(() => {
+    if (focusedEntity?.tab !== 'roadmap') return null;
+    for (const rm of roadmaps) {
+      if (rm.topics.some(t => t.id === focusedEntity.id)) {
+        return focusedEntity.id;
+      }
+    }
+    return null;
+  }, [focusedEntity, roadmaps]);
+
+  useEffect(() => {
+    if (focusedEntity?.tab !== 'roadmap' || roadmaps.length === 0) return;
+    for (const rm of roadmaps) {
+      const matchedTopic = rm.topics.find(t => t.id === focusedEntity.id);
+      if (matchedTopic) {
+        setSelectedRoadmapId(rm.id);
+        setSelectedMonth(matchedTopic.month);
+        setTopicFilter('all');
+        break;
+      }
+      if (rm.id === focusedEntity.id) {
+        setSelectedRoadmapId(rm.id);
+        break;
+      }
+    }
+    if (highlightedTopicId) {
+      const el = document.getElementById(`roadmap-topic-${highlightedTopicId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+    const timer = window.setTimeout(() => clearFocusedEntity(), 4000);
+    return () => window.clearTimeout(timer);
+  }, [focusedEntity, roadmaps, highlightedTopicId, clearFocusedEntity]);
+
+  const tasksByTopic = useMemo(() => {
+    const map = new Map<string, Task[]>();
+    for (const t of tasks) {
+      if (!t.roadmapTopicId) continue;
+      const list = map.get(t.roadmapTopicId);
+      if (list) list.push(t);
+      else map.set(t.roadmapTopicId, [t]);
+    }
+    return map;
+  }, [tasks]);
 
   // Compute active roadmap (explicitly selected roadmap takes priority, then monthly focus)
   const activeRoadmap = useMemo(() => {
@@ -206,19 +294,48 @@ export const RoadmapView: React.FC = () => {
       const created = await api.createRoadmap(
         newRoadmapTitle.trim(),
         newRoadmapDesc.trim() || undefined,
-        undefined,
+        newRoadmapLearningAreaId || undefined,
         selectedMonth
       );
       setSelectedRoadmapId(created.id);
       showToast(`Created "${created.title}"`, 'success');
       setNewRoadmapTitle('');
       setNewRoadmapDesc('');
+      setNewRoadmapLearningAreaId('');
       setShowCreateRoadmap(false);
 
-      // Refresh data
+      window.dispatchEvent(new CustomEvent('timeflow_roadmap_updated'));
       await loadData();
     } catch (e: any) {
       showToast(e.message || 'Failed to create roadmap', 'error');
+    }
+  };
+
+  const openEditRoadmap = (rm: Roadmap) => {
+    setEditingRoadmap(rm);
+    setEditRoadmapTitle(rm.title);
+    setEditRoadmapDesc(rm.description || '');
+    setEditRoadmapLearningAreaId(rm.learningAreaId || '');
+  };
+
+  const handleSaveRoadmapEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRoadmap || !editRoadmapTitle.trim()) return;
+    setSavingRoadmap(true);
+    try {
+      await api.updateRoadmap(editingRoadmap.id, {
+        title: editRoadmapTitle.trim(),
+        description: (editRoadmapDesc.trim() || null) as unknown as string,
+        learningAreaId: (editRoadmapLearningAreaId || null) as unknown as string,
+      });
+      showToast('Roadmap updated', 'success');
+      setEditingRoadmap(null);
+      window.dispatchEvent(new CustomEvent('timeflow_roadmap_updated'));
+      await loadData();
+    } catch (e: any) {
+      showToast(e.message || 'Failed to update roadmap', 'error');
+    } finally {
+      setSavingRoadmap(false);
     }
   };
 
@@ -245,9 +362,13 @@ export const RoadmapView: React.FC = () => {
     }
 
     try {
-      await api.addRoadmapTopic(targetRoadmapId, newTopicTitle.trim(), selectedMonth);
+      await api.addRoadmapTopic(targetRoadmapId, newTopicTitle.trim(), selectedMonth, {
+        prerequisiteTopicId: newTopicPrerequisiteId || undefined,
+      });
       showToast(`Added topic to ${formatMonthTitle(selectedMonth)}`, 'success');
       setNewTopicTitle('');
+      setNewTopicPrerequisiteId('');
+      window.dispatchEvent(new CustomEvent('timeflow_roadmap_updated'));
       loadData();
     } catch (e: any) {
       showToast(e.message || 'Failed to add topic', 'error');
@@ -265,6 +386,7 @@ export const RoadmapView: React.FC = () => {
         nextStatus === 'completed' ? 'Marked topic as completed!' : 'Marked topic as incomplete',
         'success'
       );
+      window.dispatchEvent(new CustomEvent('timeflow_roadmap_updated'));
       loadData();
     } catch (e: any) {
       showToast(e.message || 'Failed to update topic status', 'error');
@@ -275,6 +397,7 @@ export const RoadmapView: React.FC = () => {
   const startEditingTopic = (topic: RoadmapTopic) => {
     setEditingTopicId(topic.id);
     setEditingTopicTitle(topic.title);
+    setEditingTopicPrerequisiteId(topic.prerequisiteTopicId || '');
   };
 
   // Save topic edit
@@ -283,14 +406,33 @@ export const RoadmapView: React.FC = () => {
     try {
       await api.updateRoadmapTopic(topicId, {
         title: editingTopicTitle.trim(),
+        prerequisiteTopicId: (editingTopicPrerequisiteId || null) as unknown as string,
       });
       showToast('Topic updated', 'success');
       setEditingTopicId(null);
       setEditingTopicTitle('');
+      setEditingTopicPrerequisiteId('');
+      window.dispatchEvent(new CustomEvent('timeflow_roadmap_updated'));
       loadData();
     } catch (e: any) {
       showToast(e.message || 'Failed to update topic', 'error');
     }
+  };
+
+  const focusTopicInActiveRoadmap = (topicId: string) => {
+    const target = activeRoadmap?.topics.find(t => t.id === topicId);
+    if (!target) return;
+    if (target.month !== selectedMonth) {
+      setSelectedMonth(target.month);
+    }
+    setTopicFilter('all');
+    setLocalHighlightedTopicId(target.id);
+    window.setTimeout(() => {
+      document.getElementById(`roadmap-topic-${target.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 50);
+    window.setTimeout(() => {
+      setLocalHighlightedTopicId(prev => (prev === target.id ? null : prev));
+    }, 4000);
   };
 
   // Delete topic
@@ -611,6 +753,18 @@ export const RoadmapView: React.FC = () => {
                 <Input value={newRoadmapDesc} onChange={e => setNewRoadmapDesc(e.target.value)} placeholder="e.g. Master fundamental data structures and algorithms" />
               </Field>
             </div>
+            {learningAreas.length > 0 && (
+              <Field label="Learning Area" optional>
+                <Select value={newRoadmapLearningAreaId} onChange={e => setNewRoadmapLearningAreaId(e.target.value)}>
+                  <option value="">None (unlinked roadmap)</option>
+                  {learningAreas.map(area => (
+                    <option key={area.id} value={area.id}>
+                      {area.title}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <Button variant="secondary" onClick={() => setShowCreateRoadmap(false)}>
                 Cancel
@@ -680,17 +834,41 @@ export const RoadmapView: React.FC = () => {
               </p>
               <h3 className="mt-0.5 break-words text-lg font-semibold text-ink">{activeRoadmap.title}</h3>
               {activeRoadmap.description && <p className="mt-0.5 break-words text-sm text-ink-muted">{activeRoadmap.description}</p>}
+              {activeRoadmap.learningAreaId && areaLookup.get(activeRoadmap.learningAreaId) && (
+                <div className="mt-2">
+                  <button
+                    type="button"
+                    onClick={() => navigateToItem('learning', activeRoadmap.learningAreaId)}
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-cyan-50 px-2.5 py-1 text-xs font-semibold text-cyan-800 ring-1 ring-cyan-200 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300 dark:ring-cyan-800"
+                    title="Open linked Learning Area"
+                  >
+                    <GraduationCap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Learning Area: {areaLookup.get(activeRoadmap.learningAreaId)?.title}</span>
+                  </button>
+                </div>
+              )}
             </div>
 
-            <Button
-              variant="danger-subtle"
-              size="sm"
-              className="shrink-0 self-start sm:self-center"
-              leadingIcon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
-              onClick={() => handleDeleteRoadmap(activeRoadmap.id, activeRoadmap.title)}
-            >
-              Delete roadmap
-            </Button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-h-11 sm:min-h-0"
+                leadingIcon={<Edit3 aria-hidden="true" className="h-4 w-4" />}
+                onClick={() => openEditRoadmap(activeRoadmap)}
+              >
+                Edit roadmap
+              </Button>
+              <Button
+                variant="danger-subtle"
+                size="sm"
+                className="min-h-11 shrink-0 sm:min-h-0"
+                leadingIcon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
+                onClick={() => handleDeleteRoadmap(activeRoadmap.id, activeRoadmap.title)}
+              >
+                Delete roadmap
+              </Button>
+            </div>
           </div>
         ) : (
           <EmptyState
@@ -726,11 +904,23 @@ export const RoadmapView: React.FC = () => {
 
         {/* Add topic */}
         {activeRoadmap && (
-          <form onSubmit={handleAddTopic} className="flex flex-col gap-2 sm:flex-row">
+          <form onSubmit={handleAddTopic} className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <Field label="New topic" hideLabel className="flex-1">
               <Input required value={newTopicTitle} onChange={e => setNewTopicTitle(e.target.value)} placeholder={`Add a topic to ${activeRoadmap.title} for ${formatMonthShort(selectedMonth)} (e.g. Arrays, Recursion…)`} />
             </Field>
-            <Button type="submit" className="shrink-0" leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}>
+            {activeRoadmap.topics.length > 0 && (
+              <Field label="Prerequisite topic" hideLabel className="sm:w-56">
+                <Select value={newTopicPrerequisiteId} onChange={e => setNewTopicPrerequisiteId(e.target.value)}>
+                  <option value="">No prerequisite</option>
+                  {getAvailablePrerequisites(activeRoadmap.topics).map(t => (
+                    <option key={t.id} value={t.id}>
+                      Prereq: {t.title} ({t.month})
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+            <Button type="submit" className="min-h-11 shrink-0 sm:min-h-0" leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}>
               Add topic
             </Button>
           </form>
@@ -768,13 +958,23 @@ export const RoadmapView: React.FC = () => {
               const isEditing = editingTopicId === topic.id;
               const palette = TOPIC_PALETTES[idx % TOPIC_PALETTES.length];
               const initialLetter = topic.title.trim().charAt(0).toUpperCase() || 'T';
+              const relatedTasks = tasksByTopic.get(topic.id) || [];
+              const taskStats = computeRelatedTaskStats(relatedTasks, todayStr);
+              const firstRelatedTask = relatedTasks.find(t => t.status !== 'completed') || relatedTasks[0];
+              const isHighlighted = highlightedTopicId === topic.id || localHighlightedTopicId === topic.id;
+              const activeTopicsById = new Map<string, RoadmapTopic>((activeRoadmap?.topics || []).map(t => [t.id, t]));
+              const isBlocked = isTopicBlockedByPrerequisite(topic, activeTopicsById);
+              const prereqTopic = topic.prerequisiteTopicId ? activeTopicsById.get(topic.prerequisiteTopicId) : undefined;
+              const prereqTitle = prereqTopic?.title || topic.prerequisiteTitle || 'Prerequisite';
 
               return (
                 <li
                   key={topic.id}
+                  id={`roadmap-topic-${topic.id}`}
                   className={cn(
-                    'flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border p-4 transition-all hover:shadow-sm',
-                    isDone ? 'border-emerald-200 bg-emerald-50/20 dark:bg-emerald-950/10' : 'border-line bg-surface shadow-sm hover:border-line-strong'
+                    'flex flex-col justify-between gap-3 rounded-xl border p-4 transition-all hover:shadow-sm',
+                    isDone ? 'border-emerald-200 bg-emerald-50/20 dark:bg-emerald-950/10' : 'border-line bg-surface shadow-sm hover:border-line-strong',
+                    isHighlighted && 'ring-2 ring-brand-500 ring-offset-2'
                   )}
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -791,21 +991,39 @@ export const RoadmapView: React.FC = () => {
 
                     <div className="min-w-0 flex-1">
                       {isEditing ? (
-                        <div className="flex w-full items-center gap-1.5">
-                          <Field label="Topic title" hideLabel className="flex-1">
-                            <Input
-                              size="sm"
-                              value={editingTopicTitle}
-                              onChange={e => setEditingTopicTitle(e.target.value)}
-                              autoFocus
-                              onKeyDown={e => {
-                                if (e.key === 'Enter') handleSaveTopicEdit(topic.id);
-                                if (e.key === 'Escape') setEditingTopicId(null);
-                              }}
-                            />
-                          </Field>
-                          <IconButton label="Save topic title" size="sm" variant="subtle" icon={<Check aria-hidden="true" className="h-4 w-4" />} onClick={() => handleSaveTopicEdit(topic.id)} />
-                          <IconButton label="Cancel editing" size="sm" icon={<X aria-hidden="true" className="h-4 w-4" />} onClick={() => setEditingTopicId(null)} />
+                        <div className="space-y-2">
+                          <div className="flex w-full items-center gap-1.5">
+                            <Field label="Topic title" hideLabel className="flex-1">
+                              <Input
+                                size="sm"
+                                value={editingTopicTitle}
+                                onChange={e => setEditingTopicTitle(e.target.value)}
+                                autoFocus
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter') handleSaveTopicEdit(topic.id);
+                                  if (e.key === 'Escape') setEditingTopicId(null);
+                                }}
+                              />
+                            </Field>
+                            <IconButton label="Save topic" size="sm" variant="subtle" icon={<Check aria-hidden="true" className="h-4 w-4" />} onClick={() => handleSaveTopicEdit(topic.id)} />
+                            <IconButton label="Cancel editing" size="sm" icon={<X aria-hidden="true" className="h-4 w-4" />} onClick={() => setEditingTopicId(null)} />
+                          </div>
+                          {activeRoadmap && activeRoadmap.topics.length > 1 && (
+                            <Field label="Prerequisite topic" hideLabel>
+                              <Select
+                                size="sm"
+                                value={editingTopicPrerequisiteId}
+                                onChange={e => setEditingTopicPrerequisiteId(e.target.value)}
+                              >
+                                <option value="">No prerequisite</option>
+                                {getAvailablePrerequisites(activeRoadmap.topics, topic.id).map(candidate => (
+                                  <option key={candidate.id} value={candidate.id}>
+                                    Prereq: {candidate.title} ({candidate.month})
+                                  </option>
+                                ))}
+                              </Select>
+                            </Field>
+                          )}
                         </div>
                       ) : (
                         <div>
@@ -814,18 +1032,49 @@ export const RoadmapView: React.FC = () => {
                             {isDone ? 'Completed' : 'In progress'}
                             {wasRolledOver && <span className="ml-1 text-amber-600 font-medium">(Carried over)</span>}
                           </p>
-                          {topic.prerequisiteTopicId && topic.prerequisiteStatus !== 'completed' && (
-                            <p className="mt-1 inline-flex items-center rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                              Blocked by: {topic.prerequisiteTitle || 'Prerequisite'}
-                            </p>
+                          {topic.prerequisiteTopicId && (
+                            <button
+                              type="button"
+                              onClick={() => focusTopicInActiveRoadmap(topic.prerequisiteTopicId!)}
+                              className={cn(
+                                'mt-1 inline-flex max-w-full items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold transition-colors',
+                                isBlocked
+                                  ? 'bg-amber-50 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300'
+                                  : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300'
+                              )}
+                              title={`Jump to prerequisite: ${prereqTitle}`}
+                            >
+                              <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span className="truncate">
+                                {isBlocked ? `Blocked by: ${prereqTitle}` : `Prereq met: ${prereqTitle}`}
+                              </span>
+                            </button>
                           )}
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+                            {taskStats.total > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => firstRelatedTask && navigateToItem('tasks', firstRelatedTask.id)}
+                                className="inline-flex items-center gap-1 rounded-md bg-surface-sunken px-2 py-0.5 font-medium text-ink-soft hover:bg-brand-50 hover:text-brand-700"
+                                title="View related tasks"
+                              >
+                                <CheckSquare className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span className="tabular-nums">
+                                  Tasks: {taskStats.ratioLabel} done
+                                  {taskStats.incomplete > 0 ? ` · ${taskStats.incomplete} pending` : ''}
+                                </span>
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-ink-subtle">No linked tasks</span>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
                   </div>
 
                   {/* Right side: ratio, percentage, progress bar & actions */}
-                  <div className="flex shrink-0 items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-line">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-semibold tabular-nums text-ink-muted">
                         {isDone ? '1/1' : '0/1'}
@@ -840,16 +1089,55 @@ export const RoadmapView: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
+                      {!isEditing && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            leadingIcon={<Plus aria-hidden="true" className="h-3.5 w-3.5" />}
+                            onClick={() =>
+                              openAddTaskModal({
+                                roadmapTopicId: topic.id,
+                                learningAreaId: activeRoadmap?.learningAreaId,
+                                categoryId: topic.categoryId,
+                                title: topic.title,
+                                description: topic.notes,
+                              })
+                            }
+                            className="min-h-11 px-2.5 text-xs sm:min-h-0"
+                          >
+                            Add task
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={activeTimer?.roadmapTopicId === topic.id ? 'primary' : 'subtle'}
+                            disabled={timerBusy}
+                            leadingIcon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
+                            onClick={() =>
+                              startTimer({
+                                title: topic.title,
+                                roadmapTopicId: topic.id,
+                                learningAreaId: activeRoadmap?.learningAreaId,
+                                categoryId: topic.categoryId,
+                                plannedMinutes: Math.max(15, Math.round((topic.estimatedHours || 0.75) * 60)),
+                              })
+                            }
+                            className="min-h-11 px-2.5 text-xs sm:min-h-0"
+                          >
+                            {activeTimer?.roadmapTopicId === topic.id ? 'Tracking' : 'Track'}
+                          </Button>
+                        </>
+                      )}
                       <button
                         type="button"
                         role="checkbox"
                         aria-checked={isDone}
                         aria-label={topic.title}
-                        disabled={!isDone && Boolean(topic.prerequisiteTopicId && topic.prerequisiteStatus !== 'completed')}
+                        disabled={!isDone && isBlocked}
                         title={
-                          !isDone && topic.prerequisiteTopicId && topic.prerequisiteStatus !== 'completed'
-                            ? `Complete "${topic.prerequisiteTitle || 'prerequisite'}" first`
+                          !isDone && isBlocked
+                            ? `Complete "${prereqTitle}" first`
                             : isDone
                             ? 'Mark as incomplete'
                             : 'Mark as completed'
@@ -985,6 +1273,62 @@ export const RoadmapView: React.FC = () => {
       >
         When a month ends, completed topics stay archived in that month. Any unfinished topic carries forward to the next month ({formatMonthTitle(getNextMonthStr(selectedMonth))}) without duplication.
       </Alert>
+
+      {/* Edit Roadmap Dialog */}
+      {editingRoadmap && (
+        <Dialog
+          open={!!editingRoadmap}
+          onClose={() => setEditingRoadmap(null)}
+          title="Edit roadmap"
+          description={`Update details and Learning Area link for "${editingRoadmap.title}"`}
+          icon={<Milestone className="h-5 w-5" />}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setEditingRoadmap(null)} disabled={savingRoadmap}>
+                Cancel
+              </Button>
+              <Button type="submit" form="edit-roadmap-form" loading={savingRoadmap}>
+                Save changes
+              </Button>
+            </>
+          }
+        >
+          <form id="edit-roadmap-form" onSubmit={handleSaveRoadmapEdit} className="space-y-4">
+            <Field label="Roadmap title" required>
+              <Input
+                value={editRoadmapTitle}
+                onChange={e => setEditRoadmapTitle(e.target.value)}
+                disabled={savingRoadmap}
+                required
+              />
+            </Field>
+            <Field label="Description" optional>
+              <Input
+                value={editRoadmapDesc}
+                onChange={e => setEditRoadmapDesc(e.target.value)}
+                placeholder="Optional description"
+                disabled={savingRoadmap}
+              />
+            </Field>
+            {learningAreas.length > 0 && (
+              <Field label="Learning Area" optional>
+                <Select
+                  value={editRoadmapLearningAreaId}
+                  onChange={e => setEditRoadmapLearningAreaId(e.target.value)}
+                  disabled={savingRoadmap}
+                >
+                  <option value="">None (unlinked roadmap)</option>
+                  {learningAreas.map(area => (
+                    <option key={area.id} value={area.id}>
+                      {area.title}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+          </form>
+        </Dialog>
+      )}
     </div>
   );
 };
