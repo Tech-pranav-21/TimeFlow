@@ -85,15 +85,45 @@ public class TimeTrackingController extends ApiSupport {
 
     @PostMapping("/api/timer/start")
     Map<String, Object> start(@AuthenticationPrincipal AppUser u, @RequestBody Map<String, Object> r) {
+        if (Boolean.TRUE.equals(r.get("switchIfActive"))) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> active = (Map<String, Object>) switchTimer(u, r).get("active");
+            return active;
+        }
         AppUser user = me(u);
         if (timers.findByUserId(user.id).isPresent()) throw new IllegalArgumentException("A timer is already active");
+        ActiveTimer t = buildActiveTimer(user, r);
+        return timer(timers.save(t));
+    }
+
+    @PostMapping("/api/timer/switch")
+    Map<String, Object> switchTimer(@AuthenticationPrincipal AppUser u, @RequestBody Map<String, Object> r) {
+        AppUser user = me(u);
+        // Validate the new timer payload and references BEFORE stopping any existing timer
+        // so invalid/unauthorized requests never discard an active session.
+        ActiveTimer next = buildActiveTimer(user, r);
+
+        TimeRecord stopped = null;
+        Optional<ActiveTimer> existing = timers.findByUserId(user.id);
+        if (existing.isPresent()) {
+            stopped = stopActiveTimer(existing.get(), str(r, "previousNotes"));
+        }
+
+        ActiveTimer saved = timers.save(next);
+        return m(
+                "active", timer(saved),
+                "stoppedRecord", stopped == null ? null : record(stopped)
+        );
+    }
+
+    private ActiveTimer buildActiveTimer(AppUser user, Map<String, Object> r) {
         ActiveTimer t = new ActiveTimer();
         t.user = user;
         t.title = req(r, "title");
         bindOwnedRefs(t, r, user);
         t.category = category(uuid(r.get("categoryId")), user, categories);
         t.plannedMinutes = number(r.get("plannedMinutes"), 0);
-        return timer(timers.save(t));
+        return t;
     }
 
     @PostMapping("/api/timer/pause")
@@ -127,6 +157,11 @@ public class TimeTrackingController extends ApiSupport {
     @PostMapping("/api/timer/stop")
     Map<String, Object> stop(@AuthenticationPrincipal AppUser u, @RequestBody(required = false) Map<String, Object> r) {
         ActiveTimer t = timers.findByUserId(me(u).id).orElseThrow(() -> new NoSuchElementException("No active timer found to stop"));
+        TimeRecord saved = stopActiveTimer(t, r == null ? null : str(r, "notes"));
+        return record(saved);
+    }
+
+    private TimeRecord stopActiveTimer(ActiveTimer t, String notes) {
         Instant end = Instant.now();
         long currentPauseSeconds = (t.isPaused && t.pausedAt != null)
                 ? Math.max(0L, Duration.between(t.pausedAt, end).getSeconds())
@@ -147,13 +182,12 @@ public class TimeTrackingController extends ApiSupport {
         x.startTime = t.startTime;
         x.endTime = end;
         // The record belongs to the day the timer STARTED on (in the app's configured
-        // timezone), not the day it happens to be stopped. Using the stop day made a
-        // timer that ran across midnight carry a date that contradicted its own
-        // startTime - the same invariant manual records enforce in from().
+        // timezone), not the day it happens to be stopped.
         x.date = t.startTime.atZone(zone).toLocalDate();
-        x.notes = r == null ? null : str(r, "notes");
+        x.notes = notes;
         timers.delete(t);
-        return record(records.save(x));
+        timers.flush();
+        return records.save(x);
     }
 
     TimeRecord from(Map<String, Object> r, AppUser u) {

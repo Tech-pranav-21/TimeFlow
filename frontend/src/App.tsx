@@ -51,6 +51,7 @@ import { AddActivityModal } from './components/modals/AddActivityModal.js';
 import { CategoriesModal } from './components/categories/CategoriesModal.js';
 import { FeedbackModal } from './components/modals/FeedbackModal.js';
 import { NotificationCenter } from './components/notifications/NotificationCenter.js';
+import { FloatingTimerBubble } from './components/layout/FloatingTimerBubble.js';
 
 // Lightweight fallback shown while a lazily-loaded view's chunk is fetched.
 // Intentionally small/inline (not the full-page splash used during auth
@@ -204,6 +205,9 @@ const MainLayout: React.FC = () => {
         isOpen={isNotificationsOpen}
         onClose={() => setIsNotificationsOpen(false)}
       />
+
+      {/* Global Floating Timer Bubble (mounted at app root) */}
+      <FloatingTimerBubble />
 
       {/* Mobile Bottom Navigation */}
       <MobileBottomNav />

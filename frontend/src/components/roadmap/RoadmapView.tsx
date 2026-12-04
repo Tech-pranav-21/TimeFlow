@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Milestone, Plus, CheckCircle2, Circle, ChevronLeft, ChevronRight, Trash2, Edit3, Check, X, RotateCw, BookOpen, Target } from 'lucide-react';
+import { Milestone, Plus, CheckCircle2, Circle, ChevronLeft, ChevronRight, Trash2, Edit3, Check, X, RotateCw, BookOpen, Target, ArrowUp, ArrowDown } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appTodayStr, monthStrOf } from '../../lib/appDate.js';
@@ -46,6 +46,7 @@ export const RoadmapView: React.FC = () => {
   const [roadmaps, setRoadmaps] = useState<Roadmap[]>([]);
   const [monthlySelections, setMonthlySelections] = useState<Record<string, string>>({});
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthStr);
+  const [selectedRoadmapId, setSelectedRoadmapId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const confirm = useConfirm();
@@ -121,9 +122,14 @@ export const RoadmapView: React.FC = () => {
     loadData();
   }, [loadData]);
 
-  // Compute active roadmap for selectedMonth
+  // Compute active roadmap (explicitly selected roadmap takes priority, then monthly focus)
   const activeRoadmap = useMemo(() => {
     if (roadmaps.length === 0) return null;
+
+    if (selectedRoadmapId) {
+      const explicit = roadmaps.find(r => r.id === selectedRoadmapId);
+      if (explicit) return explicit;
+    }
 
     // 1. Check explicit selection for this month
     const selectedId = monthlySelections[selectedMonth];
@@ -144,7 +150,7 @@ export const RoadmapView: React.FC = () => {
 
     // 4. Default to first roadmap
     return roadmaps[0] || null;
-  }, [roadmaps, monthlySelections, selectedMonth]);
+  }, [roadmaps, monthlySelections, selectedMonth, selectedRoadmapId]);
 
   // Available months list for timeline navigation
   const availableMonths = useMemo(() => {
@@ -175,6 +181,7 @@ export const RoadmapView: React.FC = () => {
 
   // Handle roadmap selection for current month
   const handleSelectRoadmapForMonth = async (roadmapId: string) => {
+    setSelectedRoadmapId(roadmapId);
     try {
       await api.setMonthlyRoadmapSelection(selectedMonth, roadmapId);
       setMonthlySelections(prev => ({
@@ -190,7 +197,7 @@ export const RoadmapView: React.FC = () => {
     }
   };
 
-  // Create new roadmap for selectedMonth
+  // Create new roadmap for selectedMonth (auto-selects it without overwriting other roadmaps)
   const handleCreateRoadmap = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRoadmapTitle.trim()) return;
@@ -202,7 +209,8 @@ export const RoadmapView: React.FC = () => {
         undefined,
         selectedMonth
       );
-      showToast(`Created "${created.title}" for ${formatMonthTitle(selectedMonth)}`, 'success');
+      setSelectedRoadmapId(created.id);
+      showToast(`Created "${created.title}"`, 'success');
       setNewRoadmapTitle('');
       setNewRoadmapDesc('');
       setShowCreateRoadmap(false);
@@ -303,6 +311,28 @@ export const RoadmapView: React.FC = () => {
     }
   };
 
+  // Reorder topic within active roadmap
+  const handleMoveTopic = async (topicId: string, direction: -1 | 1) => {
+    if (!activeRoadmap) return;
+    const monthTopicIds = activeRoadmapTopics.map(t => t.id);
+    const idx = monthTopicIds.indexOf(topicId);
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= monthTopicIds.length) return;
+
+    const reorderedMonthIds = [...monthTopicIds];
+    [reorderedMonthIds[idx], reorderedMonthIds[targetIdx]] = [reorderedMonthIds[targetIdx], reorderedMonthIds[idx]];
+    const otherTopicIds = activeRoadmap.topics
+      .filter(t => t.month !== selectedMonth)
+      .map(t => t.id);
+
+    try {
+      const updated = await api.reorderRoadmapTopics(activeRoadmap.id, [...reorderedMonthIds, ...otherTopicIds]);
+      setRoadmaps(prev => prev.map(r => (r.id === updated.id ? updated : r)));
+    } catch (e: any) {
+      showToast(e.message || 'Failed to reorder topics', 'error');
+    }
+  };
+
   // Delete roadmap
   const handleDeleteRoadmap = async (roadmapId: string, title: string) => {
     const ok = await confirm({
@@ -314,6 +344,9 @@ export const RoadmapView: React.FC = () => {
     if (!ok) return;
     try {
       await api.deleteRoadmap(roadmapId);
+      if (selectedRoadmapId === roadmapId) {
+        setSelectedRoadmapId(null);
+      }
       showToast('Roadmap deleted', 'success');
       loadData();
     } catch (e: any) {
@@ -587,6 +620,57 @@ export const RoadmapView: React.FC = () => {
           </form>
         )}
 
+        {/* All roadmaps switcher (shows every roadmap belonging to the user) */}
+        {roadmaps.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                All your roadmaps ({roadmaps.length})
+              </p>
+              {activeRoadmap && monthlySelections[selectedMonth] !== activeRoadmap.id && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => handleSelectRoadmapForMonth(activeRoadmap.id)}
+                >
+                  Set as {formatMonthShort(selectedMonth)} focus
+                </Button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {roadmaps.map(r => {
+                const isSelected = activeRoadmap?.id === r.id;
+                const isMonthlyFocus = monthlySelections[selectedMonth] === r.id;
+                const doneInRm = r.topics.filter(t => t.status === 'completed').length;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedRoadmapId(r.id)}
+                    className={cn(
+                      'inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all',
+                      isSelected
+                        ? 'border-brand-600 bg-brand-600 text-white shadow-card'
+                        : 'border-line bg-surface text-ink-soft hover:border-line-strong hover:bg-surface-sunken'
+                    )}
+                  >
+                    <span className="truncate max-w-44">{r.title}</span>
+                    <span className={cn('rounded-full px-1.5 py-0.5 text-[10px] tabular-nums', isSelected ? 'bg-white/20 text-white' : 'bg-surface-sunken text-ink-muted')}>
+                      {doneInRm}/{r.topics.length}
+                    </span>
+                    {isMonthlyFocus && (
+                      <span className={cn('rounded px-1 text-[10px]', isSelected ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700')}>
+                        Focus
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Current active roadmap */}
         {activeRoadmap ? (
           <div className="flex flex-col justify-between gap-3 rounded-card border border-brand-200 bg-brand-50/60 p-4 sm:flex-row sm:items-center">
@@ -730,6 +814,11 @@ export const RoadmapView: React.FC = () => {
                             {isDone ? 'Completed' : 'In progress'}
                             {wasRolledOver && <span className="ml-1 text-amber-600 font-medium">(Carried over)</span>}
                           </p>
+                          {topic.prerequisiteTopicId && topic.prerequisiteStatus !== 'completed' && (
+                            <p className="mt-1 inline-flex items-center rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Blocked by: {topic.prerequisiteTitle || 'Prerequisite'}
+                            </p>
+                          )}
                         </div>
                       )}
                     </div>
@@ -757,15 +846,43 @@ export const RoadmapView: React.FC = () => {
                         role="checkbox"
                         aria-checked={isDone}
                         aria-label={topic.title}
-                        title={isDone ? 'Mark as incomplete' : 'Mark as completed'}
+                        disabled={!isDone && Boolean(topic.prerequisiteTopicId && topic.prerequisiteStatus !== 'completed')}
+                        title={
+                          !isDone && topic.prerequisiteTopicId && topic.prerequisiteStatus !== 'completed'
+                            ? `Complete "${topic.prerequisiteTitle || 'prerequisite'}" first`
+                            : isDone
+                            ? 'Mark as incomplete'
+                            : 'Mark as completed'
+                        }
                         onClick={() => handleToggleTopicStatus(topic)}
-                        className={cn('shrink-0 rounded-full p-1 transition-colors', isDone ? 'text-emerald-700 hover:text-emerald-800' : 'text-ink-subtle hover:text-brand-700')}
+                        className={cn(
+                          'shrink-0 rounded-full p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                          isDone ? 'text-emerald-700 hover:text-emerald-800' : 'text-ink-subtle hover:text-brand-700'
+                        )}
                       >
                         {isDone ? <CheckCircle2 aria-hidden="true" className="h-5 w-5" /> : <Circle aria-hidden="true" className="h-5 w-5" />}
                       </button>
 
                       {!isEditing && (
                         <>
+                          {topicFilter === 'all' && activeRoadmapTopics.length > 1 && (
+                            <>
+                              <IconButton
+                                label={`Move ${topic.title} up`}
+                                size="sm"
+                                disabled={idx === 0}
+                                icon={<ArrowUp aria-hidden="true" className="h-3.5 w-3.5" />}
+                                onClick={() => handleMoveTopic(topic.id, -1)}
+                              />
+                              <IconButton
+                                label={`Move ${topic.title} down`}
+                                size="sm"
+                                disabled={idx === filteredTopics.length - 1}
+                                icon={<ArrowDown aria-hidden="true" className="h-3.5 w-3.5" />}
+                                onClick={() => handleMoveTopic(topic.id, 1)}
+                              />
+                            </>
+                          )}
                           <IconButton label={`Edit topic ${topic.title}`} size="sm" icon={<Edit3 aria-hidden="true" className="h-4 w-4" />} onClick={() => startEditingTopic(topic)} />
                           <IconButton
                             label={`Delete topic ${topic.title}`}

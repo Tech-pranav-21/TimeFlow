@@ -41,6 +41,25 @@ import {
   useConfirm,
 } from '../ui/index.js';
 
+export function computeLearningProgressSummary(items: LearningItem[]) {
+  const inProgressCount = items.filter(i => i.status === 'in_progress').length;
+  const pausedCount = items.filter(i => i.status === 'paused').length;
+  const completedCount = items.filter(i => i.status === 'completed').length;
+  const avgCompletion = items.length > 0
+    ? Math.round(items.reduce((acc, i) => acc + i.progressPercentage, 0) / items.length)
+    : 0;
+  const optionalTrackedMinutes = items.reduce((acc, i) => acc + (i.trackedMinutes || 0), 0);
+  const optionalManualHours = items.reduce((acc, i) => acc + (i.totalHoursSpent || 0), 0);
+  return {
+    inProgressCount,
+    pausedCount,
+    completedCount,
+    avgCompletion,
+    optionalTrackedMinutes,
+    optionalManualHours,
+  };
+}
+
 export const LearningView: React.FC = () => {
   const {
     categories,
@@ -260,19 +279,19 @@ export const LearningView: React.FC = () => {
     }
   };
 
-  const inProgressCount = items.filter(i => i.status === 'in_progress').length;
-  const pausedCount = items.filter(i => i.status === 'paused').length;
-  const completedCount = items.filter(i => i.status === 'completed').length;
-  const totalHoursSpent = items.reduce((acc, i) => acc + (i.totalHoursSpent || 0), 0);
-  const totalTrackedMinutes = items.reduce((acc, i) => acc + (i.trackedMinutes || 0), 0);
+  const {
+    inProgressCount,
+    pausedCount,
+    completedCount,
+    avgCompletion: avgProgress,
+    optionalTrackedMinutes: totalTrackedMinutes,
+    optionalManualHours: totalHoursSpent,
+  } = useMemo(() => computeLearningProgressSummary(items), [items]);
   const formatTracked = (mins: number) => {
     const h = Math.floor(mins / 60);
     const m = mins % 60;
     return h > 0 ? `${h}h ${m}m` : `${m}m`;
   };
-  const avgProgress = items.length > 0
-    ? Math.round(items.reduce((acc, i) => acc + i.progressPercentage, 0) / items.length)
-    : 0;
 
   const TYPE_LABEL: Record<string, string> = {
     course: 'Online course',
@@ -335,18 +354,18 @@ export const LearningView: React.FC = () => {
           </dd>
         </Card>
         <Card>
-          <dt className="text-xs font-medium text-ink-muted">Hours invested</dt>
-          <dd className="mt-1 text-2xl font-semibold tabular-nums text-ink">{formatTracked(totalTrackedMinutes)} tracked</dd>
-          {totalHoursSpent > 0 && (
-            <p className="mt-0.5 text-xs tabular-nums text-ink-muted">+ {totalHoursSpent}h manual baseline</p>
-          )}
-        </Card>
-        <Card>
           <dt className="text-xs font-medium text-ink-muted">Average completion</dt>
           <dd className="mt-1 flex items-baseline gap-2">
             <span className="text-2xl font-semibold tabular-nums text-ink">{avgProgress}%</span>
-            <span className="text-xs text-ink-muted">across all goals</span>
+            <span className="text-xs text-ink-muted">independent of hours</span>
           </dd>
+        </Card>
+        <Card>
+          <dt className="text-xs font-medium text-ink-muted">Optional study time</dt>
+          <dd className="mt-1 text-xl font-semibold tabular-nums text-ink-soft">{formatTracked(totalTrackedMinutes)} tracked</dd>
+          {totalHoursSpent > 0 && (
+            <p className="mt-0.5 text-xs tabular-nums text-ink-muted">+ {totalHoursSpent}h manual note</p>
+          )}
         </Card>
       </dl>
 
@@ -546,13 +565,13 @@ export const LearningView: React.FC = () => {
                     </div>
 
                     <div className="space-y-3 pt-2">
-                      {/* Progress Bar & Display */}
+                      {/* Completion Progress Bar & Display (decoupled from hours) */}
                       <div className="space-y-1.5">
                         <div className="flex justify-between text-xs font-semibold">
-                          <span className="text-ink-muted">Progress</span>
+                          <span className="text-ink-muted">Completion progress</span>
                           <span className="tabular-nums text-brand-700">{currentProgress}%</span>
                         </div>
-                        <ProgressBar value={currentProgress} label={`${item.title} progress`} tone={isDone ? 'success' : 'brand'} />
+                        <ProgressBar value={currentProgress} label={`${item.title} completion progress`} tone={isDone ? 'success' : 'brand'} />
                       </div>
 
                       {/* Interactive Slider & Quick Toggle */}
@@ -610,11 +629,11 @@ export const LearningView: React.FC = () => {
 
                         <div className="flex items-center gap-1.5">
                           <Clock aria-hidden="true" className="h-3.5 w-3.5" />
-                          <span className="font-semibold tabular-nums text-brand-700" title="Automatically summed from tracked time records">
+                          <span className="tabular-nums text-ink-soft" title="Optional time tracked (does not affect completion %)">
                             {formatTracked(item.trackedMinutes || 0)} tracked
                           </span>
                           <span className="text-ink-subtle">·</span>
-                          <label htmlFor={`hours-${item.id}`} className="sr-only">Manual hours spent</label>
+                          <label htmlFor={`hours-${item.id}`} className="sr-only">Optional manual hours</label>
                           <Input
                             id={`hours-${item.id}`}
                             key={item.totalHoursSpent ?? 'unset'}
@@ -628,30 +647,44 @@ export const LearningView: React.FC = () => {
                             placeholder="0"
                             className="w-14! tabular-nums h-7 text-xs"
                           />
-                          <span aria-hidden="true" className="text-ink-muted">h manual</span>
+                          <span aria-hidden="true" className="text-ink-muted">h opt.</span>
                         </div>
                       </div>
 
-                      {/* Quick integration actions: Start Timer & Schedule Study */}
+                      {/* Quick integration actions: Start/Switch Timer & Schedule Study */}
                       <div className="flex flex-wrap items-center gap-2 border-t border-line/60 pt-2.5">
-                        <Button
-                          size="sm"
-                          variant="subtle"
-                          disabled={!!activeTimer}
-                          leadingIcon={<Play aria-hidden="true" className="h-3.5 w-3.5" />}
-                          onClick={async () => {
-                            await startTimer({
-                              title: item.title,
-                              learningAreaId: item.id,
-                              categoryId: item.categoryId || categories[0]?.id,
-                              plannedMinutes: 45,
-                            });
-                            setActiveTab('tracking');
-                          }}
-                          title={activeTimer ? 'Stop current timer first' : `Start timer for ${item.title}`}
-                        >
-                          Start timer
-                        </Button>
+                        {activeTimer?.learningAreaId === item.id ? (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            leadingIcon={<Clock aria-hidden="true" className="h-3.5 w-3.5" />}
+                            onClick={() => setActiveTab('tracking')}
+                          >
+                            Tracking now
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="subtle"
+                            leadingIcon={<Play aria-hidden="true" className="h-3.5 w-3.5" />}
+                            onClick={async () => {
+                              try {
+                                await startTimer({
+                                  title: item.title,
+                                  learningAreaId: item.id,
+                                  categoryId: item.categoryId || categories[0]?.id,
+                                  plannedMinutes: 45,
+                                });
+                                setActiveTab('tracking');
+                              } catch {
+                                // Toast & sync already handled in TimeFlowContext
+                              }
+                            }}
+                            title={activeTimer ? `Save "${activeTimer.title}" and start timer for ${item.title}` : `Start timer for ${item.title}`}
+                          >
+                            {activeTimer ? 'Switch timer' : 'Start timer'}
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="ghost"

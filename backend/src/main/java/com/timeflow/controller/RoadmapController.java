@@ -73,10 +73,11 @@ public class RoadmapController extends ApiSupport {
         t.title = req(r, "title");
         t.month = req(r, "month");
         t.originalMonth = t.month;
-        t.orderIndex = x.topics.size();
+        t.orderIndex = x.topics.stream().mapToInt(tp -> tp.orderIndex).max().orElse(-1) + 1;
         if (r.containsKey("notes")) t.notes = str(r, "notes");
         if (r.containsKey("estimatedHours") && r.get("estimatedHours") != null) t.estimatedHours = Double.valueOf(r.get("estimatedHours").toString());
         if (r.containsKey("progressPercentage")) t.progressPercentage = number(r.get("progressPercentage"), 0);
+        if (r.containsKey("orderIndex") && r.get("orderIndex") != null) t.orderIndex = number(r.get("orderIndex"), t.orderIndex);
         if (r.containsKey("categoryId")) t.category = category(uuid(r.get("categoryId")), user, categories);
         if (r.containsKey("prerequisiteTopicId")) {
             t.prerequisiteTopicId = validatePrerequisite(x, null, uuid(r.get("prerequisiteTopicId")));
@@ -98,6 +99,7 @@ public class RoadmapController extends ApiSupport {
         if (r.containsKey("estimatedHours")) t.estimatedHours = r.get("estimatedHours") == null ? null : Double.valueOf(r.get("estimatedHours").toString());
         if (r.containsKey("actualHoursSpent")) t.actualHoursSpent = r.get("actualHoursSpent") == null ? null : Double.valueOf(r.get("actualHoursSpent").toString());
         if (r.containsKey("progressPercentage")) t.progressPercentage = number(r.get("progressPercentage"), 0);
+        if (r.containsKey("orderIndex") && r.get("orderIndex") != null) t.orderIndex = number(r.get("orderIndex"), t.orderIndex);
         if (r.containsKey("categoryId")) t.category = category(uuid(r.get("categoryId")), user, categories);
         if (r.containsKey("prerequisiteTopicId")) {
             t.prerequisiteTopicId = validatePrerequisite(t.roadmap, t.id, uuid(r.get("prerequisiteTopicId")));
@@ -109,6 +111,41 @@ public class RoadmapController extends ApiSupport {
     Map<String, Object> deleteTopic(@AuthenticationPrincipal AppUser u, @PathVariable UUID id) {
         topics.delete(topics.findByIdAndRoadmapUserId(id, me(u).id).orElseThrow());
         return m("success", true);
+    }
+
+    @PutMapping("/{id}/topics/reorder")
+    Map<String, Object> reorderTopics(@AuthenticationPrincipal AppUser u, @PathVariable UUID id, @RequestBody Map<String, Object> r) {
+        AppUser user = me(u);
+        Roadmap x = roadmaps.findByIdAndUserId(id, user.id).orElseThrow();
+        Object rawIds = r.get("topicIds");
+        if (!(rawIds instanceof List<?> list)) {
+            throw new IllegalArgumentException("topicIds list is required");
+        }
+        Map<UUID, RoadmapTopic> byId = new LinkedHashMap<>();
+        for (RoadmapTopic t : x.topics) {
+            byId.put(t.id, t);
+        }
+        List<RoadmapTopic> reordered = new ArrayList<>();
+        Set<UUID> seen = new HashSet<>();
+        for (Object item : list) {
+            UUID tid = uuid(item);
+            if (tid == null || !byId.containsKey(tid)) {
+                throw new NoSuchElementException("Not found");
+            }
+            if (seen.add(tid)) {
+                reordered.add(byId.get(tid));
+            }
+        }
+        for (RoadmapTopic t : x.topics) {
+            if (!seen.contains(t.id)) {
+                reordered.add(t);
+            }
+        }
+        for (int i = 0; i < reordered.size(); i++) {
+            reordered.get(i).orderIndex = i;
+        }
+        x.topics.sort(Comparator.comparingInt(t -> t.orderIndex));
+        return roadmap(roadmaps.save(x));
     }
 
     @GetMapping("/monthly-selections")

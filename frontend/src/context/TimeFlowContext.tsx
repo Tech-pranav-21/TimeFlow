@@ -50,6 +50,7 @@ interface TimeFlowContextType {
   activeTimer: ActiveTimer | null;
   elapsedSeconds: number;
   isTimerPaused: boolean;
+  timerBusy: boolean;
   startTimer: (payload: {
     title: string;
     taskId?: string;
@@ -134,6 +135,8 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
   const [activeTimer, setActiveTimer] = useState<ActiveTimer | null>(null);
   const [pauseState, setPauseState] = useState<TimerPauseState | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  const [timerBusy, setTimerBusy] = useState<boolean>(false);
+  const timerSwitchInFlight = useRef(false);
   const appTimezone = settings?.appTimezone ?? null;
   const timeFormat = settings?.timeFormat ?? '24h';
 
@@ -335,6 +338,7 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       setSettingsError(null);
       setActiveTimer(null);
       setPauseState(null);
+      clearTimerPauseState(window.localStorage);
       setElapsedSeconds(0);
       setUnreadNotificationCount(0);
     }
@@ -381,24 +385,51 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
     title: string;
     taskId?: string;
     timetableEntryId?: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
     categoryId?: string;
     plannedMinutes: number;
   }) => {
+    if (timerSwitchInFlight.current) {
+      showToast('Timer update already in progress, please wait…', 'info');
+      return;
+    }
+    timerSwitchInFlight.current = true;
+    setTimerBusy(true);
     try {
-      const active = await api.startTimer(payload);
-      const initialPause = pauseStateFromActiveTimer(active) ?? createInitialPauseState(active.id);
-      setActiveTimer(active);
+      const result = await api.switchTimer(payload);
+
+      if (result.stoppedRecord) {
+        window.dispatchEvent(new CustomEvent('timeflow_record_updated'));
+        window.dispatchEvent(new CustomEvent('timeflow_task_updated'));
+      }
+
+      const initialPause = pauseStateFromActiveTimer(result.active) ?? createInitialPauseState(result.active.id);
+      setActiveTimer(result.active);
       setPauseState(initialPause);
       saveTimerPauseState(initialPause, window.localStorage);
-      showToast(`Started tracking: "${payload.title}"`, 'success');
+
+      if (result.stoppedRecord) {
+        showToast(
+          `Saved "${result.stoppedRecord.title}" (${result.stoppedRecord.actualMinutes}m) and started "${payload.title}"`,
+          'success'
+        );
+      } else {
+        showToast(`Started tracking: "${payload.title}"`, 'success');
+      }
     } catch (e: any) {
-      showToast(e.message || 'Failed to start timer', 'error');
+      showToast(e?.message || 'Failed to start timer', 'error');
       throw e;
+    } finally {
+      timerSwitchInFlight.current = false;
+      setTimerBusy(false);
     }
   };
 
   const pauseTimer = useCallback(async () => {
-    if (!activeTimer) return;
+    if (!activeTimer || timerSwitchInFlight.current) return;
+    timerSwitchInFlight.current = true;
+    setTimerBusy(true);
     try {
       const updated = await api.pauseTimer();
       const next = pauseStateFromActiveTimer(updated) ?? pauseTimerState(
@@ -412,11 +443,16 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       showToast('Timer paused', 'info');
     } catch (e: any) {
       showToast(e.message || 'Failed to pause timer', 'error');
+    } finally {
+      timerSwitchInFlight.current = false;
+      setTimerBusy(false);
     }
   }, [activeTimer, pauseState, showToast]);
 
   const resumeTimer = useCallback(async () => {
-    if (!activeTimer) return;
+    if (!activeTimer || timerSwitchInFlight.current) return;
+    timerSwitchInFlight.current = true;
+    setTimerBusy(true);
     try {
       const updated = await api.resumeTimer();
       const next = pauseStateFromActiveTimer(updated) ?? resumeTimerState(
@@ -430,10 +466,16 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       showToast('Timer resumed', 'success');
     } catch (e: any) {
       showToast(e.message || 'Failed to resume timer', 'error');
+    } finally {
+      timerSwitchInFlight.current = false;
+      setTimerBusy(false);
     }
   }, [activeTimer, pauseState, showToast]);
 
   const stopTimer = async (notes?: string): Promise<TimeRecord | null> => {
+    if (timerSwitchInFlight.current) return null;
+    timerSwitchInFlight.current = true;
+    setTimerBusy(true);
     try {
       const record = await api.stopTimer(notes);
       setActiveTimer(null);
@@ -447,6 +489,9 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
     } catch (e: any) {
       showToast(e.message || 'Failed to stop timer', 'error');
       return null;
+    } finally {
+      timerSwitchInFlight.current = false;
+      setTimerBusy(false);
     }
   };
 
@@ -468,6 +513,7 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
         activeTimer,
         elapsedSeconds,
         isTimerPaused: Boolean(pauseState?.isPaused),
+        timerBusy,
         startTimer,
         pauseTimer,
         resumeTimer,

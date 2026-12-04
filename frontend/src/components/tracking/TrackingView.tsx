@@ -29,6 +29,7 @@ export const TrackingView: React.FC = () => {
     activeTimer,
     elapsedSeconds,
     isTimerPaused,
+    timerBusy,
     startTimer,
     pauseTimer,
     resumeTimer,
@@ -374,8 +375,9 @@ export const TrackingView: React.FC = () => {
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
+                disabled={timerBusy}
                 onClick={handleStop}
-                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-rose-500 px-6 py-3 text-sm font-bold text-white shadow-md shadow-rose-500/30 transition-all hover:bg-rose-600 sm:px-8"
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-rose-500 px-6 py-3 text-sm font-bold text-white shadow-md shadow-rose-500/30 transition-all hover:bg-rose-600 disabled:opacity-60 sm:px-8"
               >
                 <Square className="h-4 w-4 fill-current" />
                 Stop
@@ -384,8 +386,9 @@ export const TrackingView: React.FC = () => {
               {isTimerPaused ? (
                 <button
                   type="button"
+                  disabled={timerBusy}
                   onClick={resumeTimer}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand-600 px-6 py-3 text-sm font-bold text-white shadow-md shadow-brand-600/25 transition-all hover:bg-brand-700"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand-600 px-6 py-3 text-sm font-bold text-white shadow-md shadow-brand-600/25 transition-all hover:bg-brand-700 disabled:opacity-60"
                   aria-label="Resume timer"
                 >
                   <Play className="h-4 w-4 fill-current" />
@@ -394,8 +397,9 @@ export const TrackingView: React.FC = () => {
               ) : (
                 <button
                   type="button"
+                  disabled={timerBusy}
                   onClick={pauseTimer}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-surface px-5 py-3 text-sm font-semibold text-ink-soft transition-colors hover:bg-surface-sunken hover:text-ink"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-surface px-5 py-3 text-sm font-semibold text-ink-soft transition-colors hover:bg-surface-sunken hover:text-ink disabled:opacity-60"
                   aria-label="Pause timer"
                 >
                   <Pause className="h-4 w-4" />

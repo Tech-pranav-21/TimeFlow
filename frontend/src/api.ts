@@ -562,6 +562,22 @@ export const api = {
     });
   },
 
+  async switchTimer(payload: {
+    title: string;
+    taskId?: string;
+    timetableEntryId?: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
+    categoryId?: string;
+    plannedMinutes: number;
+    previousNotes?: string;
+  }): Promise<{ active: ActiveTimer; stoppedRecord: TimeRecord | null }> {
+    return fetchApi<{ active: ActiveTimer; stoppedRecord: TimeRecord | null }>('/timer/switch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async pauseTimer(): Promise<ActiveTimer> {
     return fetchApi<ActiveTimer>('/timer/pause', {
       method: 'POST',
@@ -641,6 +657,13 @@ export const api = {
   async deleteRoadmapTopic(topicId: string): Promise<{ success: boolean }> {
     return fetchApi<{ success: boolean }>(`/roadmaps/topics/${topicId}`, {
       method: 'DELETE',
+    });
+  },
+
+  async reorderRoadmapTopics(roadmapId: string, topicIds: string[]): Promise<Roadmap> {
+    return fetchApi<Roadmap>(`/roadmaps/${roadmapId}/topics/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify({ topicIds }),
     });
   },
 
