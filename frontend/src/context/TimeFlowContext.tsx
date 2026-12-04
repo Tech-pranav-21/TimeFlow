@@ -9,6 +9,7 @@ import {
   computeElapsedSeconds,
   createInitialPauseState,
   loadTimerPauseState,
+  pauseStateFromActiveTimer,
   pauseTimerState,
   resumeTimerState,
   saveTimerPauseState,
@@ -56,8 +57,8 @@ interface TimeFlowContextType {
     categoryId?: string;
     plannedMinutes: number;
   }) => Promise<void>;
-  pauseTimer: () => void;
-  resumeTimer: () => void;
+  pauseTimer: () => Promise<void>;
+  resumeTimer: () => Promise<void>;
   stopTimer: (notes?: string) => Promise<TimeRecord | null>;
   refreshTimer: () => Promise<void>;
   isAddActivityOpen: boolean;
@@ -246,7 +247,10 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       const { active } = await api.getActiveTimer();
       setActiveTimer(active);
       if (active) {
-        setPauseState(loadTimerPauseState(active.id, window.localStorage));
+        const serverPause = pauseStateFromActiveTimer(active);
+        const nextPause = serverPause ?? loadTimerPauseState(active.id, window.localStorage);
+        setPauseState(nextPause);
+        saveTimerPauseState(nextPause, window.localStorage);
       } else {
         setPauseState(null);
         clearTimerPauseState(window.localStorage);
@@ -324,7 +328,7 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
   }) => {
     try {
       const active = await api.startTimer(payload);
-      const initialPause = createInitialPauseState(active.id);
+      const initialPause = pauseStateFromActiveTimer(active) ?? createInitialPauseState(active.id);
       setActiveTimer(active);
       setPauseState(initialPause);
       saveTimerPauseState(initialPause, window.localStorage);
@@ -335,31 +339,41 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const pauseTimer = useCallback(() => {
+  const pauseTimer = useCallback(async () => {
     if (!activeTimer) return;
-    setPauseState(prev => {
-      const current = prev && prev.timerId === activeTimer.id ? prev : createInitialPauseState(activeTimer.id);
-      if (current.isPaused) return current;
-      const next = pauseTimerState(current, Date.now());
+    try {
+      const updated = await api.pauseTimer();
+      const next = pauseStateFromActiveTimer(updated) ?? pauseTimerState(
+        pauseState && pauseState.timerId === activeTimer.id ? pauseState : createInitialPauseState(activeTimer.id),
+        Date.now()
+      );
+      setActiveTimer(updated);
+      setPauseState(next);
       saveTimerPauseState(next, window.localStorage);
-      setElapsedSeconds(computeElapsedSeconds(activeTimer, next, Date.now()));
-      return next;
-    });
-    showToast('Timer paused', 'info');
-  }, [activeTimer, showToast]);
+      setElapsedSeconds(computeElapsedSeconds(updated, next, Date.now()));
+      showToast('Timer paused', 'info');
+    } catch (e: any) {
+      showToast(e.message || 'Failed to pause timer', 'error');
+    }
+  }, [activeTimer, pauseState, showToast]);
 
-  const resumeTimer = useCallback(() => {
+  const resumeTimer = useCallback(async () => {
     if (!activeTimer) return;
-    setPauseState(prev => {
-      const current = prev && prev.timerId === activeTimer.id ? prev : createInitialPauseState(activeTimer.id);
-      if (!current.isPaused) return current;
-      const next = resumeTimerState(current, Date.now());
+    try {
+      const updated = await api.resumeTimer();
+      const next = pauseStateFromActiveTimer(updated) ?? resumeTimerState(
+        pauseState && pauseState.timerId === activeTimer.id ? pauseState : createInitialPauseState(activeTimer.id),
+        Date.now()
+      );
+      setActiveTimer(updated);
+      setPauseState(next);
       saveTimerPauseState(next, window.localStorage);
-      setElapsedSeconds(computeElapsedSeconds(activeTimer, next, Date.now()));
-      return next;
-    });
-    showToast('Timer resumed', 'success');
-  }, [activeTimer, showToast]);
+      setElapsedSeconds(computeElapsedSeconds(updated, next, Date.now()));
+      showToast('Timer resumed', 'success');
+    } catch (e: any) {
+      showToast(e.message || 'Failed to resume timer', 'error');
+    }
+  }, [activeTimer, pauseState, showToast]);
 
   const stopTimer = async (notes?: string): Promise<TimeRecord | null> => {
     try {

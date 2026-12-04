@@ -1,0 +1,1 @@
+ALTER TABLE profiles ALTER COLUMN main_goal TYPE VARCHAR(2000);

@@ -142,6 +142,7 @@ public class InsightsController extends ApiSupport {
                 "plannedTimeMinutes", planned,
                 "actualTimeMinutes", actual,
                 "plannedVsActualRatio", AnalyticsCalculator.plannedVsActualRatio(actual, planned),
+                "todayRecords", rec.stream().map(this::timeRecordSummary).toList(),
                 "timeSpentByCategory", byCategory(user, rec),
                 "weeklyProductivity", weeklyProd,
                 "monthlyProductivity", m(
@@ -390,6 +391,17 @@ public class InsightsController extends ApiSupport {
                 "status", t.status,
                 "priority", t.priority,
                 "categoryId", t.category == null ? null : id(t.category.id)
+        );
+    }
+
+    private Map<String, Object> timeRecordSummary(TimeRecord r) {
+        return m(
+                "id", id(r.id),
+                "title", r.title,
+                "startTime", iso(r.startTime),
+                "endTime", iso(r.endTime),
+                "actualMinutes", r.actualMinutes,
+                "categoryId", r.category == null ? null : id(r.category.id)
         );
     }
 

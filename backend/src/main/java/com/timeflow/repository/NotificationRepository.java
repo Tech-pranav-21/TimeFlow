@@ -32,4 +32,8 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
     @Modifying
     @Query("UPDATE Notification n SET n.read = true, n.readAt = :readAt WHERE n.user.id = :userId AND n.read = false")
     int markAllAsReadForUser(@Param("userId") UUID userId, @Param("readAt") Instant readAt);
+
+    @Modifying
+    @Query("DELETE FROM Notification n WHERE n.user.id = :userId")
+    int deleteAllForUser(@Param("userId") UUID userId);
 }

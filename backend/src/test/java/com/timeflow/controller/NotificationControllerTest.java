@@ -45,7 +45,21 @@ class NotificationControllerTest {
         assertThrows(AccessDeniedException.class, () -> controller.listNotifications(null, false, null, 0, 20));
         assertThrows(AccessDeniedException.class, () -> controller.getUnreadCount(null));
         assertThrows(AccessDeniedException.class, () -> controller.markAsRead(null, UUID.randomUUID()));
+        assertThrows(AccessDeniedException.class, () -> controller.clearAllNotifications(null));
         assertThrows(AccessDeniedException.class, () -> controller.getPreferences(null));
+    }
+
+    @Test
+    void clearAllNotifications_deletesOnlyAuthenticatedUsersNotifications() {
+        when(notificationService.clearAllNotifications(user1.id)).thenReturn(4);
+
+        Map<String, Object> res = controller.clearAllNotifications(user1);
+
+        assertTrue((Boolean) res.get("success"));
+        assertEquals(4, res.get("deletedCount"));
+        assertEquals(0L, res.get("unreadCount"));
+        verify(notificationService).clearAllNotifications(user1.id);
+        verify(notificationService, never()).clearAllNotifications(user2.id);
     }
 
     @Test

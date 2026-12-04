@@ -6,6 +6,7 @@ import {
   computeElapsedSeconds,
   createInitialPauseState,
   loadTimerPauseState,
+  pauseStateFromActiveTimer,
   pauseTimerState,
   resumeTimerState,
   saveTimerPauseState,
@@ -126,5 +127,28 @@ describe('timerState pause/resume & backgrounding', () => {
     const state = loadTimerPauseState('timer-1', storage);
     assert.equal(state.isPaused, false);
     assert.equal(state.accumulatedPausedMs, 0);
+  });
+
+  it('derives authoritative pause state from server ActiveTimer fields', () => {
+    const pausedTimer = {
+      id: 'timer-9',
+      title: 'Focus',
+      plannedMinutes: 45,
+      startTime: startIso,
+      isPaused: true,
+      pausedAt: new Date(startMs + 120_000).toISOString(),
+      accumulatedPausedSeconds: 60,
+    };
+    const fromServer = pauseStateFromActiveTimer(pausedTimer);
+    assert.ok(fromServer);
+    assert.equal(fromServer.timerId, 'timer-9');
+    assert.equal(fromServer.isPaused, true);
+    assert.equal(fromServer.pausedAt, startMs + 120_000);
+    assert.equal(fromServer.accumulatedPausedMs, 60_000);
+    // 120s initial + 60s accumulated pause + ongoing pause -> elapsed freezes at 60s
+    assert.equal(computeElapsedSeconds(pausedTimer, fromServer, startMs + 500_000), 60);
+
+    // Returns null when server pause fields are absent
+    assert.equal(pauseStateFromActiveTimer({ id: 't', title: 'x', plannedMinutes: 10, startTime: startIso }), null);
   });
 });

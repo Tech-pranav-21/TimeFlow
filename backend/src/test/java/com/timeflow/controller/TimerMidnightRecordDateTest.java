@@ -283,4 +283,69 @@ class TimerMidnightRecordDateTest {
         verify(records, never()).save(any());
         verify(timers, never()).delete(any());
     }
+
+    // ---------- F. Server-side pause / resume accounting ----------
+
+    @Test
+    void pauseAndResumeAreIdempotentAndTrackPausedState() {
+        Instant startedAt = Instant.now().minus(Duration.ofMinutes(10));
+        ActiveTimer timer = runningTimerStartedAt(startedAt);
+
+        // First pause transitions to paused
+        Map<String, Object> paused1 = controller.pause(user);
+        assertEquals(true, paused1.get("isPaused"));
+        assertNotNull(paused1.get("pausedAt"));
+        Instant firstPausedAt = timer.pausedAt;
+
+        // Duplicate pause is a no-op
+        Map<String, Object> paused2 = controller.pause(user);
+        assertEquals(true, paused2.get("isPaused"));
+        assertEquals(firstPausedAt, timer.pausedAt);
+
+        // Simulate 4 minutes paused
+        timer.pausedAt = Instant.now().minus(Duration.ofMinutes(4));
+        Map<String, Object> resumed1 = controller.resume(user);
+        assertEquals(false, resumed1.get("isPaused"));
+        assertNull(resumed1.get("pausedAt"));
+        long acc = ((Number) resumed1.get("accumulatedPausedSeconds")).longValue();
+        assertTrue(acc >= 240 && acc <= 245);
+
+        // Duplicate resume is a no-op
+        Map<String, Object> resumed2 = controller.resume(user);
+        assertEquals(false, resumed2.get("isPaused"));
+        assertEquals(acc, ((Number) resumed2.get("accumulatedPausedSeconds")).longValue());
+    }
+
+    @Test
+    void stopExcludesAccumulatedAndActivePausedDuration() {
+        // Timer started 20 minutes ago, accumulated 12 minutes paused, currently paused for 3 more minutes -> ~5m active
+        Instant startedAt = Instant.now().minus(Duration.ofMinutes(20));
+        ActiveTimer timer = runningTimerStartedAt(startedAt);
+        timer.accumulatedPausedSeconds = 12 * 60L;
+        timer.isPaused = true;
+        timer.pausedAt = Instant.now().minus(Duration.ofMinutes(3));
+
+        Map<String, Object> stopped = controller.stop(user, null);
+        int actual = ((Number) stopped.get("actualMinutes")).intValue();
+        assertTrue(actual >= 4 && actual <= 5, "Expected ~5 active minutes, got " + actual);
+    }
+
+    @Test
+    void stopAfterMultiplePauseCyclesCrossingMidnightUsesStartDateAndExcludesPausedTime() {
+        Instant startedAt = startOfToday(ZONE).minus(Duration.ofMinutes(30));
+        ActiveTimer timer = runningTimerStartedAt(startedAt);
+        long totalWallMinutes = Duration.between(startedAt, Instant.now()).toMinutes();
+        timer.accumulatedPausedSeconds = 20 * 60L;
+
+        Map<String, Object> stopped = controller.stop(user, null);
+        assertEquals(startedAt.atZone(ZONE).toLocalDate().toString(), stopped.get("date"));
+        int actual = ((Number) stopped.get("actualMinutes")).intValue();
+        assertTrue(actual <= totalWallMinutes - 19, "Paused minutes must be excluded from actualMinutes");
+    }
+
+    @Test
+    void pauseAndResumeRequireAuthentication() {
+        assertThrows(org.springframework.security.access.AccessDeniedException.class, () -> controller.pause(null));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class, () -> controller.resume(null));
+    }
 }

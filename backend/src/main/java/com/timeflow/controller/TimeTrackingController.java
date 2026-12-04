@@ -67,10 +67,44 @@ public class TimeTrackingController extends ApiSupport {
         return timer(timers.save(t));
     }
 
+    @PostMapping("/api/timer/pause")
+    Map<String, Object> pause(@AuthenticationPrincipal AppUser u) {
+        ActiveTimer t = timers.findByUserId(me(u).id)
+                .orElseThrow(() -> new NoSuchElementException("No active timer found to pause"));
+        if (!t.isPaused) {
+            t.isPaused = true;
+            t.pausedAt = Instant.now();
+            t = timers.save(t);
+        }
+        return timer(t);
+    }
+
+    @PostMapping("/api/timer/resume")
+    Map<String, Object> resume(@AuthenticationPrincipal AppUser u) {
+        ActiveTimer t = timers.findByUserId(me(u).id)
+                .orElseThrow(() -> new NoSuchElementException("No active timer found to resume"));
+        if (t.isPaused) {
+            Instant now = Instant.now();
+            if (t.pausedAt != null) {
+                t.accumulatedPausedSeconds += Math.max(0L, Duration.between(t.pausedAt, now).getSeconds());
+            }
+            t.isPaused = false;
+            t.pausedAt = null;
+            t = timers.save(t);
+        }
+        return timer(t);
+    }
+
     @PostMapping("/api/timer/stop")
     Map<String, Object> stop(@AuthenticationPrincipal AppUser u, @RequestBody(required = false) Map<String, Object> r) {
         ActiveTimer t = timers.findByUserId(me(u).id).orElseThrow(() -> new NoSuchElementException("No active timer found to stop"));
         Instant end = Instant.now();
+        long currentPauseSeconds = (t.isPaused && t.pausedAt != null)
+                ? Math.max(0L, Duration.between(t.pausedAt, end).getSeconds())
+                : 0L;
+        long totalPausedSeconds = Math.max(0L, t.accumulatedPausedSeconds + currentPauseSeconds);
+        long activeSeconds = Math.max(0L, Duration.between(t.startTime, end).getSeconds() - totalPausedSeconds);
+
         TimeRecord x = new TimeRecord();
         x.user = t.user;
         x.title = t.title;
@@ -78,7 +112,7 @@ public class TimeTrackingController extends ApiSupport {
         x.timetableEntryId = t.timetableEntryId;
         x.category = t.category;
         x.plannedMinutes = t.plannedMinutes;
-        x.actualMinutes = (int) Math.max(0, Duration.between(t.startTime, end).toMinutes());
+        x.actualMinutes = (int) (activeSeconds / 60L);
         x.startTime = t.startTime;
         x.endTime = end;
         // The record belongs to the day the timer STARTED on (in the app's configured
@@ -166,7 +200,8 @@ public class TimeTrackingController extends ApiSupport {
     Map<String, Object> timer(ActiveTimer x) {
         return m("id", id(x.id), "title", x.title, "taskId", id(x.taskId), "timetableEntryId", id(x.timetableEntryId),
                 "categoryId", x.category == null ? null : id(x.category.id), "plannedMinutes", x.plannedMinutes,
-                "startTime", iso(x.startTime));
+                "startTime", iso(x.startTime), "isPaused", x.isPaused, "pausedAt", iso(x.pausedAt),
+                "accumulatedPausedSeconds", x.accumulatedPausedSeconds);
     }
 
     static String req(Map<String, Object> r, String k) {

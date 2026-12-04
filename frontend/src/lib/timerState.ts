@@ -24,6 +24,21 @@ export function createInitialPauseState(timerId: string): TimerPauseState {
   };
 }
 
+export function pauseStateFromActiveTimer(active: ActiveTimer): TimerPauseState | null {
+  if (typeof active.isPaused !== 'boolean') return null;
+  const pausedAtMs = active.pausedAt ? new Date(active.pausedAt).getTime() : null;
+  const validPausedAt = pausedAtMs !== null && !Number.isNaN(pausedAtMs) ? pausedAtMs : null;
+  const accumulatedSec = typeof active.accumulatedPausedSeconds === 'number' && Number.isFinite(active.accumulatedPausedSeconds)
+    ? Math.max(0, active.accumulatedPausedSeconds)
+    : 0;
+  return {
+    timerId: active.id,
+    isPaused: active.isPaused,
+    pausedAt: active.isPaused ? validPausedAt : null,
+    accumulatedPausedMs: accumulatedSec * 1000,
+  };
+}
+
 export function pauseTimerState(state: TimerPauseState, nowMs: number = Date.now()): TimerPauseState {
   if (state.isPaused) return state;
   return {

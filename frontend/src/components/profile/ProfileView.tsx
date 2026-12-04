@@ -36,7 +36,9 @@ export const ProfileView: React.FC = () => {
   const [position, setPosition] = useState(profile?.position || '');
   const [weeklyTargetHours, setWeeklyTargetHours] = useState(profile?.weeklyTargetHours || 40);
   const [workStyle, setWorkStyle] = useState(profile?.workStyle || '');
-  const [goals, setGoals] = useState((profile?.primaryGoals || []).join('\n'));
+  const [goals, setGoals] = useState(
+    profile?.primaryGoals?.length ? profile.primaryGoals.join('\n') : (profile?.mainGoal || '')
+  );
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -46,25 +48,32 @@ export const ProfileView: React.FC = () => {
       setPosition(profile.position || '');
       setWeeklyTargetHours(profile.weeklyTargetHours || 40);
       setWorkStyle(profile.workStyle || '');
-      setGoals((profile.primaryGoals || []).join('\n'));
+      setGoals(
+        profile.primaryGoals?.length ? profile.primaryGoals.join('\n') : (profile.mainGoal || '')
+      );
     }
   }, [profile]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedGoals = goals
+      .split('\n')
+      .map(g => g.trim())
+      .filter(Boolean);
+    const joinedGoals = parsedGoals.join('\n');
+    if (joinedGoals.length > 2000) {
+      showToast('Primary goals must not exceed 2000 characters', 'error');
+      return;
+    }
     setLoading(true);
     try {
-      const parsedGoals = goals
-        .split('\n')
-        .map(g => g.trim())
-        .filter(Boolean);
-
       await api.updateProfile({
         fullName: fullName.trim(),
         role: role as any,
         position: position.trim() || undefined,
         weeklyTargetHours: Number(weeklyTargetHours) || 40,
         workStyle: workStyle.trim() || undefined,
+        mainGoal: joinedGoals,
         primaryGoals: parsedGoals,
       });
 

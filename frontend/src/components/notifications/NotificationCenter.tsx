@@ -292,7 +292,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({ isOpen, 
 
   const handleClearHistory = async () => {
     try {
-      await api.clearAllNotifications().catch(() => null);
+      await api.clearAllNotifications();
       setServerNotifications([]);
       if (userId) {
         const st = loadSmartNotificationState(userId, window.localStorage);

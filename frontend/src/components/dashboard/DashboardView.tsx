@@ -66,6 +66,125 @@ function getTimeOfDayGreeting(): string {
   return 'evening';
 }
 
+function parseHHmmMinutes(timeStr?: string): number | null {
+  if (!timeStr) return null;
+  const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
+}
+
+export function formatBlockDuration(startTime?: string, endTime?: string): string {
+  const start = parseHHmmMinutes(startTime);
+  const endRaw = parseHHmmMinutes(endTime);
+  if (start === null || endRaw === null) return '—';
+  let diff = endRaw - start;
+  if (diff <= 0) diff += 24 * 60;
+  const hours = Math.floor(diff / 60);
+  const mins = diff % 60;
+  if (hours > 0 && mins > 0) return `${hours}h ${mins}m`;
+  if (hours > 0) return `${hours}h`;
+  return `${mins}m`;
+}
+
+export function computeFocusScore(
+  data: Pick<DashboardData, 'completionPercentage' | 'plannedVsActualRatio' | 'totalTasksCount' | 'plannedTimeMinutes' | 'actualTimeMinutes'>
+): number {
+  const hasTasks = data.totalTasksCount > 0;
+  const hasSchedule = data.plannedTimeMinutes > 0;
+  if (!hasTasks && !hasSchedule) {
+    return 0;
+  }
+  const taskScore = Math.min(100, Math.max(0, data.completionPercentage));
+  const plannedScore = Math.min(100, Math.max(0, data.plannedVsActualRatio));
+  if (hasTasks && hasSchedule) {
+    return Math.round(taskScore * 0.5 + plannedScore * 0.5);
+  }
+  return Math.round(hasTasks ? taskScore : plannedScore);
+}
+
+export function focusScoreLabel(
+  data: Pick<DashboardData, 'totalTasksCount' | 'plannedTimeMinutes' | 'actualTimeMinutes'>,
+  score: number
+): string {
+  if (data.totalTasksCount === 0 && data.plannedTimeMinutes === 0 && data.actualTimeMinutes === 0) {
+    return 'No activity yet';
+  }
+  if (score >= 75) return 'Good progress';
+  if (score >= 40) return 'Building momentum';
+  return 'Needs focus';
+}
+
+function minuteOfDayInTimezone(isoString: string, timeZone?: string | null): number | null {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return null;
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      ...(timeZone ? { timeZone } : {}),
+    }).formatToParts(date);
+    const h = Number(parts.find(p => p.type === 'hour')?.value ?? '0') % 24;
+    const m = Number(parts.find(p => p.type === 'minute')?.value ?? '0');
+    return h * 60 + m;
+  } catch {
+    return date.getHours() * 60 + date.getMinutes();
+  }
+}
+
+export function buildProductivityChartData(
+  data: Pick<DashboardData, 'todaySchedule' | 'todayRecords'>,
+  timeZone?: string | null
+): Array<{ name: string; Planned: number; Actual: number }> {
+  const buckets = [
+    { label: '6AM', start: 6 * 60, end: 9 * 60 },
+    { label: '9AM', start: 9 * 60, end: 12 * 60 },
+    { label: '12PM', start: 12 * 60, end: 15 * 60 },
+    { label: '3PM', start: 15 * 60, end: 18 * 60 },
+    { label: '6PM', start: 18 * 60, end: 21 * 60 },
+    { label: '9PM', start: 21 * 60, end: 24 * 60 },
+  ];
+
+  const plannedPerBucket = [0, 0, 0, 0, 0, 0];
+  for (const item of data.todaySchedule) {
+    const startMin = parseHHmmMinutes(item.startTime);
+    let endMin = parseHHmmMinutes(item.endTime);
+    if (startMin === null || endMin === null) continue;
+    if (endMin <= startMin) endMin += 24 * 60;
+
+    buckets.forEach((b, idx) => {
+      const overlap = Math.max(0, Math.min(endMin, b.end) - Math.max(startMin, b.start));
+      plannedPerBucket[idx] += overlap / 60;
+    });
+  }
+
+  const actualPerBucket = [0, 0, 0, 0, 0, 0];
+  for (const rec of data.todayRecords ?? []) {
+    if (rec.actualMinutes <= 0) continue;
+    const startMin = minuteOfDayInTimezone(rec.startTime, timeZone);
+    if (startMin === null) continue;
+    const rawEndMin = minuteOfDayInTimezone(rec.endTime, timeZone);
+    // Cap plotted interval to actualMinutes so paused gaps aren't plotted as active work
+    const endMin = rawEndMin !== null && rawEndMin >= startMin
+      ? Math.min(rawEndMin, startMin + rec.actualMinutes)
+      : startMin + rec.actualMinutes;
+
+    buckets.forEach((b, idx) => {
+      const overlap = Math.max(0, Math.min(endMin, b.end) - Math.max(startMin, b.start));
+      actualPerBucket[idx] += overlap / 60;
+    });
+  }
+
+  return buckets.map((b, idx) => ({
+    name: b.label,
+    Planned: Number(plannedPerBucket[idx].toFixed(1)),
+    Actual: Number(actualPerBucket[idx].toFixed(1)),
+  }));
+}
+
 /** Returns elapsed percent for a scheduled focus block when its range is available. */
 function getFocusProgress(timeRange: string, remainingMinutes?: number): number {
   if (remainingMinutes === undefined) return 0;
@@ -164,53 +283,13 @@ export const DashboardView: React.FC = () => {
     });
   };
 
-  // Dynamically compute hourly intervals for productivity chart based on today's actual schedule & tracking
+  // Compute hourly intervals for productivity chart from real todaySchedule & todayRecords
   const chartData = useMemo(() => {
     if (!data) return [];
-    const buckets = [
-      { label: '6AM', start: 6 * 60, end: 9 * 60 },
-      { label: '9AM', start: 9 * 60, end: 12 * 60 },
-      { label: '12PM', start: 12 * 60, end: 15 * 60 },
-      { label: '3PM', start: 15 * 60, end: 18 * 60 },
-      { label: '6PM', start: 18 * 60, end: 21 * 60 },
-      { label: '9PM', start: 21 * 60, end: 24 * 60 },
-    ];
+    return buildProductivityChartData(data, appTimezone);
+  }, [data, appTimezone]);
 
-    const plannedPerBucket = [0, 0, 0, 0, 0, 0];
-    for (const item of data.todaySchedule) {
-      if (!item.startTime || !item.endTime) continue;
-      const [sh, sm] = item.startTime.split(':').map(Number);
-      const [eh, em] = item.endTime.split(':').map(Number);
-      const startMin = (sh || 0) * 60 + (sm || 0);
-      const endMin = (eh || 0) * 60 + (em || 0);
-
-      buckets.forEach((b, idx) => {
-        const overlap = Math.max(0, Math.min(endMin, b.end) - Math.max(startMin, b.start));
-        plannedPerBucket[idx] += overlap / 60;
-      });
-    }
-
-    const totalPlannedHours = plannedPerBucket.reduce((sum, v) => sum + v, 0);
-    const actualHoursTotal = data.actualTimeMinutes / 60;
-
-    return buckets.map((b, idx) => {
-      const planned = Number(plannedPerBucket[idx].toFixed(1));
-      let actual = 0;
-      if (actualHoursTotal > 0) {
-        if (totalPlannedHours > 0) {
-          actual = Number(((plannedPerBucket[idx] / totalPlannedHours) * actualHoursTotal).toFixed(1));
-        } else {
-          // If no planned schedule, distribute evenly across active buckets
-          actual = Number((actualHoursTotal / buckets.length).toFixed(1));
-        }
-      }
-      return {
-        name: b.label,
-        Planned: planned,
-        Actual: actual,
-      };
-    });
-  }, [data]);
+  const hasChartData = chartData.some(d => d.Planned > 0 || d.Actual > 0);
 
   if (loading) {
     return (
@@ -242,13 +321,11 @@ export const DashboardView: React.FC = () => {
   const actualHours = Math.floor(data.actualTimeMinutes / 60);
   const actualMins = data.actualTimeMinutes % 60;
 
-  const focusScore = Math.min(
-    100,
-    Math.round(data.completionPercentage * 0.5 + data.plannedVsActualRatio * 0.5) || 75
-  );
+  const focusScore = computeFocusScore(data);
+  const focusSummary = focusScoreLabel(data, focusScore);
 
   const firstName =
-    profile?.fullName?.trim().split(' ')[0] || user?.username || 'Pranav';
+    profile?.fullName?.trim().split(' ')[0] || user?.username || '';
   const greeting = getTimeOfDayGreeting();
   const focusProgress = data.currentActivity
     ? getFocusProgress(data.currentActivity.timeRange, data.currentActivity.remainingMinutes)
@@ -284,7 +361,7 @@ export const DashboardView: React.FC = () => {
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">
-            Good {greeting}, {firstName} 👋
+            Good {greeting}{firstName ? `, ${firstName}` : ''} 👋
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
             Here&apos;s your progress and plan for today, {formattedLongDate(data.currentDate)}.
@@ -389,7 +466,7 @@ export const DashboardView: React.FC = () => {
             <p className="mt-0.5 text-lg font-bold tracking-tight tabular-nums text-ink sm:text-xl">
               {focusScore}%
             </p>
-            <p className="truncate text-xs font-medium text-cyan-600 dark:text-cyan-400">Good progress</p>
+            <p className="truncate text-xs font-medium text-cyan-600 dark:text-cyan-400">{focusSummary}</p>
           </div>
         </Card>
       </div>
@@ -522,9 +599,7 @@ export const DashboardView: React.FC = () => {
 
                       <div className="flex items-center gap-2">
                         <span className="shrink-0 text-xs font-medium text-ink-muted">
-                          {item.endTime && item.startTime
-                            ? `${Math.max(15, (parseInt(item.endTime) - parseInt(item.startTime)) * 60 || 30)}m`
-                            : '30m'}
+                          {formatBlockDuration(item.startTime, item.endTime)}
                         </span>
                         <IconButton
                           label={`Start timer for ${item.title}`}
@@ -677,36 +752,45 @@ export const DashboardView: React.FC = () => {
           </div>
 
           <div className="mt-3 h-56 w-full sm:h-52">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} margin={{ top: 10, right: 6, left: -18, bottom: 0 }}>
-                <XAxis
-                  dataKey="name"
-                  stroke="#94a3b8"
-                  fontSize={11}
-                  interval={0}
-                  tickLine={false}
-                  axisLine={false}
-                />
-                <YAxis
-                  stroke="#94a3b8"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={val => `${val}h`}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#0f172a',
-                    borderRadius: '8px',
-                    border: 'none',
-                    color: '#fff',
-                    fontSize: '12px',
-                  }}
-                />
-                <Bar dataKey="Planned" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={16} />
-                <Bar dataKey="Actual" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={16} />
-              </BarChart>
-            </ResponsiveContainer>
+            {!hasChartData ? (
+              <EmptyState
+                icon={<BarChart3 />}
+                title="No hourly activity yet"
+                description="Schedule blocks or track time today to see planned vs actual hours."
+                className="h-full justify-center !px-4 !py-3 [&>span]:!mb-1.5 [&>span]:h-8 [&>span]:w-8 [&>span>svg]:h-4 [&>span>svg]:w-4"
+              />
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartData} margin={{ top: 10, right: 6, left: -18, bottom: 0 }}>
+                  <XAxis
+                    dataKey="name"
+                    stroke="#94a3b8"
+                    fontSize={11}
+                    interval={0}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <YAxis
+                    stroke="#94a3b8"
+                    fontSize={11}
+                    tickLine={false}
+                    axisLine={false}
+                    tickFormatter={val => `${val}h`}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0f172a',
+                      borderRadius: '8px',
+                      border: 'none',
+                      color: '#fff',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Bar dataKey="Planned" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={16} />
+                  <Bar dataKey="Actual" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={16} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </Card>
       </div>

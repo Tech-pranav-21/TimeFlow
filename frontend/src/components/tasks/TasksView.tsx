@@ -24,7 +24,8 @@ import {
   useConfirm,
 } from '../ui/index.js';
 
-type TaskFilterMode = 'all' | 'today' | 'upcoming' | 'completed';
+type TaskFilterMode = 'all' | 'pending' | 'in_progress' | 'completed';
+type TaskDateScope = 'all' | 'today' | 'upcoming' | 'overdue';
 
 const PRIORITY_ORDER: Record<Priority, number> = { urgent: 4, high: 3, medium: 2, low: 1 };
 
@@ -37,6 +38,7 @@ export const TasksView: React.FC = () => {
 
   // Filters
   const [filterMode, setFilterMode] = useState<TaskFilterMode>('all');
+  const [dateScope, setDateScope] = useState<TaskDateScope>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedPriority, setSelectedPriority] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -112,9 +114,13 @@ export const TasksView: React.FC = () => {
   const filteredTasks = useMemo(() => {
     return tasks
       .filter(t => {
-        if (filterMode === 'today' && t.date !== todayStr) return false;
-        if (filterMode === 'upcoming' && t.date <= todayStr) return false;
+        if (filterMode === 'pending' && t.status !== 'pending') return false;
+        if (filterMode === 'in_progress' && t.status !== 'in_progress') return false;
         if (filterMode === 'completed' && t.status !== 'completed') return false;
+
+        if (dateScope === 'today' && t.date !== todayStr) return false;
+        if (dateScope === 'upcoming' && t.date <= todayStr) return false;
+        if (dateScope === 'overdue' && (t.status === 'completed' || t.date >= todayStr)) return false;
 
         if (selectedCategory !== 'all' && t.categoryId !== selectedCategory) return false;
         if (selectedPriority !== 'all' && t.priority !== selectedPriority) return false;
@@ -135,11 +141,12 @@ export const TasksView: React.FC = () => {
         else if (sortBy === 'priority') cmp = PRIORITY_ORDER[b.priority] - PRIORITY_ORDER[a.priority];
         return sortDir === 'desc' ? -cmp : cmp;
       });
-  }, [tasks, filterMode, selectedCategory, selectedPriority, searchQuery, sortBy, sortDir, todayStr]);
+  }, [tasks, filterMode, dateScope, selectedCategory, selectedPriority, searchQuery, sortBy, sortDir, todayStr]);
 
-  const filtersActive = filterMode !== 'all' || selectedCategory !== 'all' || selectedPriority !== 'all' || searchQuery.trim() !== '';
+  const filtersActive = filterMode !== 'all' || dateScope !== 'all' || selectedCategory !== 'all' || selectedPriority !== 'all' || searchQuery.trim() !== '';
   const clearFilters = () => {
     setFilterMode('all');
+    setDateScope('all');
     setSelectedCategory('all');
     setSelectedPriority('all');
     setSearchQuery('');
@@ -185,8 +192,8 @@ export const TasksView: React.FC = () => {
             <div role="group" aria-label="Task filter" className="flex items-center gap-1 overflow-x-auto rounded-xl border border-line bg-surface p-1 shadow-card">
               {[
                 { value: 'all' as TaskFilterMode, label: `All (${totalCount})` },
-                { value: 'today' as TaskFilterMode, label: `Pending (${pendingCount})` },
-                { value: 'upcoming' as TaskFilterMode, label: `In Progress (${inProgressCount})` },
+                { value: 'pending' as TaskFilterMode, label: `Pending (${pendingCount})` },
+                { value: 'in_progress' as TaskFilterMode, label: `In Progress (${inProgressCount})` },
                 { value: 'completed' as TaskFilterMode, label: `Completed (${completedCount})` },
               ].map(tab => (
                 <button
@@ -209,6 +216,14 @@ export const TasksView: React.FC = () => {
             <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
               <Field label="Search tasks" hideLabel className="col-span-2 min-w-0 sm:w-56">
                 <SearchInput size="sm" placeholder="Search tasks…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
+              </Field>
+              <Field label="Date scope" hideLabel className="min-w-0">
+                <Select size="sm" value={dateScope} onChange={e => setDateScope(e.target.value as TaskDateScope)}>
+                  <option value="all">All dates</option>
+                  <option value="today">Today</option>
+                  <option value="upcoming">Upcoming</option>
+                  <option value="overdue">Overdue</option>
+                </Select>
               </Field>
               <Field label="Category" hideLabel className="min-w-0">
                 <Select size="sm" value={selectedCategory} onChange={e => setSelectedCategory(e.target.value)}>
@@ -333,6 +348,7 @@ export const TasksView: React.FC = () => {
                             )}
                             <div className="mt-2 flex flex-wrap items-center gap-1.5">
                               <PriorityBadge priority={task.priority} />
+                              {task.status === 'in_progress' && <Badge tone="brand">In progress</Badge>}
                               {cat && <CategoryChip name={cat.name} color={cat.color} />}
                               {isOverdue && <Badge tone="danger" icon={<AlertTriangle aria-hidden="true" />}>Overdue</Badge>}
                             </div>
@@ -354,6 +370,16 @@ export const TasksView: React.FC = () => {
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5">
+                            {!isCompleted && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleStatusChange(task, task.status === 'in_progress' ? 'pending' : 'in_progress')}
+                                className="min-h-11 px-2.5 text-xs"
+                              >
+                                {task.status === 'in_progress' ? 'Pause' : 'Start'}
+                              </Button>
+                            )}
                             {!isCompleted && (
                               <Button
                                 variant="subtle"
@@ -449,7 +475,17 @@ export const TasksView: React.FC = () => {
                         </div>
 
                         {/* Actions */}
-                        <div className="flex w-20 items-center justify-end gap-1">
+                        <div className="flex w-28 items-center justify-end gap-1">
+                          {!isCompleted && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleStatusChange(task, task.status === 'in_progress' ? 'pending' : 'in_progress')}
+                              className="px-2 text-xs"
+                            >
+                              {task.status === 'in_progress' ? 'Pause' : 'Start'}
+                            </Button>
+                          )}
                           {!isCompleted && (
                             <IconButton
                               label={`Track time for ${task.title}`}

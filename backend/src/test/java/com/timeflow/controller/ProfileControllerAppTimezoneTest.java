@@ -106,4 +106,25 @@ class ProfileControllerAppTimezoneTest {
         assertEquals("Asia/Kolkata", result.get("appTimezone"), "appTimezone must stay server-authoritative, never client-settable");
         assertEquals("dark", result.get("theme"));
     }
+
+    @Test
+    void profileSyncsPrimaryGoalsAndMainGoalWithoutLosingExistingData() {
+        ProfileController controller = new ProfileController(em, holidayDates, workingDays, "Asia/Kolkata");
+        Profile profile = new Profile(userA);
+        profile.userId = userA.id;
+        profile.mainGoal = "Existing single goal";
+        when(em.find(Profile.class, userA.id)).thenReturn(profile);
+
+        // Existing mainGoal is surfaced in primaryGoals too
+        Map<String, Object> initial = controller.getProfile(userA);
+        assertEquals("Existing single goal", initial.get("mainGoal"));
+        assertEquals(List.of("Existing single goal"), initial.get("primaryGoals"));
+
+        // Updating via primaryGoals persists to mainGoal and returns both
+        Map<String, Object> updated = controller.updateProfile(userA, Map.of(
+                "primaryGoals", List.of("  Goal one  ", "", "Goal two")
+        ));
+        assertEquals("Goal one\nGoal two", updated.get("mainGoal"));
+        assertEquals(List.of("Goal one", "Goal two"), updated.get("primaryGoals"));
+    }
 }

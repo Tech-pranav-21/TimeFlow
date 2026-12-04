@@ -176,6 +176,10 @@ public class NotificationService {
         return false;
     }
 
+    public int clearAllNotifications(UUID userId) {
+        return notificationRepo.deleteAllForUser(userId);
+    }
+
     // Custom Reminders CRUD
     public List<CustomReminder> listCustomReminders(UUID userId) {
         return reminderRepo.findByUserIdOrderByRemindAtAsc(userId);

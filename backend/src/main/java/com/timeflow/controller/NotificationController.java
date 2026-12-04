@@ -80,6 +80,13 @@ public class NotificationController extends ApiSupport {
         return m("success", deleted, "unreadCount", notificationService.getUnreadCount(me.id));
     }
 
+    @DeleteMapping("/notifications")
+    public Map<String, Object> clearAllNotifications(@AuthenticationPrincipal AppUser user) {
+        AppUser me = me(user);
+        int deletedCount = notificationService.clearAllNotifications(me.id);
+        return m("success", true, "deletedCount", deletedCount, "unreadCount", 0L);
+    }
+
     // ---------------- Notification Preferences Endpoints ----------------
 
     @GetMapping("/notifications/preferences")

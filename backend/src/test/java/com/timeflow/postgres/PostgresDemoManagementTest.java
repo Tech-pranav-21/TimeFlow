@@ -142,8 +142,8 @@ class PostgresDemoManagementTest {
         // everything Stage 8 started from - are all applied, and Stage 8 itself contributed none of them.
         assertEquals("10", PostgresTestDatabase.scalar(
                 "SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL AND version::int <= 10"));
-        assertEquals("16", PostgresTestDatabase.scalar("SELECT max(version::int) FROM flyway_schema_history"));
-        assertEquals("16", PostgresTestDatabase.scalar("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL"));
+        assertEquals("18", PostgresTestDatabase.scalar("SELECT max(version::int) FROM flyway_schema_history"));
+        assertEquals("18", PostgresTestDatabase.scalar("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL"));
     }
 
     @Test

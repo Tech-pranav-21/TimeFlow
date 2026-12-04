@@ -40,7 +40,7 @@ export const Navbar: React.FC = () => {
 
   const [searchVal, setSearchVal] = useState('');
   const demoTimeLabel = useDemoTimeLabel(user);
-  const displayName = profile?.fullName || user?.username || 'dark';
+  const displayName = profile?.fullName || user?.username || 'Account';
 
   return (
     <header className="sticky top-0 z-20 border-b border-line bg-surface/95 pt-[env(safe-area-inset-top)] backdrop-blur-sm">

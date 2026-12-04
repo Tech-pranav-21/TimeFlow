@@ -554,6 +554,18 @@ export const api = {
     });
   },
 
+  async pauseTimer(): Promise<ActiveTimer> {
+    return fetchApi<ActiveTimer>('/timer/pause', {
+      method: 'POST',
+    });
+  },
+
+  async resumeTimer(): Promise<ActiveTimer> {
+    return fetchApi<ActiveTimer>('/timer/resume', {
+      method: 'POST',
+    });
+  },
+
   async stopTimer(notes?: string): Promise<TimeRecord> {
     return fetchApi<TimeRecord>('/timer/stop', {
       method: 'POST',

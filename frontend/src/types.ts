@@ -181,6 +181,9 @@ export interface ActiveTimer {
   categoryId?: string; // absent from the API response when the timer has no category (e.g. its category was deleted)
   plannedMinutes: number;
   startTime: string; // ISO string
+  isPaused?: boolean;
+  pausedAt?: string | null;
+  accumulatedPausedSeconds?: number;
 }
 
 export type TopicStatus = 'pending' | 'in_progress' | 'completed';
@@ -370,6 +373,14 @@ export interface DashboardData {
   plannedTimeMinutes: number;
   actualTimeMinutes: number;
   plannedVsActualRatio: number;
+  todayRecords?: {
+    id: string;
+    title: string;
+    startTime: string;
+    endTime: string;
+    actualMinutes: number;
+    categoryId?: string;
+  }[];
   timeSpentByCategory: {
     category: Category;
     minutes: number;

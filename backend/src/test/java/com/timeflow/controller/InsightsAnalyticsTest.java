@@ -121,6 +121,30 @@ class InsightsAnalyticsTest {
         verify(tasks, atLeastOnce()).findByUserIdAndDateBetween(eq(userB), any(), any());
     }
 
+    @Test
+    void dashboardIncludesTodayRecordsForRealHourlyCharting() {
+        LocalDate d = LocalDate.of(2026, 9, 15);
+        TimeRecord r = rec(90);
+        r.id = UUID.randomUUID();
+        r.title = "Evening study";
+        r.startTime = java.time.Instant.parse("2026-09-15T12:30:00Z");
+        r.endTime = java.time.Instant.parse("2026-09-15T14:00:00Z");
+
+        when(records.findByUserIdAndDateBetween(eq(userB), eq(d), eq(d))).thenReturn(List.of(r));
+        when(roadmaps.findByUserIdOrderByCreatedAtDesc(userB)).thenReturn(List.of());
+        when(records.findByUserIdOrderByDateDescStartTimeDesc(userB)).thenReturn(List.of(r));
+
+        Map<String, Object> dash = insights.dashboard(user(userB), "2026-09-15");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> todayRecords = (List<Map<String, Object>>) dash.get("todayRecords");
+        assertNotNull(todayRecords);
+        assertEquals(1, todayRecords.size());
+        assertEquals("Evening study", todayRecords.get(0).get("title"));
+        assertEquals(90, todayRecords.get(0).get("actualMinutes"));
+        assertEquals("2026-09-15T12:30:00Z", todayRecords.get(0).get("startTime"));
+        assertEquals("2026-09-15T14:00:00Z", todayRecords.get(0).get("endTime"));
+    }
+
     static TimeRecord rec(int minutes) {
         TimeRecord r = new TimeRecord();
         r.actualMinutes = minutes;
