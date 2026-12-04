@@ -981,6 +981,12 @@ export const api = {
     });
   },
 
+  async clearAllNotifications(): Promise<{ success: boolean; deletedCount: number; unreadCount: number }> {
+    return fetchApi<{ success: boolean; deletedCount: number; unreadCount: number }>('/notifications', {
+      method: 'DELETE',
+    });
+  },
+
   async getNotificationPreferences(): Promise<NotificationPreference> {
     return fetchApi<NotificationPreference>('/notifications/preferences');
   },

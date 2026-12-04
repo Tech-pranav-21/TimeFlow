@@ -77,6 +77,20 @@ interface TimeFlowContextType {
   refreshUnreadNotificationCount: () => Promise<void>;
   isNotificationsOpen: boolean;
   setIsNotificationsOpen: (open: boolean) => void;
+  pendingTrackingDraft: {
+    title: string;
+    categoryId?: string;
+    taskId?: string;
+    timetableEntryId?: string;
+    plannedMinutes?: number;
+  } | null;
+  setPendingTrackingDraft: (draft: {
+    title: string;
+    categoryId?: string;
+    taskId?: string;
+    timetableEntryId?: string;
+    plannedMinutes?: number;
+  } | null) => void;
   toastMessage: { id: number; text: string; type: 'success' | 'info' | 'warning' | 'error' } | null;
   showToast: (text: string, type?: 'success' | 'info' | 'warning' | 'error') => void;
   dismissToast: () => void;
@@ -117,6 +131,13 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [unreadNotificationCount, setUnreadNotificationCount] = useState<number>(0);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState<boolean>(false);
+  const [pendingTrackingDraft, setPendingTrackingDraft] = useState<{
+    title: string;
+    categoryId?: string;
+    taskId?: string;
+    timetableEntryId?: string;
+    plannedMinutes?: number;
+  } | null>(null);
 
   const refreshUnreadNotificationCount = useCallback(async () => {
     if (!user) {
@@ -397,6 +418,8 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
         refreshUnreadNotificationCount,
         isNotificationsOpen,
         setIsNotificationsOpen,
+        pendingTrackingDraft,
+        setPendingTrackingDraft,
         toastMessage,
         showToast,
         dismissToast,

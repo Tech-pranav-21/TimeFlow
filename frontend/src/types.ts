@@ -238,8 +238,35 @@ export interface ReminderNotification {
   isRead: boolean;
 }
 
-export type NotificationCategory = 'TASK' | 'TIMETABLE' | 'ROADMAP' | 'DAILY' | 'CUSTOM' | 'SYSTEM';
+export type NotificationCategory =
+  | 'TASK'
+  | 'TIMETABLE'
+  | 'TRACKING'
+  | 'ROADMAP'
+  | 'LEARNING'
+  | 'DAILY'
+  | 'SYSTEM'
+  | 'AI'
+  | 'CUSTOM';
 export type NotificationPriority = 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
+
+export type NotificationActionId =
+  | 'complete_task'
+  | 'view_task'
+  | 'start_now'
+  | 'remind_later'
+  | 'snooze'
+  | 'dismiss'
+  | 'view_roadmap'
+  | 'start_learning'
+  | 'open_dashboard'
+  | 'open_tracking';
+
+export interface NotificationAction {
+  id: NotificationActionId;
+  label: string;
+  variant?: 'primary' | 'secondary' | 'ghost';
+}
 
 export interface AppNotification {
   id: string;
@@ -250,9 +277,15 @@ export interface AppNotification {
   priority: NotificationPriority;
   read: boolean;
   readAt?: string;
-  referenceType?: 'task' | 'timetable' | 'roadmap' | 'custom_reminder' | 'dashboard';
+  referenceType?: 'task' | 'timetable' | 'tracking' | 'roadmap' | 'learning' | 'custom_reminder' | 'dashboard' | 'ai';
   referenceId?: string;
   createdAt: string;
+  dedupKey?: string;
+  snoozedUntil?: string;
+  dismissed?: boolean;
+  source?: 'server' | 'smart';
+  actions?: NotificationAction[];
+  metadata?: Record<string, unknown>;
 }
 
 export interface NotificationPageResponse {
@@ -266,6 +299,7 @@ export interface NotificationPageResponse {
 
 export interface NotificationPreference {
   userId: string;
+  allEnabled?: boolean;
   inAppEnabled: boolean;
   emailEnabled: boolean;
   pushEnabled: boolean;
@@ -273,11 +307,24 @@ export interface NotificationPreference {
   deadlineReminders: boolean;
   overdueReminders: boolean;
   timetableReminders: boolean;
+  trackingReminders?: boolean;
   roadmapReminders: boolean;
+  learningReminders?: boolean;
   dailyDigestEnabled: boolean;
   dailyDigestTime: string;
   customRemindersEnabled: boolean;
+  systemNotifications?: boolean;
+  aiReminders?: boolean;
   reminderLeadTimeMinutes: number;
+  reminderTimings?: number[]; // e.g. [0, 5, 10, 15, 30]
+  quietHoursEnabled?: boolean;
+  quietHoursStart?: string; // "HH:mm"
+  quietHoursEnd?: string;   // "HH:mm"
+  soundEnabled?: boolean;
+  vibrationEnabled?: boolean;
+  snoozeMinutes?: number;
+  escalationEnabled?: boolean;
+  historyRetentionDays?: number;
   timezone: string;
   updatedAt: string;
 }

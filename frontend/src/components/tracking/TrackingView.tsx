@@ -36,6 +36,8 @@ export const TrackingView: React.FC = () => {
     showToast,
     appTimezone,
     timeFormat,
+    pendingTrackingDraft,
+    setPendingTrackingDraft,
   } = useTimeFlow();
 
   const [records, setRecords] = useState<TimeRecord[]>([]);
@@ -88,6 +90,18 @@ export const TrackingView: React.FC = () => {
       setCategoryId(categories[0].id);
     }
   }, [categories, categoryId]);
+
+  useEffect(() => {
+    if (!pendingTrackingDraft) return;
+    setTitle(pendingTrackingDraft.title);
+    if (pendingTrackingDraft.categoryId) {
+      setCategoryId(pendingTrackingDraft.categoryId);
+    }
+    if (pendingTrackingDraft.plannedMinutes) {
+      setPlannedMinutes(pendingTrackingDraft.plannedMinutes);
+    }
+    setPendingTrackingDraft(null);
+  }, [pendingTrackingDraft, setPendingTrackingDraft]);
 
   const catMap = useMemo(() => new Map(categories.map(c => [c.id, c])), [categories]);
 
