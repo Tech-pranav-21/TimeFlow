@@ -4,7 +4,8 @@ import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appTodayStr, dayOfWeekOf, monthStrOf, addDaysToDateStr } from '../../lib/appDate.js';
 import { resolveActivityLinkSelection } from '../../lib/timetableTasks.js';
-import type { DayOfWeek, TimetableEntry, Timetable, TimetablePatternItem, LearningArea, Roadmap, Task } from '../../types.js';
+import { normalizeScheduleType, toWeekdayPatternItemInput } from '../../lib/dailySchedule.js';
+import type { DayOfWeek, ScheduleType, TimetableEntry, Timetable, TimetablePatternItem, LearningArea, Roadmap, Task } from '../../types.js';
 import { Alert, Badge, Button, Dialog, Field, Input, Select, cn } from '../ui/index.js';
 
 interface Props {
@@ -14,6 +15,9 @@ interface Props {
   currentMonth?: string;
   initialDayOfWeek?: DayOfWeek;
   initialDate?: string;
+  initialStartTime?: string;
+  initialEndTime?: string;
+  initialScheduleType?: ScheduleType;
   initialTitle?: string;
   initialCategoryId?: string;
   initialLearningAreaId?: string;
@@ -39,6 +43,9 @@ export const AddActivityModal: React.FC<Props> = ({
   currentMonth,
   initialDayOfWeek,
   initialDate,
+  initialStartTime,
+  initialEndTime,
+  initialScheduleType,
   initialTitle,
   initialCategoryId,
   initialLearningAreaId,
@@ -79,6 +86,7 @@ export const AddActivityModal: React.FC<Props> = ({
   const [roadmaps, setRoadmaps] = useState<Roadmap[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [recurrence, setRecurrence] = useState<'weekly' | 'daily' | 'weekdays'>('weekly');
+  const [scheduleType, setScheduleType] = useState<ScheduleType>(initialScheduleType || 'personal');
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -98,6 +106,9 @@ export const AddActivityModal: React.FC<Props> = ({
     } else if (initialLearningAreaId || initialRoadmapTopicId) {
       setApplyScope('single');
     }
+    if (initialStartTime !== undefined) setStartTime(initialStartTime);
+    if (initialEndTime !== undefined) setEndTime(initialEndTime);
+    setScheduleType(initialScheduleType || 'personal');
     if (initialTitle !== undefined) setTitle(initialTitle);
     if (initialCategoryId !== undefined) setCategoryId(initialCategoryId);
     if (initialLearningAreaId !== undefined) setLearningAreaId(initialLearningAreaId);
@@ -163,13 +174,15 @@ export const AddActivityModal: React.FC<Props> = ({
         if (!seen.has(key)) {
           seen.add(key);
           items.push({
-            id: e.id,
+            id: e.patternItemId || e.id,
             dayOfWeek: day,
             title: e.title,
             startTime: e.startTime,
             endTime: e.endTime,
             categoryId: e.categoryId,
             description: e.description,
+            scheduleType: normalizeScheduleType(e.scheduleType),
+            commitmentGroupId: e.commitmentGroupId,
           });
         }
       }
@@ -248,36 +261,31 @@ export const AddActivityModal: React.FC<Props> = ({
         // days are affected is driven by Recurrence: "weekly" is just the
         // selected day (previous behavior); "weekdays"/"daily" fan out across
         // each of those days' own independent pattern.
-        const newItem = {
+        const newItem = toWeekdayPatternItemInput({
           title: title.trim(),
           startTime,
           endTime,
           categoryId: categoryId || (categories[0]?.id || ''),
           description: description.trim() || undefined,
-        };
+          scheduleType,
+        });
 
-        // Sequential, not parallel: each call loads and saves the whole
-        // TimetableMonth aggregate, so concurrent requests for different days
-        // risk a lost update on the same parent entity.
-        const succeededDays: DayOfWeek[] = [];
-        for (const day of targetDaysForMonthScope) {
-          const updatedList = [...getPatternItemsForDay(day), newItem].sort((a, b) =>
-            a.startTime.localeCompare(b.startTime)
+        if (targetDaysForMonthScope.length > 1) {
+          await api.updateWeekdayPatternsBatch({
+            month: targetMonth,
+            patterns: targetDaysForMonthScope.map(day => ({
+              dayOfWeek: day,
+              patternItems: [...getPatternItemsForDay(day).map(toWeekdayPatternItemInput), newItem].sort(
+                (a, b) => a.startTime.localeCompare(b.startTime)
+              ),
+            })),
+          });
+        } else {
+          const day = targetDaysForMonthScope[0];
+          const updatedList = [...getPatternItemsForDay(day).map(toWeekdayPatternItemInput), newItem].sort(
+            (a, b) => a.startTime.localeCompare(b.startTime)
           );
-          try {
-            await api.updateWeekdayPattern(targetMonth, day, updatedList);
-            succeededDays.push(day);
-          } catch (err: any) {
-            // Surface whatever partial progress was made instead of leaving it
-            // silently invisible until the modal is reopened.
-            window.dispatchEvent(new CustomEvent('timeflow_timetable_updated'));
-            if (onActivityCreated) onActivityCreated();
-            const dayLabel = DAYS.find(x => x.value === day)?.label;
-            const doneLabel = succeededDays.length
-              ? `Applied to ${succeededDays.map(d => DAYS.find(x => x.value === d)?.label).join(', ')} before this failed. `
-              : '';
-            throw new Error(`${doneLabel}Failed on ${dayLabel}: ${err.message || 'could not save'}`);
-          }
+          await api.updateWeekdayPattern(targetMonth, day, updatedList);
         }
 
         const scopeLabel =
@@ -298,6 +306,7 @@ export const AddActivityModal: React.FC<Props> = ({
           categoryId: categoryId || (categories[0]?.id || ''),
           description: description.trim() || undefined,
           date: targetDate,
+          scheduleType,
           taskId: taskId || undefined,
           learningAreaId: learningAreaId || undefined,
           roadmapTopicId: roadmapTopicId || undefined,
@@ -451,6 +460,14 @@ export const AddActivityModal: React.FC<Props> = ({
 
           <Field label="Activity title" required>
             <Input autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Deep work / client project / college lecture" />
+          </Field>
+
+          <Field label="Schedule type" required>
+            <Select value={scheduleType} onChange={e => setScheduleType(e.target.value as ScheduleType)}>
+              <option value="personal">Personal activity (trackable status)</option>
+              <option value="fixed">Fixed commitment (e.g. College, Meeting)</option>
+              <option value="break">Break (e.g. Lunch, Rest)</option>
+            </Select>
           </Field>
 
           <div className="grid grid-cols-2 gap-3">

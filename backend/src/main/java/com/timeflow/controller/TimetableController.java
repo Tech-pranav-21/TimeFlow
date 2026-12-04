@@ -18,9 +18,15 @@ import java.util.stream.Collectors;
 @RequestMapping("/api/timetable")
 @Transactional
 public class TimetableController extends ApiSupport {
+    static final Set<String> VALID_SCHEDULE_TYPES = Set.of("personal", "fixed", "break");
+    static final Set<String> VALID_ENTRY_STATUSES = Set.of("pending", "done", "delayed", "not_done");
+
     final TimetableMonthRepository months;
+    final TimetableEntryRepository entryRepo;
     final CategoryRepository categories;
     final HolidayScheduleRepository holidays;
+    final HolidayScheduleEntryRepository holidayEntries;
+    final HolidayEntryStatusRepository holidayEntryStatuses;
     final HolidayOverrideRepository overrides;
     final TaskRepository tasks;
     final LearningAreaRepository areas;
@@ -31,8 +37,11 @@ public class TimetableController extends ApiSupport {
     @Autowired
     public TimetableController(
             TimetableMonthRepository m,
+            TimetableEntryRepository entryRepo,
             CategoryRepository c,
             HolidayScheduleRepository h,
+            HolidayScheduleEntryRepository holidayEntries,
+            HolidayEntryStatusRepository holidayEntryStatuses,
             HolidayOverrideRepository o,
             TaskRepository tasks,
             LearningAreaRepository areas,
@@ -40,8 +49,11 @@ public class TimetableController extends ApiSupport {
             AvailableSlotsService availableSlotsService,
             @Value("${app.timezone}") String timezone) {
         this.months = m;
+        this.entryRepo = entryRepo;
         this.categories = c;
         this.holidays = h;
+        this.holidayEntries = holidayEntries;
+        this.holidayEntryStatuses = holidayEntryStatuses;
         this.overrides = o;
         this.tasks = tasks;
         this.areas = areas;
@@ -55,9 +67,22 @@ public class TimetableController extends ApiSupport {
             CategoryRepository c,
             HolidayScheduleRepository h,
             HolidayOverrideRepository o,
+            TaskRepository tasks,
+            LearningAreaRepository areas,
+            RoadmapTopicRepository topics,
             AvailableSlotsService availableSlotsService,
             String timezone) {
-        this(m, c, h, o, null, null, null, availableSlotsService, timezone);
+        this(m, null, c, h, null, null, o, tasks, areas, topics, availableSlotsService, timezone);
+    }
+
+    public TimetableController(
+            TimetableMonthRepository m,
+            CategoryRepository c,
+            HolidayScheduleRepository h,
+            HolidayOverrideRepository o,
+            AvailableSlotsService availableSlotsService,
+            String timezone) {
+        this(m, null, c, h, null, null, o, null, null, null, availableSlotsService, timezone);
     }
 
     // Today's timetable is locked: entries cannot be added, edited, or deleted
@@ -108,10 +133,40 @@ public class TimetableController extends ApiSupport {
         }
         TimetableMonth m = getMonth(user, month);
         List<Map<String, Object>> items = maps(r.get("patternItems"));
+        applyWeekdayPattern(m, day, items, user);
+        m.updatedAt = Instant.now();
+        months.saveAndFlush(m);
+        return timetable(m);
+    }
+
+    @PostMapping("/weekday-patterns/batch")
+    public Map<String, Object> patternBatch(@AuthenticationPrincipal AppUser u, @RequestBody Map<String, Object> r) {
+        AppUser user = me(u);
+        String month = req(r, "month");
+        TimetableMonth m = getMonth(user, month);
+        List<Map<String, Object>> patternList = maps(r.get("patterns"));
+        if (patternList.isEmpty()) {
+            throw new IllegalArgumentException("patterns list is required");
+        }
+        for (Map<String, Object> pReq : patternList) {
+            int day = number(pReq.get("dayOfWeek"), -1);
+            if (day < 0 || day > 6) {
+                throw new IllegalArgumentException("dayOfWeek must be 0 through 6");
+            }
+            List<Map<String, Object>> items = maps(pReq.get("patternItems"));
+            applyWeekdayPattern(m, day, items, user);
+        }
+        m.updatedAt = Instant.now();
+        months.saveAndFlush(m);
+        return timetable(m);
+    }
+
+    private record EntrySnapshot(String scheduleType, String status, UUID taskId, UUID learningAreaId, UUID roadmapTopicId) {}
+
+    private void applyWeekdayPattern(TimetableMonth m, int day, List<Map<String, Object>> items, AppUser user) {
         validateItems(items);
         validateNoOverlaps(items);
 
-        // Update or create recurring pattern for this day of week
         WeekdayPattern p = m.patterns.stream()
                 .filter(x -> x.dayOfWeek == day)
                 .findFirst()
@@ -120,41 +175,103 @@ public class TimetableController extends ApiSupport {
                     m.patterns.add(x);
                     return x;
                 });
-        p.items.clear();
-        for (Map<String, Object> x : items) {
-            p.items.add(new PatternItem(
-                    p,
-                    req(x, "title"),
-                    req(x, "startTime"),
-                    req(x, "endTime"),
-                    category(uuid(x.get("categoryId")), user, categories),
-                    str(x, "description")
-            ));
+
+        Map<UUID, PatternItem> existingById = new LinkedHashMap<>();
+        for (PatternItem existing : p.items) {
+            if (existing.id != null) {
+                existingById.put(existing.id, existing);
+            }
         }
 
-        // Identify dates with date-specific overrides to preserve them
+        List<PatternItem> updatedItems = new ArrayList<>();
+        Set<UUID> keptIds = new HashSet<>();
+        for (Map<String, Object> x : items) {
+            UUID itemId = uuid(x.get("id"));
+            String scheduleType = normalizeScheduleType(x.get("scheduleType"));
+            UUID groupId = uuid(x.get("commitmentGroupId"));
+            Category cat = category(uuid(x.get("categoryId")), user, categories);
+            String title = req(x, "title");
+            String startTime = req(x, "startTime");
+            String endTime = req(x, "endTime");
+            String description = str(x, "description");
+
+            PatternItem item;
+            if (itemId != null && existingById.containsKey(itemId)) {
+                item = existingById.get(itemId);
+                item.title = title;
+                item.startTime = startTime;
+                item.endTime = endTime;
+                item.category = cat;
+                item.description = description;
+                item.scheduleType = scheduleType;
+                item.commitmentGroupId = groupId;
+                keptIds.add(itemId);
+            } else {
+                item = new PatternItem(p, title, startTime, endTime, cat, description);
+                item.scheduleType = scheduleType;
+                item.commitmentGroupId = groupId;
+            }
+            updatedItems.add(item);
+        }
+
+        p.items.removeIf(existing -> existing.id == null || !keptIds.contains(existing.id));
+        for (PatternItem item : updatedItems) {
+            if (!p.items.contains(item)) {
+                p.items.add(item);
+            }
+        }
+
+        // Snapshot non-override entries before rebuilding so matching patternItemId preserves status & links
+        Map<String, EntrySnapshot> byPatternItem = new HashMap<>();
+        Map<String, EntrySnapshot> legacyFallback = new HashMap<>();
+        for (TimetableEntry e : m.entries) {
+            if (!e.isOverride && e.dayOfWeek == day) {
+                EntrySnapshot snap = new EntrySnapshot(e.scheduleType, e.status, e.taskId, e.learningAreaId, e.roadmapTopicId);
+                if (e.patternItemId != null) {
+                    byPatternItem.put(e.date + "|" + e.patternItemId, snap);
+                } else {
+                    legacyFallback.put(e.date + "|" + e.startTime + "|" + e.title, snap);
+                }
+            }
+        }
+
         Set<LocalDate> overriddenDates = m.entries.stream()
                 .filter(e -> e.isOverride)
                 .map(e -> e.date)
                 .collect(Collectors.toSet());
 
-        // Remove old non-override entries for this weekday
         m.entries.removeIf(e -> !e.isOverride && e.dayOfWeek == day);
-        months.flush(); // Flush deletes so Hibernate does not insert-before-delete violating unique constraint
+        months.saveAndFlush(m); // Flush deletes and assign UUIDs to newly created PatternItems
 
-        // Generate schedule for all matching weekdays in the month that are not overridden
-        YearMonth ym = YearMonth.parse(month);
+        YearMonth ym = YearMonth.parse(m.month);
         for (LocalDate d : matchingDays(ym, day)) {
             if (!overriddenDates.contains(d)) {
-                for (Map<String, Object> x : items) {
-                    m.entries.add(entry(m, d, x, user, false));
+                for (PatternItem pi : p.items) {
+                    TimetableEntry ne = new TimetableEntry(m, d, pi.title, pi.startTime, pi.endTime, pi.category, pi.description, false);
+                    ne.scheduleType = pi.scheduleType;
+                    ne.patternItemId = pi.id;
+                    ne.commitmentGroupId = pi.commitmentGroupId;
+
+                    EntrySnapshot snap = pi.id != null
+                            ? byPatternItem.get(d + "|" + pi.id)
+                            : null;
+                    if (snap == null) {
+                        snap = legacyFallback.get(d + "|" + pi.startTime + "|" + pi.title);
+                    }
+                    if (snap != null) {
+                        ne.taskId = snap.taskId();
+                        ne.learningAreaId = snap.learningAreaId();
+                        ne.roadmapTopicId = snap.roadmapTopicId();
+                        ne.status = ("personal".equals(ne.scheduleType) && "personal".equals(snap.scheduleType()))
+                                ? snap.status()
+                                : "pending";
+                    } else {
+                        ne.status = "pending";
+                    }
+                    m.entries.add(ne);
                 }
             }
         }
-
-        m.updatedAt = Instant.now();
-        months.saveAndFlush(m);
-        return timetable(m);
     }
 
     @PostMapping("/date-override")
@@ -200,7 +317,12 @@ public class TimetableController extends ApiSupport {
 
         if (p != null && m.entries.stream().noneMatch(e -> e.date.equals(date) && !e.isOverride)) {
             for (PatternItem x : p.items) {
-                m.entries.add(new TimetableEntry(m, date, x.title, x.startTime, x.endTime, x.category, x.description, false));
+                TimetableEntry ne = new TimetableEntry(m, date, x.title, x.startTime, x.endTime, x.category, x.description, false);
+                ne.scheduleType = x.scheduleType;
+                ne.patternItemId = x.id;
+                ne.commitmentGroupId = x.commitmentGroupId;
+                ne.status = "pending";
+                m.entries.add(ne);
             }
         }
 
@@ -253,6 +375,18 @@ public class TimetableController extends ApiSupport {
         e.endTime = newEnd;
         if (x.containsKey("description")) e.description = str(x, "description");
         if (x.containsKey("categoryId")) e.category = category(uuid(x.get("categoryId")), user, categories);
+        if (x.containsKey("scheduleType")) {
+            e.scheduleType = normalizeScheduleType(x.get("scheduleType"));
+            if (!"personal".equals(e.scheduleType)) {
+                e.status = "pending";
+            }
+        }
+        if (x.containsKey("status")) {
+            e.status = normalizeStatus(x.get("status"), e.scheduleType);
+        }
+        if (x.containsKey("commitmentGroupId")) {
+            e.commitmentGroupId = uuid(x.get("commitmentGroupId"));
+        }
         if (x.containsKey("taskId") || x.containsKey("learningAreaId") || x.containsKey("roadmapTopicId")) {
             UUID rawTaskId = x.containsKey("taskId") ? uuid(x.get("taskId")) : e.taskId;
             UUID rawAreaId = x.containsKey("learningAreaId") ? uuid(x.get("learningAreaId")) : e.learningAreaId;
@@ -265,6 +399,140 @@ public class TimetableController extends ApiSupport {
         }
         months.saveAndFlush(m);
         return entry(e);
+    }
+
+    @PatchMapping("/entry/{entryId}/status")
+    public Map<String, Object> updateEntryStatus(
+            @AuthenticationPrincipal AppUser u,
+            @PathVariable UUID entryId,
+            @RequestBody Map<String, Object> r) {
+        AppUser user = me(u);
+        if (entryRepo == null) {
+            throw new IllegalStateException("Entry repository not configured");
+        }
+        TimetableEntry e = entryRepo.findByIdAndTimetableMonthUserId(entryId, user.id).orElseThrow();
+        if (!"personal".equals(e.scheduleType)) {
+            throw new IllegalArgumentException("Only personal activities support completion status updates");
+        }
+        String nextStatus = normalizeStatus(r.get("status"), e.scheduleType);
+        e.status = nextStatus;
+        entryRepo.saveAndFlush(e);
+        return entry(e);
+    }
+
+    @PostMapping("/commitment-group")
+    public Map<String, Object> createCommitmentGroup(
+            @AuthenticationPrincipal AppUser u,
+            @RequestBody Map<String, Object> r) {
+        AppUser user = me(u);
+        TimetableMonth m = getMonth(user, req(r, "month"));
+        LocalDate date = LocalDate.parse(req(r, "date"));
+        if (!date.toString().startsWith(m.month)) {
+            throw new IllegalArgumentException("Date must be in selected month");
+        }
+        ensureDateIsEditable(date);
+        List<Map<String, Object>> segments = maps(r.get("segments"));
+        if (segments.isEmpty()) {
+            throw new IllegalArgumentException("segments list is required");
+        }
+        validateItems(segments);
+        validateNoOverlaps(segments);
+
+        List<TimetableEntry> sameDate = m.entries.stream().filter(o -> o.date.equals(date)).toList();
+        for (Map<String, Object> seg : segments) {
+            validateNoOverlapWithExisting(req(seg, "startTime"), req(seg, "endTime"), sameDate, null);
+        }
+
+        UUID groupId = UUID.randomUUID();
+        List<TimetableEntry> created = new ArrayList<>();
+        for (Map<String, Object> seg : segments) {
+            TimetableEntry e = entry(m, date, seg, user, true);
+            e.scheduleType = "fixed";
+            e.status = "pending";
+            e.commitmentGroupId = groupId;
+            m.entries.add(e);
+            created.add(e);
+        }
+        m.updatedAt = Instant.now();
+        months.saveAndFlush(m);
+        return m("commitmentGroupId", id(groupId), "entries", created.stream().map(this::entry).toList());
+    }
+
+    @PutMapping("/commitment-group/{groupId}")
+    public Map<String, Object> updateCommitmentGroup(
+            @AuthenticationPrincipal AppUser u,
+            @PathVariable UUID groupId,
+            @RequestBody Map<String, Object> r) {
+        AppUser user = me(u);
+        TimetableMonth m = getMonth(user, req(r, "month"));
+        LocalDate date = LocalDate.parse(req(r, "date"));
+        if (!date.toString().startsWith(m.month)) {
+            throw new IllegalArgumentException("Date must be in selected month");
+        }
+        ensureDateIsEditable(date);
+
+        List<TimetableEntry> existingGroup = m.entries.stream()
+                .filter(e -> e.isOverride && e.patternItemId == null && e.date.equals(date) && groupId.equals(e.commitmentGroupId))
+                .toList();
+        if (existingGroup.isEmpty()) {
+            throw new NoSuchElementException("Not found");
+        }
+
+        List<Map<String, Object>> segments = maps(r.get("segments"));
+        if (segments.isEmpty()) {
+            throw new IllegalArgumentException("segments list is required");
+        }
+        validateItems(segments);
+        validateNoOverlaps(segments);
+
+        List<TimetableEntry> otherSameDate = m.entries.stream()
+                .filter(e -> e.date.equals(date)
+                        && !(e.isOverride && e.patternItemId == null && groupId.equals(e.commitmentGroupId)))
+                .toList();
+        for (Map<String, Object> seg : segments) {
+            validateNoOverlapWithExisting(req(seg, "startTime"), req(seg, "endTime"), otherSameDate, null);
+        }
+
+        m.entries.removeIf(e -> e.isOverride && e.patternItemId == null && e.date.equals(date) && groupId.equals(e.commitmentGroupId));
+        months.flush();
+
+        List<TimetableEntry> created = new ArrayList<>();
+        for (Map<String, Object> seg : segments) {
+            TimetableEntry e = entry(m, date, seg, user, true);
+            e.scheduleType = "fixed";
+            e.status = "pending";
+            e.commitmentGroupId = groupId;
+            m.entries.add(e);
+            created.add(e);
+        }
+        m.updatedAt = Instant.now();
+        months.saveAndFlush(m);
+        return m("commitmentGroupId", id(groupId), "entries", created.stream().map(this::entry).toList());
+    }
+
+    @DeleteMapping("/commitment-group/{groupId}")
+    public Map<String, Object> deleteCommitmentGroup(
+            @AuthenticationPrincipal AppUser u,
+            @PathVariable UUID groupId,
+            @RequestParam String month,
+            @RequestParam(required = false) String date) {
+        TimetableMonth m = getMonth(me(u), month);
+        LocalDate filterDate = (date != null && !date.isBlank()) ? LocalDate.parse(date) : null;
+        List<TimetableEntry> targets = m.entries.stream()
+                .filter(e -> e.isOverride && e.patternItemId == null
+                        && groupId.equals(e.commitmentGroupId)
+                        && (filterDate == null || e.date.equals(filterDate)))
+                .toList();
+        if (targets.isEmpty()) {
+            throw new NoSuchElementException("Not found");
+        }
+        for (TimetableEntry t : targets) {
+            ensureDateIsEditable(t.date);
+        }
+        m.entries.removeAll(targets);
+        m.updatedAt = Instant.now();
+        months.saveAndFlush(m);
+        return m("success", true, "deletedCount", targets.size());
     }
 
     @DeleteMapping("/entry/{entryId}")
@@ -294,14 +562,17 @@ public class TimetableController extends ApiSupport {
         HolidaySchedule h = getHoliday(user);
         h.entries.clear();
         for (Map<String, Object> x : entries) {
-            h.entries.add(new HolidayScheduleEntry(
+            HolidayScheduleEntry he = new HolidayScheduleEntry(
                     h,
                     req(x, "title"),
                     req(x, "startTime"),
                     req(x, "endTime"),
                     category(uuid(x.get("categoryId")), user, categories),
                     str(x, "description")
-            ));
+            );
+            he.scheduleType = normalizeScheduleType(x.get("scheduleType"));
+            he.commitmentGroupId = uuid(x.get("commitmentGroupId"));
+            h.entries.add(he);
         }
         h.updatedAt = Instant.now();
         holidays.saveAndFlush(h);
@@ -333,6 +604,51 @@ public class TimetableController extends ApiSupport {
         h.useHolidaySchedule = bool(r.get("useHolidaySchedule"), false);
         h.promptAnswered = true;
         return holidayOverride(overrides.saveAndFlush(h));
+    }
+
+    @GetMapping("/holiday-statuses")
+    public List<Map<String, Object>> holidayStatuses(@AuthenticationPrincipal AppUser u, @RequestParam String month) {
+        if (holidayEntryStatuses == null) {
+            return List.of();
+        }
+        YearMonth ym = YearMonth.parse(month);
+        return holidayEntryStatuses.findByUserIdAndDateBetween(me(u).id, ym.atDay(1), ym.atEndOfMonth()).stream()
+                .map(s -> m(
+                        "id", id(s.id),
+                        "holidayEntryId", id(s.holidayEntry.id),
+                        "date", s.date.toString(),
+                        "status", s.status,
+                        "updatedAt", iso(s.updatedAt)
+                ))
+                .toList();
+    }
+
+    @PatchMapping("/holiday-entry/{entryId}/status")
+    public Map<String, Object> updateHolidayEntryStatus(
+            @AuthenticationPrincipal AppUser u,
+            @PathVariable UUID entryId,
+            @RequestBody Map<String, Object> r) {
+        AppUser user = me(u);
+        if (holidayEntries == null || holidayEntryStatuses == null) {
+            throw new IllegalStateException("Holiday status repositories not configured");
+        }
+        HolidayScheduleEntry hse = holidayEntries.findByIdAndScheduleUserId(entryId, user.id).orElseThrow();
+        if (!"personal".equals(hse.scheduleType)) {
+            throw new IllegalArgumentException("Only personal activities support completion status updates");
+        }
+        LocalDate date = LocalDate.parse(req(r, "date"));
+        String nextStatus = normalizeStatus(r.get("status"), hse.scheduleType);
+        HolidayEntryStatus hes = holidayEntryStatuses.findByUserIdAndHolidayEntryIdAndDate(user.id, hse.id, date)
+                .orElseGet(() -> new HolidayEntryStatus(user, hse, date, nextStatus));
+        hes.status = nextStatus;
+        hes.updatedAt = Instant.now();
+        holidayEntryStatuses.saveAndFlush(hes);
+        return m(
+                "holidayEntryId", id(hse.id),
+                "date", date.toString(),
+                "status", hes.status,
+                "updatedAt", iso(hes.updatedAt)
+        );
     }
 
     @PostMapping("/rollover")
@@ -382,7 +698,10 @@ public class TimetableController extends ApiSupport {
                         });
                 targetPattern.items.clear();
                 for (PatternItem src : sourcePattern.items) {
-                    targetPattern.items.add(new PatternItem(targetPattern, src.title, src.startTime, src.endTime, src.category, src.description));
+                    PatternItem copied = new PatternItem(targetPattern, src.title, src.startTime, src.endTime, src.category, src.description);
+                    copied.scheduleType = src.scheduleType;
+                    copied.commitmentGroupId = src.commitmentGroupId;
+                    targetPattern.items.add(copied);
                 }
                 targetPatternsByDay.put(day, targetPattern);
             }
@@ -390,7 +709,8 @@ public class TimetableController extends ApiSupport {
             // Remove previously generated (non-override) entries for the weekdays being rolled
             // over so re-running rollover for the same transition never duplicates data.
             to.entries.removeIf(e -> !e.isOverride && patternDays.contains(e.dayOfWeek));
-            months.flush(); // Flush deletes so Hibernate does not insert-before-delete violating unique constraint
+            to.updatedAt = Instant.now();
+            months.saveAndFlush(to); // Flush deletes and assign UUIDs to copied PatternItems
 
             // Apply each copied weekday pattern to every matching date in the target month
             for (int day : patternDays) {
@@ -398,7 +718,12 @@ public class TimetableController extends ApiSupport {
                 for (LocalDate d : matchingDays(toYm, day)) {
                     if (!overriddenDates.contains(d)) {
                         for (PatternItem src : targetPattern.items) {
-                            to.entries.add(new TimetableEntry(to, d, src.title, src.startTime, src.endTime, src.category, src.description, false));
+                            TimetableEntry ne = new TimetableEntry(to, d, src.title, src.startTime, src.endTime, src.category, src.description, false);
+                            ne.scheduleType = src.scheduleType;
+                            ne.patternItemId = src.id;
+                            ne.commitmentGroupId = src.commitmentGroupId;
+                            ne.status = "pending";
+                            to.entries.add(ne);
                             entriesCreated++;
                         }
                     }
@@ -444,6 +769,10 @@ public class TimetableController extends ApiSupport {
                 str(x, "description"),
                 over
         );
+        e.scheduleType = normalizeScheduleType(x.get("scheduleType"));
+        e.status = normalizeStatus(x.get("status"), e.scheduleType);
+        e.patternItemId = uuid(x.get("patternItemId"));
+        e.commitmentGroupId = uuid(x.get("commitmentGroupId"));
         OwnedReferences.ResolvedRefs refs = OwnedReferences.resolveCrossModuleRefs(
                 u.id,
                 uuid(x.get("taskId")),
@@ -477,7 +806,9 @@ public class TimetableController extends ApiSupport {
                             "color", i.category.color,
                             "icon", i.category.icon
                     ),
-                    "description", i.description
+                    "description", i.description,
+                    "scheduleType", i.scheduleType,
+                    "commitmentGroupId", id(i.commitmentGroupId)
             )).toList());
         }
 
@@ -538,6 +869,10 @@ public class TimetableController extends ApiSupport {
                 ),
                 "description", e.description,
                 "isOverride", e.isOverride,
+                "scheduleType", e.scheduleType,
+                "status", e.status,
+                "patternItemId", id(e.patternItemId),
+                "commitmentGroupId", id(e.commitmentGroupId),
                 "taskId", id(e.taskId),
                 "learningAreaId", id(e.learningAreaId),
                 "learningAreaTitle", areaTitle,
@@ -563,7 +898,9 @@ public class TimetableController extends ApiSupport {
                                 "color", e.category.color,
                                 "icon", e.category.icon
                         ),
-                        "description", e.description
+                        "description", e.description,
+                        "scheduleType", e.scheduleType,
+                        "commitmentGroupId", id(e.commitmentGroupId)
                 )).toList(),
                 "updatedAt", iso(h.updatedAt)
         );
@@ -575,6 +912,29 @@ public class TimetableController extends ApiSupport {
                 "useHolidaySchedule", h.useHolidaySchedule,
                 "promptAnswered", h.promptAnswered
         );
+    }
+
+    private static String normalizeScheduleType(Object raw) {
+        if (raw == null) return "personal";
+        String s = raw.toString().trim().toLowerCase(Locale.ROOT);
+        if (s.isBlank()) return "personal";
+        if (!VALID_SCHEDULE_TYPES.contains(s)) {
+            throw new IllegalArgumentException("scheduleType must be personal, fixed, or break");
+        }
+        return s;
+    }
+
+    private static String normalizeStatus(Object raw, String scheduleType) {
+        if (raw == null) return "pending";
+        String s = raw.toString().trim().toLowerCase(Locale.ROOT);
+        if (s.isBlank()) return "pending";
+        if (!VALID_ENTRY_STATUSES.contains(s)) {
+            throw new IllegalArgumentException("status must be pending, done, delayed, or not_done");
+        }
+        if (!"personal".equals(scheduleType) && !"pending".equals(s)) {
+            throw new IllegalArgumentException("Only personal activities support completion status updates");
+        }
+        return s;
     }
 
     private static String req(Map<String, Object> r, String k) {

@@ -99,6 +99,10 @@ class MalformedUuidHttpTest {
     @MockBean
     HolidayOverrideRepository holidayOverrides;
     @MockBean
+    HolidayScheduleEntryRepository holidayScheduleEntries;
+    @MockBean
+    HolidayEntryStatusRepository holidayEntryStatuses;
+    @MockBean
     AvailableSlotsService availableSlotsService;
 
     AppUser user;

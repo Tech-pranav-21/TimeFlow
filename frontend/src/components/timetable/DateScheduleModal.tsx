@@ -5,17 +5,29 @@ import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appTodayStr } from '../../lib/appDate.js';
 import { formatTimeOfDay } from '../../lib/userPreferences.js';
 import { computeTaskEndTime, getScheduledTasksForDate } from '../../lib/timetableTasks.js';
+import {
+  canUpdateActivityStatus,
+  getManualCommitmentGroupSegments,
+  isManualCommitmentGroupEntry,
+  normalizeTimetableEntry,
+  resolveHolidayEntriesForDate,
+} from '../../lib/dailySchedule.js';
 import type {
   Timetable,
   TimetableEntry,
   HolidaySchedule,
   HolidayOverride,
+  HolidayEntryStatus,
   Category,
   DayOfWeek,
   AvailableTimeSlots,
   Task,
+  PersonalActivityStatus,
+  ScheduleType,
 } from '../../types.js';
 import { Alert, Badge, Button, CategoryChip, Dialog, EmptyState, Field, IconButton, Input, Select, useConfirm } from '../ui/index.js';
+import { ScheduleStatusControls, ScheduleTypeBadge } from './ScheduleStatusControls.js';
+import { CommitmentGroupModal } from './CommitmentGroupModal.js';
 
 interface Props {
   isOpen: boolean;
@@ -24,11 +36,13 @@ interface Props {
   timetable: Timetable | null;
   holidaySchedule: HolidaySchedule | null;
   holidayOverride: HolidayOverride | null;
+  holidayStatuses?: HolidayEntryStatus[];
   categories: Category[];
   tasks?: Task[];
   onClose: () => void;
   onUpdated: () => void;
   onPlanTask?: (date: string, startTime?: string) => void;
+  onScheduleLearning?: (date: string, startTime: string, endTime: string) => void;
   onEditTask?: (task: Task) => void;
 }
 
@@ -64,11 +78,13 @@ export const DateScheduleModal: React.FC<Props> = ({
   timetable,
   holidaySchedule,
   holidayOverride,
+  holidayStatuses = [],
   categories,
   tasks = [],
   onClose,
   onUpdated,
   onPlanTask,
+  onScheduleLearning,
   onEditTask,
 }) => {
   const { showToast, appTimezone, timeFormat, navigateToItem } = useTimeFlow();
@@ -83,6 +99,13 @@ export const DateScheduleModal: React.FC<Props> = ({
   const [endTime, setEndTime] = useState('08:00');
   const [categoryId, setCategoryId] = useState(categories[0]?.id || '');
   const [description, setDescription] = useState('');
+  const [scheduleType, setScheduleType] = useState<ScheduleType>('personal');
+  const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
+  const [commitmentGroupModal, setCommitmentGroupModal] = useState<{
+    isOpen: boolean;
+    groupId?: string | null;
+    initialEntries?: TimetableEntry[];
+  }>({ isOpen: false });
 
   // Form states for editing an existing activity
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
@@ -122,17 +145,13 @@ export const DateScheduleModal: React.FC<Props> = ({
   // Entries currently active on this date
   const dateEntries: TimetableEntry[] = useMemo(() => {
     if (isHoliday) {
-      return (holidaySchedule?.entries || []).map(e => ({
-        ...e,
-        dayOfWeek,
-        date,
-        isOverride: true,
-      }));
+      return resolveHolidayEntriesForDate(holidaySchedule?.entries || [], dayOfWeek, date, holidayStatuses);
     }
     return (timetable?.entries || [])
       .filter(e => (e.date ? e.date === date : e.dayOfWeek === dayOfWeek))
+      .map(normalizeTimetableEntry)
       .sort((a, b) => a.startTime.localeCompare(b.startTime));
-  }, [isHoliday, holidaySchedule, timetable, date, dayOfWeek]);
+  }, [isHoliday, holidaySchedule, holidayStatuses, timetable, date, dayOfWeek]);
 
   // Load available free slots
   useEffect(() => {
@@ -141,7 +160,7 @@ export const DateScheduleModal: React.FC<Props> = ({
         .then(setAvailableSlots)
         .catch(() => setAvailableSlots(null));
     }
-  }, [isOpen, date, timetable, holidayOverride]);
+  }, [isOpen, date, timetable, holidayOverride, tasks]);
 
   const catMap = useMemo(() => new Map<string, Category>(categories.map(c => [c.id, c])), [categories]);
 
@@ -197,6 +216,7 @@ export const DateScheduleModal: React.FC<Props> = ({
           categoryId: categoryId || (categories[0]?.id || ''),
           description: description.trim() || undefined,
           isOverride: true,
+          scheduleType,
         },
         date
       );
@@ -314,6 +334,53 @@ export const DateScheduleModal: React.FC<Props> = ({
       onUpdated();
     } catch (err: any) {
       showToast(err.message || 'Failed to delete activity', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUpdateStatus = async (entry: TimetableEntry, nextStatus: PersonalActivityStatus) => {
+    if (!canUpdateActivityStatus(entry.scheduleType)) {
+      showToast('Only personal activities support status updates', 'error');
+      return;
+    }
+    setStatusUpdatingId(entry.id);
+    try {
+      if (isHoliday || entry.isHolidayEntry) {
+        await api.updateHolidayEntryStatus(entry.id, date, nextStatus);
+      } else {
+        await api.updateTimetableEntryStatus(entry.id, nextStatus);
+      }
+      window.dispatchEvent(new CustomEvent('timeflow_timetable_updated'));
+      onUpdated();
+    } catch (err: any) {
+      showToast(err.message || 'Failed to update activity status', 'error');
+    } finally {
+      setStatusUpdatingId(null);
+    }
+  };
+
+  const handleDeleteCommitmentGroup = async (groupId: string) => {
+    if (isLocked) {
+      showToast("Today's timetable is locked to preserve planned vs actual tracking.", 'warning');
+      return;
+    }
+    const ok = await confirm({
+      title: 'Delete fixed commitment group?',
+      message: `All segments belonging to this fixed commitment on ${formattedDate} will be removed.`,
+      confirmLabel: 'Delete group',
+      tone: 'danger',
+    });
+    if (!ok) return;
+
+    setLoading(true);
+    try {
+      await api.deleteCommitmentGroup(groupId, month, date);
+      showToast('Fixed commitment group removed', 'success');
+      window.dispatchEvent(new CustomEvent('timeflow_timetable_updated'));
+      onUpdated();
+    } catch (err: any) {
+      showToast(err.message || 'Failed to delete commitment group', 'error');
     } finally {
       setLoading(false);
     }
@@ -455,6 +522,13 @@ export const DateScheduleModal: React.FC<Props> = ({
               <Field label="Title" required>
                 <Input placeholder="e.g. Project work, Java, DSA" value={title} onChange={e => setTitle(e.target.value)} />
               </Field>
+              <Field label="Schedule type" required>
+                <Select value={scheduleType} onChange={e => setScheduleType(e.target.value as ScheduleType)}>
+                  <option value="personal">Personal activity (with status)</option>
+                  <option value="fixed">Fixed commitment (no status)</option>
+                  <option value="break">Break (rest / meal)</option>
+                </Select>
+              </Field>
               <Field label="Category">
                 <Select value={categoryId} onChange={e => setCategoryId(e.target.value)}>
                   {categories.map(c => (
@@ -557,8 +631,17 @@ export const DateScheduleModal: React.FC<Props> = ({
                   );
                 }
 
+                const normalizedEntry = normalizeTimetableEntry(entry);
+                const isPersonal = canUpdateActivityStatus(normalizedEntry.scheduleType);
+                const isManualGroup = !isHoliday && isManualCommitmentGroupEntry(normalizedEntry);
+                const groupSegments =
+                  isManualGroup && normalizedEntry.commitmentGroupId
+                    ? getManualCommitmentGroupSegments(dateEntries, normalizedEntry.commitmentGroupId)
+                    : [];
+
                 return (
-                  <li key={entry.id} className="flex items-start justify-between gap-2 rounded-card border border-line bg-surface p-3 shadow-card transition-colors hover:border-line-strong sm:items-center sm:gap-3">
+                  <li key={entry.id} className="flex flex-col gap-2.5 rounded-card border border-line bg-surface p-3 shadow-card transition-colors hover:border-line-strong">
+                    <div className="flex items-start justify-between gap-2 sm:items-center sm:gap-3">
                     <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:gap-3">
                       <span className="shrink-0 rounded-md border border-line bg-surface-sunken px-2 py-0.5 text-xs font-semibold tabular-nums text-ink-soft">
                         {formatTimeOfDay(entry.startTime, timeFormat)} – {formatTimeOfDay(entry.endTime, timeFormat)}
@@ -566,6 +649,8 @@ export const DateScheduleModal: React.FC<Props> = ({
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <p className="break-words text-sm font-semibold text-ink">{entry.title}</p>
+                          <ScheduleTypeBadge scheduleType={normalizedEntry.scheduleType} />
+                          {groupSegments.length > 1 && <Badge tone="neutral">Grouped</Badge>}
                           {cat && <CategoryChip name={cat.name} color={cat.color} />}
                         </div>
                         {entry.description && <p className="mt-0.5 break-words text-xs text-ink-muted">{entry.description}</p>}
@@ -619,23 +704,61 @@ export const DateScheduleModal: React.FC<Props> = ({
                     </div>
 
                     {canEditDate && (
-                      <div className="flex shrink-0 items-center gap-1">
-                        <IconButton
-                          label={`Edit ${entry.title} for this date only`}
-                          size="sm"
-                          icon={<Edit2 aria-hidden="true" className="h-4 w-4" />}
-                          onClick={() => handleStartEdit(entry)}
-                          className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
-                        />
-                        <IconButton
-                          label={`Delete ${entry.title} from this date only`}
-                          size="sm"
-                          variant="ghost-danger"
-                          icon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
-                          onClick={() => handleDeleteEntry(entry.id)}
-                          className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
-                        />
-                      </div>
+                      isManualGroup && normalizedEntry.commitmentGroupId ? (
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="subtle"
+                            onClick={() =>
+                              setCommitmentGroupModal({
+                                isOpen: true,
+                                groupId: normalizedEntry.commitmentGroupId,
+                                initialEntries: groupSegments,
+                              })
+                            }
+                            className="min-h-11 sm:min-h-0"
+                          >
+                            Edit group
+                          </Button>
+                          <IconButton
+                            label={`Delete commitment group ${entry.title}`}
+                            size="sm"
+                            variant="ghost-danger"
+                            icon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
+                            onClick={() => handleDeleteCommitmentGroup(normalizedEntry.commitmentGroupId!)}
+                            className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
+                          />
+                        </div>
+                      ) : (
+                        <div className="flex shrink-0 items-center gap-1">
+                          <IconButton
+                            label={`Edit ${entry.title} for this date only`}
+                            size="sm"
+                            icon={<Edit2 aria-hidden="true" className="h-4 w-4" />}
+                            onClick={() => handleStartEdit(entry)}
+                            className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
+                          />
+                          <IconButton
+                            label={`Delete ${entry.title} from this date only`}
+                            size="sm"
+                            variant="ghost-danger"
+                            icon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
+                            onClick={() => handleDeleteEntry(entry.id)}
+                            className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
+                          />
+                        </div>
+                      )
+                    )}
+                    </div>
+
+                    {isPersonal && (
+                      <ScheduleStatusControls
+                        compact
+                        scheduleType={normalizedEntry.scheduleType}
+                        status={normalizedEntry.status}
+                        busy={statusUpdatingId === entry.id}
+                        onChangeStatus={nextStatus => handleUpdateStatus(normalizedEntry, nextStatus)}
+                      />
                     )}
                   </li>
                 );
@@ -706,24 +829,47 @@ export const DateScheduleModal: React.FC<Props> = ({
 
             <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {availableSlots.freeSlots.map((slot, idx) => (
-                <li key={idx} className="flex items-center justify-between gap-2 rounded-card border border-line bg-surface-sunken/60 p-2.5">
+                <li key={idx} className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-surface-sunken/60 p-2.5">
                   <div className="text-sm">
                     <span className="font-semibold tabular-nums text-ink-soft">
                       {formatTimeOfDay(slot.startTime, timeFormat)} – {formatTimeOfDay(slot.endTime, timeFormat)}
                     </span>
                     <span className="ml-2 text-xs tabular-nums text-ink-muted">({slot.durationMinutes}m)</span>
                   </div>
-                  {onPlanTask && (
-                    <Button variant="subtle" size="sm" onClick={() => onPlanTask(date, slot.startTime)}>
-                      Plan task
-                    </Button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {onPlanTask && (
+                      <Button variant="subtle" size="sm" className="min-h-11 sm:min-h-0" onClick={() => onPlanTask(date, slot.startTime)}>
+                        Plan task
+                      </Button>
+                    )}
+                    {onScheduleLearning && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="min-h-11 sm:min-h-0"
+                        onClick={() => onScheduleLearning(date, slot.startTime, slot.endTime)}
+                      >
+                        Schedule learning
+                      </Button>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>
           </section>
         )}
       </div>
+
+      <CommitmentGroupModal
+        isOpen={commitmentGroupModal.isOpen}
+        onClose={() => setCommitmentGroupModal({ isOpen: false })}
+        month={month}
+        date={date}
+        categories={categories}
+        groupId={commitmentGroupModal.groupId}
+        initialEntries={commitmentGroupModal.initialEntries}
+        onSaved={onUpdated}
+      />
     </Dialog>
   );
 };

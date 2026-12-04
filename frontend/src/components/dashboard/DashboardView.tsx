@@ -25,9 +25,11 @@ import { api } from '../../api.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { formatTimeOfDay, formatTimeRange } from '../../lib/userPreferences.js';
-import type { DashboardData, Task } from '../../types.js';
+import { canUpdateActivityStatus, normalizeTimetableEntry } from '../../lib/dailySchedule.js';
+import type { DashboardData, PersonalActivityStatus, Task, TimetableEntry } from '../../types.js';
 import { MonthRolloverModal } from '../modals/MonthRolloverModal.js';
 import { HolidayPromptModal } from '../modals/HolidayPromptModal.js';
+import { ScheduleStatusControls, ScheduleTypeBadge } from '../timetable/ScheduleStatusControls.js';
 import {
   Badge,
   Button,
@@ -221,6 +223,7 @@ export const DashboardView: React.FC = () => {
 
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
 
   // Modals for prompt transitions
   const [showRolloverModal, setShowRolloverModal] = useState(false);
@@ -229,7 +232,10 @@ export const DashboardView: React.FC = () => {
   const loadDashboard = useCallback(async () => {
     try {
       const res = await api.getDashboard();
-      setData(res);
+      setData({
+        ...res,
+        todaySchedule: (res.todaySchedule || []).map(normalizeTimetableEntry),
+      });
       if (res.monthRolloverPromptNeeded) {
         setShowRolloverModal(true);
       }
@@ -283,6 +289,50 @@ export const DashboardView: React.FC = () => {
       categoryId: task.categoryId,
       plannedMinutes: task.estimatedTimeMinutes || 30,
     });
+  };
+
+  const handleUpdateTodayScheduleStatus = async (
+    item: TimetableEntry,
+    nextStatus: PersonalActivityStatus
+  ) => {
+    if (!data || !canUpdateActivityStatus(item.scheduleType)) {
+      return;
+    }
+    setStatusUpdatingId(item.id);
+    try {
+      if (item.isHolidayEntry || data.isHolidayToday) {
+        const updated = await api.updateHolidayEntryStatus(item.id, data.currentDate, nextStatus);
+        setData(prev =>
+          prev
+            ? {
+                ...prev,
+                todaySchedule: prev.todaySchedule.map(e =>
+                  e.id === item.id ? { ...e, status: updated.status } : e
+                ),
+              }
+            : prev
+        );
+      } else {
+        const updated = normalizeTimetableEntry(
+          await api.updateTimetableEntryStatus(item.id, nextStatus)
+        );
+        setData(prev =>
+          prev
+            ? {
+                ...prev,
+                todaySchedule: prev.todaySchedule.map(e =>
+                  e.id === item.id ? { ...e, status: updated.status } : e
+                ),
+              }
+            : prev
+        );
+      }
+      window.dispatchEvent(new CustomEvent('timeflow_timetable_updated'));
+    } catch (e: any) {
+      showToast(e.message || 'Failed to update activity status', 'error');
+    } finally {
+      setStatusUpdatingId(null);
+    }
   };
 
   // Compute hourly intervals for productivity chart from real todaySchedule & todayRecords
@@ -570,7 +620,7 @@ export const DashboardView: React.FC = () => {
             </button>
           </div>
 
-          <div className="mt-3 max-h-52 overflow-y-auto">
+          <div className="mt-3 max-h-64 overflow-y-auto">
             {data.todaySchedule.length === 0 ? (
               <EmptyState
                 icon={<Calendar />}
@@ -585,47 +635,65 @@ export const DashboardView: React.FC = () => {
               />
             ) : (
               <ul className="divide-y divide-line/60">
-                {data.todaySchedule.map((item, index) => {
+                {data.todaySchedule.map((rawItem, index) => {
+                  const item = normalizeTimetableEntry(rawItem);
+                  const isPersonal = canUpdateActivityStatus(item.scheduleType);
                   const dotColors = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899'];
                   const dotColor = item.category?.color || dotColors[index % dotColors.length];
 
                   return (
-                    <li key={item.id} className="flex items-center justify-between py-2 text-sm">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span className="w-16 shrink-0 font-mono text-xs font-medium tabular-nums text-ink-muted">
-                          {formatTimeOfDay(item.startTime, timeFormat)}
-                        </span>
-                        <span
-                          aria-hidden="true"
-                          className="h-2 w-2 shrink-0 rounded-full"
-                          style={{ backgroundColor: dotColor }}
-                        />
-                        <span className="truncate font-medium text-ink">{item.title}</span>
-                      </div>
+                    <li key={item.id} className="space-y-1.5 py-2 text-sm">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="w-16 shrink-0 font-mono text-xs font-medium tabular-nums text-ink-muted">
+                            {formatTimeOfDay(item.startTime, timeFormat)}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: dotColor }}
+                          />
+                          <span className="truncate font-medium text-ink">{item.title}</span>
+                          <ScheduleTypeBadge scheduleType={item.scheduleType} />
+                        </div>
 
-                      <div className="flex items-center gap-2">
-                        <span className="shrink-0 text-xs font-medium text-ink-muted">
-                          {formatBlockDuration(item.startTime, item.endTime)}
-                        </span>
-                        <IconButton
-                          label={`Start timer for ${item.title}`}
-                          size="sm"
-                          disabled={timerBusy}
-                          icon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
-                          onClick={() =>
-                            startTimer({
-                              title: item.title,
-                              timetableEntryId: item.isHolidayEntry || data.isHolidayToday ? undefined : item.id,
-                              taskId: item.taskId,
-                              learningAreaId: item.learningAreaId,
-                              roadmapTopicId: item.roadmapTopicId,
-                              categoryId: item.categoryId,
-                              plannedMinutes: 45,
-                            })
-                          }
-                          className="min-h-11 min-w-11 opacity-100 sm:min-h-0 sm:min-w-0 sm:opacity-70 sm:hover:opacity-100"
-                        />
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="shrink-0 text-xs font-medium text-ink-muted">
+                            {formatBlockDuration(item.startTime, item.endTime)}
+                          </span>
+                          {isPersonal && (
+                            <IconButton
+                              label={`Start timer for ${item.title}`}
+                              size="sm"
+                              disabled={timerBusy}
+                              icon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
+                              onClick={() =>
+                                startTimer({
+                                  title: item.title,
+                                  timetableEntryId: item.isHolidayEntry || data.isHolidayToday ? undefined : item.id,
+                                  taskId: item.taskId,
+                                  learningAreaId: item.learningAreaId,
+                                  roadmapTopicId: item.roadmapTopicId,
+                                  categoryId: item.categoryId,
+                                  plannedMinutes: 45,
+                                })
+                              }
+                              className="min-h-11 min-w-11 opacity-100 sm:min-h-0 sm:min-w-0 sm:opacity-70 sm:hover:opacity-100"
+                            />
+                          )}
+                        </div>
                       </div>
+                      {isPersonal && (
+                        <div className="pl-0 sm:pl-[4.625rem]">
+                          <ScheduleStatusControls
+                            compact
+                            scheduleType={item.scheduleType}
+                            status={item.status}
+                            busy={statusUpdatingId === item.id}
+                            onChangeStatus={nextStatus => handleUpdateTodayScheduleStatus(item, nextStatus)}
+                          />
+                        </div>
+                      )}
                     </li>
                   );
                 })}

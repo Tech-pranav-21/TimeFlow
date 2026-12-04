@@ -1,6 +1,8 @@
 export type Priority = 'low' | 'medium' | 'high' | 'urgent';
 export type TaskStatus = 'pending' | 'in_progress' | 'completed';
 export type DayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6; // 0 = Sunday, 1 = Monday, ... 6 = Saturday
+export type ScheduleType = 'personal' | 'fixed' | 'break';
+export type PersonalActivityStatus = 'pending' | 'done' | 'delayed' | 'not_done';
 
 export interface User {
   id: string;
@@ -73,6 +75,29 @@ export interface TimetablePatternItem {
   endTime: string;   // "17:00"
   categoryId?: string; // absent from the API response when the item has no category (e.g. its category was deleted)
   description?: string;
+  scheduleType?: ScheduleType;
+  commitmentGroupId?: string;
+}
+
+export interface WeekdayPatternItemInput {
+  id?: string;
+  title: string;
+  startTime: string; // "09:00"
+  endTime: string;   // "17:00"
+  categoryId?: string;
+  description?: string;
+  scheduleType?: ScheduleType;
+  commitmentGroupId?: string;
+}
+
+export interface WeekdayPatternBatchDay {
+  dayOfWeek: DayOfWeek;
+  patternItems: WeekdayPatternItemInput[];
+}
+
+export interface WeekdayPatternBatchRequest {
+  month: string; // "YYYY-MM"
+  patterns: WeekdayPatternBatchDay[];
 }
 
 export interface TimetableEntry {
@@ -86,6 +111,10 @@ export interface TimetableEntry {
   description?: string;
   isOverride?: boolean;
   isHolidayEntry?: boolean;
+  scheduleType?: ScheduleType;
+  status?: PersonalActivityStatus;
+  patternItemId?: string;
+  commitmentGroupId?: string;
   taskId?: string;
   learningAreaId?: string;
   learningAreaTitle?: string;
@@ -135,8 +164,55 @@ export interface HolidaySchedule {
     endTime: string;
     categoryId?: string; // absent from the API response when the entry has no category (e.g. its category was deleted)
     description?: string;
+    scheduleType?: ScheduleType;
+    commitmentGroupId?: string;
   }[];
   updatedAt: string;
+}
+
+export interface HolidayEntryStatus {
+  id: string;
+  holidayEntryId: string;
+  date: string; // "YYYY-MM-DD"
+  status: PersonalActivityStatus;
+  updatedAt: string;
+}
+
+export interface UpdateHolidayEntryStatusResponse {
+  holidayEntryId: string;
+  date: string; // "YYYY-MM-DD"
+  status: PersonalActivityStatus;
+  updatedAt: string;
+}
+
+export interface CommitmentGroupSegment {
+  title: string;
+  startTime: string; // "HH:mm"
+  endTime: string;   // "HH:mm"
+  categoryId?: string;
+  description?: string;
+}
+
+export interface CreateCommitmentGroupRequest {
+  month: string; // "YYYY-MM"
+  date: string;  // "YYYY-MM-DD"
+  segments: CommitmentGroupSegment[];
+}
+
+export interface UpdateCommitmentGroupRequest {
+  month: string; // "YYYY-MM"
+  date: string;  // "YYYY-MM-DD"
+  segments: CommitmentGroupSegment[];
+}
+
+export interface CommitmentGroupResponse {
+  commitmentGroupId: string;
+  entries: TimetableEntry[];
+}
+
+export interface DeleteCommitmentGroupResponse {
+  success: boolean;
+  deletedCount: number;
 }
 
 export interface HolidayOverride {
@@ -376,6 +452,8 @@ export interface DashboardData {
     timetableEntryId?: string;
     learningAreaId?: string;
     roadmapTopicId?: string;
+    scheduleType?: ScheduleType;
+    status?: PersonalActivityStatus;
     remainingMinutes?: number;
   } | null;
   todaySchedule: (TimetableEntry & { category?: Category })[];
@@ -612,5 +690,36 @@ export interface FeedbackStats {
   inProgress: number;
   resolved: number;
   rejected: number;
+}
+
+export interface DataExportHolidayEntryStatus {
+  id: string;
+  holidayEntryId: string;
+  holidayDate: string; // "YYYY-MM-DD"
+  status: PersonalActivityStatus;
+  updatedAt: string;
+}
+
+export interface DataExportPayload {
+  exportedAt: string;
+  user: User;
+  categories: Category[];
+  tasks: Task[];
+  timeRecords: TimeRecord[];
+  timetableMonths: Array<{
+    id: string;
+    month: string;
+    type: 'normal' | 'holiday';
+    initialSetupCompleted?: boolean;
+    weekdayPatterns?: Record<string, WeekdayPatternItemInput[]>;
+    entries: TimetableEntry[];
+    updatedAt: string;
+  }>;
+  holidaySchedule?: HolidaySchedule | null;
+  holidayEntryStatuses?: DataExportHolidayEntryStatus[];
+  holidayOverrides: HolidayOverride[];
+  roadmaps: Roadmap[];
+  monthlyRoadmapSelections?: Array<{ month: string; roadmapId: string }>;
+  learningAreas: LearningArea[];
 }
 

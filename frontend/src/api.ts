@@ -6,8 +6,18 @@ import type {
   Timetable,
   TimetableEntry,
   TimetablePatternItem,
+  WeekdayPatternItemInput,
+  WeekdayPatternBatchRequest,
+  ScheduleType,
+  PersonalActivityStatus,
   HolidaySchedule,
   HolidayOverride,
+  HolidayEntryStatus,
+  UpdateHolidayEntryStatusResponse,
+  CreateCommitmentGroupRequest,
+  UpdateCommitmentGroupRequest,
+  CommitmentGroupResponse,
+  DeleteCommitmentGroupResponse,
   Task,
   TimeRecord,
   ActiveTimer,
@@ -405,10 +415,55 @@ export const api = {
     );
   },
 
+  async updateTimetableEntryStatus(
+    entryId: string,
+    status: PersonalActivityStatus
+  ): Promise<TimetableEntry> {
+    return fetchApi<TimetableEntry>(`/timetable/entry/${encodeURIComponent(entryId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+  },
+
+  async createCommitmentGroup(
+    request: CreateCommitmentGroupRequest
+  ): Promise<CommitmentGroupResponse> {
+    return fetchApi<CommitmentGroupResponse>('/timetable/commitment-group', {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async updateCommitmentGroup(
+    groupId: string,
+    request: UpdateCommitmentGroupRequest
+  ): Promise<CommitmentGroupResponse> {
+    return fetchApi<CommitmentGroupResponse>(
+      `/timetable/commitment-group/${encodeURIComponent(groupId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(request),
+      }
+    );
+  },
+
+  async deleteCommitmentGroup(
+    groupId: string,
+    month: string,
+    date?: string
+  ): Promise<DeleteCommitmentGroupResponse> {
+    const q = new URLSearchParams({ month });
+    if (date) q.set('date', date);
+    return fetchApi<DeleteCommitmentGroupResponse>(
+      `/timetable/commitment-group/${encodeURIComponent(groupId)}?${q.toString()}`,
+      { method: 'DELETE' }
+    );
+  },
+
   async updateWeekdayPattern(
     month: string,
     dayOfWeek: number,
-    patternItems: Array<{ title: string; startTime: string; endTime: string; categoryId?: string; description?: string }>
+    patternItems: WeekdayPatternItemInput[]
   ): Promise<Timetable> {
     return fetchApi<Timetable>('/timetable/weekday-pattern', {
       method: 'POST',
@@ -416,10 +471,28 @@ export const api = {
     });
   },
 
+  async updateWeekdayPatternsBatch(
+    request: WeekdayPatternBatchRequest
+  ): Promise<Timetable> {
+    return fetchApi<Timetable>('/timetable/weekday-patterns/batch', {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
   async setDateOverride(
     month: string,
     date: string,
-    entries: Array<{ title: string; startTime: string; endTime: string; categoryId?: string; description?: string }>
+    entries: Array<{
+      title: string;
+      startTime: string;
+      endTime: string;
+      categoryId?: string;
+      description?: string;
+      scheduleType?: ScheduleType;
+      status?: PersonalActivityStatus;
+      commitmentGroupId?: string;
+    }>
   ): Promise<Timetable> {
     return fetchApi<Timetable>('/timetable/date-override', {
       method: 'POST',
@@ -465,6 +538,26 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ date, useHolidaySchedule }),
     });
+  },
+
+  async getHolidayStatuses(month: string): Promise<HolidayEntryStatus[]> {
+    return fetchApi<HolidayEntryStatus[]>(
+      `/timetable/holiday-statuses?month=${encodeURIComponent(month)}`
+    );
+  },
+
+  async updateHolidayEntryStatus(
+    entryId: string,
+    date: string,
+    status: PersonalActivityStatus
+  ): Promise<UpdateHolidayEntryStatusResponse> {
+    return fetchApi<UpdateHolidayEntryStatusResponse>(
+      `/timetable/holiday-entry/${encodeURIComponent(entryId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ date, status }),
+      }
+    );
   },
 
   // Tasks

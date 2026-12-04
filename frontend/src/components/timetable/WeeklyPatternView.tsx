@@ -4,7 +4,9 @@ import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appTodayStr } from '../../lib/appDate.js';
 import { formatTimeOfDay } from '../../lib/userPreferences.js';
-import type { Timetable, Category, DayOfWeek, TimetablePatternItem } from '../../types.js';
+import { normalizeScheduleType, toWeekdayPatternItemInput } from '../../lib/dailySchedule.js';
+import type { Timetable, Category, DayOfWeek, ScheduleType, TimetablePatternItem } from '../../types.js';
+import { ScheduleTypeBadge } from './ScheduleStatusControls.js';
 import { Badge, Button, CategoryChip, Card, EmptyState, Field, IconButton, Input, Select, cn, useConfirm } from '../ui/index.js';
 
 interface Props {
@@ -42,6 +44,7 @@ export const WeeklyPatternView: React.FC<Props> = ({
   const [endTime, setEndTime] = useState('08:00');
   const [categoryId, setCategoryId] = useState(categories[0]?.id || '');
   const [description, setDescription] = useState('');
+  const [scheduleType, setScheduleType] = useState<ScheduleType>('personal');
 
   // Edit item state
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -50,6 +53,7 @@ export const WeeklyPatternView: React.FC<Props> = ({
   const [editEndTime, setEditEndTime] = useState('');
   const [editCategoryId, setEditCategoryId] = useState('');
   const [editDescription, setEditDescription] = useState('');
+  const [editScheduleType, setEditScheduleType] = useState<ScheduleType>('personal');
 
   const catMap = useMemo(() => new Map(categories.map(c => [c.id, c])), [categories]);
 
@@ -92,13 +96,15 @@ export const WeeklyPatternView: React.FC<Props> = ({
       if (!seen.has(key)) {
         seen.add(key);
         items.push({
-          id: e.id,
+          id: e.patternItemId || e.id,
           dayOfWeek: selectedDow,
           title: e.title,
           startTime: e.startTime,
           endTime: e.endTime,
           categoryId: e.categoryId,
           description: e.description,
+          scheduleType: normalizeScheduleType(e.scheduleType),
+          commitmentGroupId: e.commitmentGroupId,
         });
       }
     }
@@ -132,15 +138,18 @@ export const WeeklyPatternView: React.FC<Props> = ({
 
     setLoading(true);
     try {
-      const newItem = {
+      const newItem = toWeekdayPatternItemInput({
         title: title.trim(),
         startTime,
         endTime,
         categoryId: categoryId || (categories[0]?.id || ''),
         description: description.trim() || undefined,
-      };
+        scheduleType,
+      });
 
-      const updatedList = [...currentPatternItems, newItem].sort((a, b) => a.startTime.localeCompare(b.startTime));
+      const updatedList = [...currentPatternItems.map(toWeekdayPatternItemInput), newItem].sort((a, b) =>
+        a.startTime.localeCompare(b.startTime)
+      );
 
       await api.updateWeekdayPattern(month, selectedDow, updatedList);
 
@@ -178,7 +187,9 @@ export const WeeklyPatternView: React.FC<Props> = ({
 
     setLoading(true);
     try {
-      const updatedList = currentPatternItems.filter((_, i) => i !== idx);
+      const updatedList = currentPatternItems
+        .filter((_, i) => i !== idx)
+        .map(toWeekdayPatternItemInput);
       await api.updateWeekdayPattern(month, selectedDow, updatedList);
       showToast(`Removed "${item.title}" from all non-overridden ${activeWeekdayObj.name}s`, 'success');
       window.dispatchEvent(new CustomEvent('timeflow_timetable_updated'));
@@ -200,6 +211,7 @@ export const WeeklyPatternView: React.FC<Props> = ({
     setEditEndTime(item.endTime);
     setEditCategoryId(item.categoryId || '');
     setEditDescription(item.description || '');
+    setEditScheduleType(normalizeScheduleType(item.scheduleType));
   };
 
   // Save edit
@@ -226,15 +238,18 @@ export const WeeklyPatternView: React.FC<Props> = ({
     try {
       const updatedList = currentPatternItems.map((item, idx) => {
         if (idx === editingIndex) {
-          return {
+          return toWeekdayPatternItemInput({
+            id: item.id,
             title: editTitle.trim(),
             startTime: editStartTime,
             endTime: editEndTime,
             categoryId: editCategoryId,
             description: editDescription.trim() || undefined,
-          };
+            scheduleType: editScheduleType,
+            commitmentGroupId: item.commitmentGroupId,
+          });
         }
-        return item;
+        return toWeekdayPatternItemInput(item);
       });
 
       await api.updateWeekdayPattern(month, selectedDow, updatedList);
@@ -334,6 +349,13 @@ export const WeeklyPatternView: React.FC<Props> = ({
             <Field label="Activity title" required>
               <Input placeholder="e.g. DSA, Java, College, Project" value={title} onChange={e => setTitle(e.target.value)} />
             </Field>
+            <Field label="Schedule type" required>
+              <Select value={scheduleType} onChange={e => setScheduleType(e.target.value as ScheduleType)}>
+                <option value="personal">Personal activity (with status)</option>
+                <option value="fixed">Fixed commitment (no status)</option>
+                <option value="break">Break (rest / meal)</option>
+              </Select>
+            </Field>
             <Field label="Category">
               <Select value={categoryId} onChange={e => setCategoryId(e.target.value)}>
                 {categories.map(c => (
@@ -343,12 +365,14 @@ export const WeeklyPatternView: React.FC<Props> = ({
                 ))}
               </Select>
             </Field>
-            <Field label="Start time" required>
-              <Input type="time" value={startTime} onChange={e => setStartTime(e.target.value)} />
-            </Field>
-            <Field label="End time" required>
-              <Input type="time" value={endTime} onChange={e => setEndTime(e.target.value)} />
-            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Start time" required>
+                <Input type="time" value={startTime} onChange={e => setStartTime(e.target.value)} />
+              </Field>
+              <Field label="End time" required>
+                <Input type="time" value={endTime} onChange={e => setEndTime(e.target.value)} />
+              </Field>
+            </div>
           </div>
 
           <Field label="Description" optional>
@@ -390,6 +414,13 @@ export const WeeklyPatternView: React.FC<Props> = ({
                       <Field label="Title" required>
                         <Input size="sm" value={editTitle} onChange={e => setEditTitle(e.target.value)} placeholder="Title" />
                       </Field>
+                      <Field label="Schedule type" required>
+                        <Select size="sm" value={editScheduleType} onChange={e => setEditScheduleType(e.target.value as ScheduleType)}>
+                          <option value="personal">Personal activity</option>
+                          <option value="fixed">Fixed commitment</option>
+                          <option value="break">Break</option>
+                        </Select>
+                      </Field>
                       <Field label="Category">
                         <Select size="sm" value={editCategoryId} onChange={e => setEditCategoryId(e.target.value)}>
                           {categories.map(c => (
@@ -407,7 +438,7 @@ export const WeeklyPatternView: React.FC<Props> = ({
                           <Input size="sm" type="time" value={editEndTime} onChange={e => setEditEndTime(e.target.value)} />
                         </Field>
                       </div>
-                      <Field label="Description" optional>
+                      <Field label="Description" optional className="sm:col-span-2">
                         <Input size="sm" value={editDescription} onChange={e => setEditDescription(e.target.value)} placeholder="Description" />
                       </Field>
                     </div>
@@ -432,6 +463,7 @@ export const WeeklyPatternView: React.FC<Props> = ({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <p className="break-words text-sm font-semibold text-ink">{item.title}</p>
+                        <ScheduleTypeBadge scheduleType={item.scheduleType} />
                         {cat && <CategoryChip name={cat.name} color={cat.color} />}
                       </div>
                       {item.description && <p className="mt-0.5 break-words text-xs text-ink-muted">{item.description}</p>}
@@ -444,6 +476,7 @@ export const WeeklyPatternView: React.FC<Props> = ({
                       size="sm"
                       icon={<Edit2 aria-hidden="true" className="h-4 w-4" />}
                       onClick={() => handleStartEdit(idx)}
+                      className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
                     />
                     <IconButton
                       label={`Delete ${item.title}`}
@@ -451,6 +484,7 @@ export const WeeklyPatternView: React.FC<Props> = ({
                       variant="ghost-danger"
                       icon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
                       onClick={() => handleDeletePatternItem(idx)}
+                      className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
                     />
                   </div>
                 </li>

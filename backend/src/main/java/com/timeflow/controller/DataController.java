@@ -1,5 +1,5 @@
 package com.timeflow.controller;
-import com.timeflow.entity.*; import com.timeflow.repository.*; import jakarta.transaction.Transactional; import org.springframework.security.core.annotation.AuthenticationPrincipal; import org.springframework.web.bind.annotation.*; import java.time.Instant; import java.util.*;
+import com.timeflow.entity.*; import com.timeflow.repository.*; import jakarta.transaction.Transactional; import org.springframework.beans.factory.annotation.Autowired; import org.springframework.security.core.annotation.AuthenticationPrincipal; import org.springframework.web.bind.annotation.*; import java.time.Instant; import java.util.*;
 
 @RestController @RequestMapping("/api/data") @Transactional
 public class DataController extends ApiSupport {
@@ -11,18 +11,27 @@ public class DataController extends ApiSupport {
     final CategoryRepository categories;
     final TimetableMonthRepository timetableMonths;
     final HolidayScheduleRepository holidaySchedules;
+    final HolidayEntryStatusRepository holidayEntryStatuses;
     final HolidayOverrideRepository holidayOverrides;
     final MonthlyRoadmapSelectionRepository monthlyRoadmapSelections;
     final ActiveTimerRepository activeTimers;
     final ProfileController profileController;
 
+    @Autowired
+    public DataController(UserRepository u, TaskRepository t, TimeRecordRepository r, RoadmapRepository rm,
+            LearningAreaRepository l, CategoryRepository c, TimetableMonthRepository tm,
+            HolidayScheduleRepository hs, HolidayEntryStatusRepository hes, HolidayOverrideRepository ho,
+            MonthlyRoadmapSelectionRepository mrs, ActiveTimerRepository at, ProfileController pc) {
+        users = u; tasks = t; records = r; roadmaps = rm; learning = l; categories = c;
+        timetableMonths = tm; holidaySchedules = hs; holidayEntryStatuses = hes; holidayOverrides = ho;
+        monthlyRoadmapSelections = mrs; activeTimers = at; profileController = pc;
+    }
+
     public DataController(UserRepository u, TaskRepository t, TimeRecordRepository r, RoadmapRepository rm,
             LearningAreaRepository l, CategoryRepository c, TimetableMonthRepository tm,
             HolidayScheduleRepository hs, HolidayOverrideRepository ho,
             MonthlyRoadmapSelectionRepository mrs, ActiveTimerRepository at, ProfileController pc) {
-        users = u; tasks = t; records = r; roadmaps = rm; learning = l; categories = c;
-        timetableMonths = tm; holidaySchedules = hs; holidayOverrides = ho;
-        monthlyRoadmapSelections = mrs; activeTimers = at; profileController = pc;
+        this(u, t, r, rm, l, c, tm, hs, null, ho, mrs, at, pc);
     }
 
     // Full, user-scoped export of every persisted TimeFlow entity. Never includes
@@ -68,7 +77,9 @@ public class DataController extends ApiSupport {
                                                 .map(it -> m("id", id(it.id), "title", it.title,
                                                         "startTime", it.startTime, "endTime", it.endTime,
                                                         "categoryId", it.category == null ? null : id(it.category.id),
-                                                        "description", it.description))
+                                                        "description", it.description,
+                                                        "scheduleType", it.scheduleType,
+                                                        "commitmentGroupId", id(it.commitmentGroupId)))
                                                 .toList()))
                                 .toList(),
                         "entries", tmn.entries.stream()
@@ -76,6 +87,9 @@ public class DataController extends ApiSupport {
                                         "title", e.title, "startTime", e.startTime, "endTime", e.endTime,
                                         "categoryId", e.category == null ? null : id(e.category.id),
                                         "description", e.description, "isOverride", e.isOverride,
+                                        "scheduleType", e.scheduleType, "status", e.status,
+                                        "patternItemId", id(e.patternItemId),
+                                        "commitmentGroupId", id(e.commitmentGroupId),
                                         "taskId", id(e.taskId), "learningAreaId", id(e.learningAreaId),
                                         "roadmapTopicId", id(e.roadmapTopicId)))
                                 .toList()))
@@ -87,9 +101,20 @@ public class DataController extends ApiSupport {
                                 .map(e -> m("id", id(e.id), "title", e.title,
                                         "startTime", e.startTime, "endTime", e.endTime,
                                         "categoryId", e.category == null ? null : id(e.category.id),
-                                        "description", e.description))
+                                        "description", e.description,
+                                        "scheduleType", e.scheduleType,
+                                        "commitmentGroupId", id(e.commitmentGroupId)))
                                 .toList()))
                 .orElse(null);
+
+        List<Map<String, Object>> holidayEntryStatusesOut = holidayEntryStatuses == null ? List.of()
+                : holidayEntryStatuses.findByUserId(user.id).stream()
+                        .map(s -> m("id", id(s.id),
+                                "holidayEntryId", id(s.holidayEntry.id),
+                                "holidayDate", s.date.toString(),
+                                "status", s.status,
+                                "updatedAt", iso(s.updatedAt)))
+                        .toList();
 
         List<Map<String, Object>> holidayOverridesOut = holidayOverrides.findByUserId(user.id).stream()
                 .map(o -> m("id", id(o.id), "date", o.date.toString(),
@@ -136,6 +161,7 @@ public class DataController extends ApiSupport {
                 "timeRecords", timeRecordsOut,
                 "timetableMonths", timetableMonthsOut,
                 "holidaySchedule", holidayScheduleOut,
+                "holidayEntryStatuses", holidayEntryStatusesOut,
                 "holidayOverrides", holidayOverridesOut,
                 "roadmaps", roadmapsOut,
                 "monthlyRoadmapSelections", monthlyRoadmapSelectionsOut,

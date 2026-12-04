@@ -197,6 +197,9 @@ const MainLayout: React.FC = () => {
           clearActivityModalDraft();
         }}
         initialDate={activityModalDraft?.initialDate}
+        initialStartTime={activityModalDraft?.initialStartTime}
+        initialEndTime={activityModalDraft?.initialEndTime}
+        initialScheduleType={activityModalDraft?.initialScheduleType}
         initialTitle={activityModalDraft?.title}
         initialCategoryId={activityModalDraft?.categoryId}
         initialLearningAreaId={activityModalDraft?.learningAreaId}

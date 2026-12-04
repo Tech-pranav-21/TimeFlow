@@ -4,6 +4,7 @@ import com.timeflow.entity.*;
 import com.timeflow.insights.AnalyticsCalculator;
 import com.timeflow.insights.AnalyticsCalculator.DayActual;
 import com.timeflow.repository.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,9 +24,34 @@ public class InsightsController extends ApiSupport {
     final CategoryRepository categories;
     final RoadmapRepository roadmaps;
     final HolidayScheduleRepository holidays;
+    final HolidayEntryStatusRepository holidayEntryStatuses;
     final HolidayOverrideRepository holidayOverrides;
     final DesignatedHolidayDateRepository designatedHolidayDates;
     final ZoneId zone;
+
+    @Autowired
+    public InsightsController(
+            TaskRepository t,
+            TimeRecordRepository r,
+            TimetableMonthRepository m,
+            CategoryRepository c,
+            RoadmapRepository rm,
+            HolidayScheduleRepository h,
+            HolidayEntryStatusRepository holidayEntryStatuses,
+            HolidayOverrideRepository ho,
+            DesignatedHolidayDateRepository dhd,
+            @Value("${app.timezone}") String timezone) {
+        this.tasks = t;
+        this.records = r;
+        this.months = m;
+        this.categories = c;
+        this.roadmaps = rm;
+        this.holidays = h;
+        this.holidayEntryStatuses = holidayEntryStatuses;
+        this.holidayOverrides = ho;
+        this.designatedHolidayDates = dhd;
+        this.zone = ZoneId.of(timezone);
+    }
 
     public InsightsController(
             TaskRepository t,
@@ -36,16 +62,8 @@ public class InsightsController extends ApiSupport {
             HolidayScheduleRepository h,
             HolidayOverrideRepository ho,
             DesignatedHolidayDateRepository dhd,
-            @Value("${app.timezone}") String timezone) {
-        this.tasks = t;
-        this.records = r;
-        this.months = m;
-        this.categories = c;
-        this.roadmaps = rm;
-        this.holidays = h;
-        this.holidayOverrides = ho;
-        this.designatedHolidayDates = dhd;
-        this.zone = ZoneId.of(timezone);
+            String timezone) {
+        this(t, r, m, c, rm, h, null, ho, dhd, timezone);
     }
 
     @GetMapping("/api/dashboard")
@@ -348,6 +366,12 @@ public class InsightsController extends ApiSupport {
         if (ho.isPresent() && ho.get().useHolidaySchedule) {
             HolidaySchedule hs = holidays.findByUserId(u.id).orElse(null);
             if (hs != null && !hs.entries.isEmpty()) {
+                Map<UUID, String> statusMap = new HashMap<>();
+                if (holidayEntryStatuses != null) {
+                    for (HolidayEntryStatus s : holidayEntryStatuses.findByUserIdAndDate(u.id, d)) {
+                        statusMap.put(s.holidayEntry.id, s.status);
+                    }
+                }
                 return hs.entries.stream().map(e -> m(
                         "id", id(e.id),
                         "dayOfWeek", d.getDayOfWeek().getValue() % 7,
@@ -364,7 +388,10 @@ public class InsightsController extends ApiSupport {
                         ),
                         "description", e.description,
                         "isOverride", true,
-                        "isHolidayEntry", true
+                        "isHolidayEntry", true,
+                        "scheduleType", e.scheduleType,
+                        "status", statusMap.getOrDefault(e.id, "pending"),
+                        "commitmentGroupId", id(e.commitmentGroupId)
                 )).toList();
             }
         }
@@ -415,6 +442,9 @@ public class InsightsController extends ApiSupport {
                 "description", e.description,
                 "isOverride", e.isOverride,
                 "isHolidayEntry", false,
+                "scheduleType", e.scheduleType,
+                "status", e.status,
+                "commitmentGroupId", id(e.commitmentGroupId),
                 "taskId", id(e.taskId),
                 "learningAreaId", id(e.learningAreaId),
                 "roadmapTopicId", id(e.roadmapTopicId)

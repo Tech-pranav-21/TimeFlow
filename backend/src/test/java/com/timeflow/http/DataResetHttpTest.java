@@ -65,6 +65,8 @@ class DataResetHttpTest {
     @MockBean
     HolidayOverrideRepository holidayOverrides;
     @MockBean
+    HolidayEntryStatusRepository holidayEntryStatuses;
+    @MockBean
     MonthlyRoadmapSelectionRepository monthlyRoadmapSelections;
     @MockBean
     ActiveTimerRepository timers;

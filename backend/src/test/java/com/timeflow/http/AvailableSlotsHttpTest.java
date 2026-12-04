@@ -63,6 +63,12 @@ class AvailableSlotsHttpTest {
     @MockBean
     RoadmapTopicRepository topics;
     @MockBean
+    TimetableEntryRepository entries;
+    @MockBean
+    HolidayScheduleEntryRepository holidayScheduleEntries;
+    @MockBean
+    HolidayEntryStatusRepository holidayEntryStatuses;
+    @MockBean
     AvailableSlotsService availableSlotsService;
 
     AppUser user;

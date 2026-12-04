@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import type { Category, UserProfile, UserSettings, ActiveTimer, TimeRecord } from '../types.js';
+import type { Category, UserProfile, UserSettings, ActiveTimer, TimeRecord, ScheduleType } from '../types.js';
 import { api } from '../api.js';
 import { useAuth } from './AuthContext.js';
 import { applyTheme, storedTheme } from '../lib/userPreferences.js';
@@ -90,6 +90,9 @@ interface TimeFlowContextType {
   setIsAddActivityOpen: (open: boolean) => void;
   activityModalDraft: {
     initialDate?: string;
+    initialStartTime?: string;
+    initialEndTime?: string;
+    initialScheduleType?: ScheduleType;
     title?: string;
     categoryId?: string;
     learningAreaId?: string;
@@ -97,6 +100,9 @@ interface TimeFlowContextType {
   } | null;
   openAddActivityModal: (draft?: {
     initialDate?: string;
+    initialStartTime?: string;
+    initialEndTime?: string;
+    initialScheduleType?: ScheduleType;
     title?: string;
     categoryId?: string;
     learningAreaId?: string;
@@ -177,6 +183,9 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
   const [isAddActivityOpen, setIsAddActivityOpen] = useState(false);
   const [activityModalDraft, setActivityModalDraft] = useState<{
     initialDate?: string;
+    initialStartTime?: string;
+    initialEndTime?: string;
+    initialScheduleType?: ScheduleType;
     title?: string;
     categoryId?: string;
     learningAreaId?: string;
@@ -241,6 +250,9 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
 
   const openAddActivityModal = useCallback((draft?: {
     initialDate?: string;
+    initialStartTime?: string;
+    initialEndTime?: string;
+    initialScheduleType?: ScheduleType;
     title?: string;
     categoryId?: string;
     learningAreaId?: string;
