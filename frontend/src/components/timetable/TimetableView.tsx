@@ -44,7 +44,7 @@ const DAY_LABELS: { value: DayOfWeek; name: string }[] = [
 ];
 
 export const TimetableView: React.FC = () => {
-  const { categories, showToast, setIsAddTaskOpen, openAddTaskModal, settings, appTimezone, timeFormat } = useTimeFlow();
+  const { categories, showToast, setIsAddTaskOpen, openAddTaskModal, navigateToItem, settings, appTimezone, timeFormat } = useTimeFlow();
   // App-timezone "today", not the browser's own clock (Issue 24) - this
   // drives the today-lock rule (isToday below) and the week/day date
   // mapping, both of which must agree with the backend's own
@@ -535,6 +535,25 @@ export const TimetableView: React.FC = () => {
                                     </div>
                                     <p className="break-words text-sm font-medium leading-snug text-ink">{entry.title}</p>
                                     {entry.description && <p className="line-clamp-2 break-words text-xs text-ink-muted">{entry.description}</p>}
+                                    {(entry.learningAreaTitle || entry.roadmapTopicTitle) && (
+                                      <div className="flex flex-wrap gap-1 pt-0.5">
+                                        {entry.learningAreaTitle && (
+                                          <button
+                                            type="button"
+                                            onClick={() => entry.learningAreaId && navigateToItem('learning', entry.learningAreaId)}
+                                            className="inline-flex items-center gap-1 rounded bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300"
+                                            title="Open learning goal"
+                                          >
+                                            {entry.learningAreaTitle}
+                                          </button>
+                                        )}
+                                        {entry.roadmapTopicTitle && (
+                                          <span className="inline-flex items-center rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800 dark:bg-purple-950/50 dark:text-purple-300">
+                                            {entry.roadmapTopicTitle}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
                                     {cat && <CategoryChip name={cat.name} color={cat.color} />}
                                   </div>
                                 );
@@ -631,6 +650,25 @@ export const TimetableView: React.FC = () => {
                                   <div className="min-w-0">
                                     <p className="break-words text-sm font-semibold text-ink">{entry.title}</p>
                                     {entry.description && <p className="mt-0.5 break-words text-xs text-ink-muted">{entry.description}</p>}
+                                    {(entry.learningAreaTitle || entry.roadmapTopicTitle) && (
+                                      <div className="mt-1 flex flex-wrap gap-1.5">
+                                        {entry.learningAreaTitle && (
+                                          <button
+                                            type="button"
+                                            onClick={() => entry.learningAreaId && navigateToItem('learning', entry.learningAreaId)}
+                                            className="inline-flex items-center gap-1 rounded-md bg-cyan-50 px-2 py-0.5 text-[11px] font-semibold text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300"
+                                            title="Open linked learning goal"
+                                          >
+                                            Learning: {entry.learningAreaTitle}
+                                          </button>
+                                        )}
+                                        {entry.roadmapTopicTitle && (
+                                          <span className="inline-flex items-center rounded-md bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-800 dark:bg-purple-950/50 dark:text-purple-300">
+                                            Topic: {entry.roadmapTopicTitle}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
 

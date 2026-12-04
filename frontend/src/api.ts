@@ -201,6 +201,7 @@ function assembleAnalytics(
     consistencyScore: number;
     dailyComparison: ProductivityAnalytics['dailyComparison'];
     categories: { name: string; color: string; minutes: number }[];
+    timeBySource?: ProductivityAnalytics['timeBySource'];
   }
 ): ProductivityAnalytics {
   const completionRate = src.totalTasks > 0 ? Math.round((src.completedTasks / src.totalTasks) * 100) : 0;
@@ -244,6 +245,7 @@ function assembleAnalytics(
       percentage: catTotal > 0 ? Math.round((c.minutes / catTotal) * 100) : 0,
       color: c.color,
     })),
+    timeBySource: src.timeBySource,
     insights,
   };
 }
@@ -506,6 +508,8 @@ export const api = {
     title: string;
     taskId?: string;
     timetableEntryId?: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
     categoryId: string;
     plannedMinutes: number;
     actualMinutes: number;
@@ -526,6 +530,8 @@ export const api = {
     actualMinutes: number;
     plannedMinutes: number;
     categoryId: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
     notes?: string;
   }): Promise<TimeRecord> {
     return this.addTimeRecord(record);
@@ -545,6 +551,8 @@ export const api = {
     title: string;
     taskId?: string;
     timetableEntryId?: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
     categoryId?: string;
     plannedMinutes: number;
   }): Promise<ActiveTimer> {
@@ -679,10 +687,13 @@ export const api = {
       userId: a.userId,
       title: a.title,
       type: a.type,
-      status: a.status === 'completed' ? 'completed' : 'in_progress',
+      categoryId: a.categoryId,
+      goal: a.goal,
+      status: a.status === 'completed' ? 'completed' : a.status === 'paused' ? 'paused' : 'in_progress',
       targetCompletionDate: a.targetCompletionDate,
       progressPercentage: a.progressPercentage,
       totalHoursSpent: a.totalHoursSpent,
+      trackedMinutes: a.trackedMinutes ?? 0,
       notes: a.description,
       createdAt: a.createdAt,
     }));
@@ -692,6 +703,8 @@ export const api = {
     const created = await this.createLearningArea({
       title: item.title,
       description: item.notes,
+      categoryId: item.categoryId,
+      goal: item.goal,
       type: item.type,
       targetCompletionDate: item.targetCompletionDate,
       totalHoursSpent: item.totalHoursSpent,
@@ -701,10 +714,13 @@ export const api = {
       userId: created.userId,
       title: created.title,
       type: created.type,
-      status: created.status === 'completed' ? 'completed' : 'in_progress',
+      categoryId: created.categoryId,
+      goal: created.goal,
+      status: created.status === 'completed' ? 'completed' : created.status === 'paused' ? 'paused' : 'in_progress',
       targetCompletionDate: created.targetCompletionDate,
       progressPercentage: created.progressPercentage,
       totalHoursSpent: created.totalHoursSpent,
+      trackedMinutes: created.trackedMinutes ?? 0,
       notes: created.description,
       createdAt: created.createdAt,
     };
@@ -714,7 +730,9 @@ export const api = {
     const updated = await this.updateLearningArea(id, {
       title: updates.title,
       description: updates.notes,
-      status: updates.status === undefined ? undefined : updates.status === 'completed' ? 'completed' : 'active',
+      categoryId: updates.categoryId,
+      goal: updates.goal,
+      status: updates.status === undefined ? undefined : updates.status === 'completed' ? 'completed' : updates.status === 'paused' ? 'paused' : 'active',
       type: updates.type,
       targetCompletionDate: updates.targetCompletionDate,
       progressPercentage: updates.progressPercentage,
@@ -725,10 +743,13 @@ export const api = {
       userId: updated.userId,
       title: updated.title,
       type: updated.type,
-      status: updated.status === 'completed' ? 'completed' : 'in_progress',
+      categoryId: updated.categoryId,
+      goal: updated.goal,
+      status: updated.status === 'completed' ? 'completed' : updated.status === 'paused' ? 'paused' : 'in_progress',
       targetCompletionDate: updated.targetCompletionDate,
       progressPercentage: updated.progressPercentage,
       totalHoursSpent: updated.totalHoursSpent,
+      trackedMinutes: updated.trackedMinutes ?? 0,
       notes: updated.description,
       createdAt: updated.createdAt,
     };
@@ -762,6 +783,7 @@ export const api = {
           isProductive: d.isProductive,
         })),
         categories: weekly.categoryDistribution,
+        timeBySource: weekly.timeBySource,
       });
     }
 
@@ -786,6 +808,7 @@ export const api = {
           color: c.color,
           minutes: c.minutes,
         })),
+        timeBySource: monthly.timeBySource,
       });
     }
 
@@ -808,6 +831,7 @@ export const api = {
         isProductive: daily.actualMinutes > 0,
       }],
       categories: daily.categoryDistribution,
+      timeBySource: daily.timeBySource,
     });
   },
 

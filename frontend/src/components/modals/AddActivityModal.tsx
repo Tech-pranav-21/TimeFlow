@@ -3,7 +3,7 @@ import { Calendar } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appTodayStr, dayOfWeekOf, monthStrOf, addDaysToDateStr } from '../../lib/appDate.js';
-import type { DayOfWeek, TimetableEntry, Timetable, TimetablePatternItem } from '../../types.js';
+import type { DayOfWeek, TimetableEntry, Timetable, TimetablePatternItem, LearningArea, Roadmap } from '../../types.js';
 import { Alert, Badge, Button, Dialog, Field, Input, Select, cn } from '../ui/index.js';
 
 interface Props {
@@ -13,6 +13,10 @@ interface Props {
   currentMonth?: string;
   initialDayOfWeek?: DayOfWeek;
   initialDate?: string;
+  initialTitle?: string;
+  initialCategoryId?: string;
+  initialLearningAreaId?: string;
+  initialRoadmapTopicId?: string;
   isFirstTimeSetup?: boolean;
   timetable?: Timetable | null;
 }
@@ -34,6 +38,10 @@ export const AddActivityModal: React.FC<Props> = ({
   currentMonth,
   initialDayOfWeek,
   initialDate,
+  initialTitle,
+  initialCategoryId,
+  initialLearningAreaId,
+  initialRoadmapTopicId,
   isFirstTimeSetup = false,
   timetable,
 }) => {
@@ -61,8 +69,12 @@ export const AddActivityModal: React.FC<Props> = ({
   const [title, setTitle] = useState('');
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('10:30');
-  const [categoryId, setCategoryId] = useState(categories[0]?.id || '');
+  const [categoryId, setCategoryId] = useState(initialCategoryId || categories[0]?.id || '');
   const [description, setDescription] = useState('');
+  const [learningAreaId, setLearningAreaId] = useState(initialLearningAreaId || '');
+  const [roadmapTopicId, setRoadmapTopicId] = useState(initialRoadmapTopicId || '');
+  const [learningAreas, setLearningAreas] = useState<LearningArea[]>([]);
+  const [roadmaps, setRoadmaps] = useState<Roadmap[]>([]);
   const [recurrence, setRecurrence] = useState<'weekly' | 'daily' | 'weekdays'>('weekly');
   const [loading, setLoading] = useState(false);
 
@@ -73,14 +85,35 @@ export const AddActivityModal: React.FC<Props> = ({
   }, [categories, categoryId]);
 
   useEffect(() => {
+    if (!isOpen) return;
     if (initialDayOfWeek !== undefined) {
       setDayOfWeek(initialDayOfWeek);
     }
     if (initialDate) {
       setTargetDate(initialDate);
       setApplyScope('single');
+    } else if (initialLearningAreaId || initialRoadmapTopicId) {
+      setApplyScope('single');
     }
-  }, [initialDayOfWeek, initialDate]);
+    if (initialTitle !== undefined) setTitle(initialTitle);
+    if (initialCategoryId !== undefined) setCategoryId(initialCategoryId);
+    if (initialLearningAreaId !== undefined) setLearningAreaId(initialLearningAreaId);
+    if (initialRoadmapTopicId !== undefined) setRoadmapTopicId(initialRoadmapTopicId);
+  }, [isOpen, initialDayOfWeek, initialDate, initialTitle, initialCategoryId, initialLearningAreaId, initialRoadmapTopicId]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    Promise.all([
+      api.getLearningAreas().catch(() => [] as LearningArea[]),
+      api.getRoadmaps().catch(() => [] as Roadmap[]),
+    ]).then(([areas, rms]) => {
+      if (cancelled) return;
+      setLearningAreas(areas);
+      setRoadmaps(rms);
+    });
+    return () => { cancelled = true; };
+  }, [isOpen]);
 
   // If no timetable was supplied (e.g. the global "Add Schedule" button in the
   // Navbar, which renders this modal without page-level data), load it ourselves.
@@ -259,6 +292,8 @@ export const AddActivityModal: React.FC<Props> = ({
           categoryId: categoryId || (categories[0]?.id || ''),
           description: description.trim() || undefined,
           date: targetDate,
+          learningAreaId: learningAreaId || undefined,
+          roadmapTopicId: roadmapTopicId || undefined,
         };
 
         const entry = await api.addTimetableEntry(targetMonth, entryPayload, targetDate);
@@ -440,6 +475,63 @@ export const AddActivityModal: React.FC<Props> = ({
               </Field>
             )}
           </div>
+
+          {applyScope === 'single' && (learningAreas.length > 0 || roadmaps.some(r => r.topics.length > 0)) && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {learningAreas.length > 0 && (
+                <Field label="Linked learning goal" optional>
+                  <Select
+                    value={learningAreaId}
+                    onChange={e => {
+                      const nextArea = e.target.value;
+                      setLearningAreaId(nextArea);
+                      if (nextArea && roadmapTopicId) {
+                        const topicRm = roadmaps.find(r => r.topics.some(t => t.id === roadmapTopicId));
+                        if (topicRm?.learningAreaId && topicRm.learningAreaId !== nextArea) {
+                          setRoadmapTopicId('');
+                        }
+                      }
+                    }}
+                  >
+                    <option value="">None</option>
+                    {learningAreas.map(a => (
+                      <option key={a.id} value={a.id}>
+                        {a.title}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+              {roadmaps.some(r => r.topics.length > 0) && (
+                <Field label="Linked roadmap topic" optional>
+                  <Select
+                    value={roadmapTopicId}
+                    onChange={e => {
+                      const nextTopic = e.target.value;
+                      setRoadmapTopicId(nextTopic);
+                      if (nextTopic) {
+                        const rm = roadmaps.find(r => r.topics.some(t => t.id === nextTopic));
+                        if (rm?.learningAreaId && !learningAreaId) {
+                          setLearningAreaId(rm.learningAreaId);
+                        }
+                      }
+                    }}
+                  >
+                    <option value="">None</option>
+                    {roadmaps
+                      .filter(r => !learningAreaId || !r.learningAreaId || r.learningAreaId === learningAreaId)
+                      .flatMap(r =>
+                        r.topics.map(t => (
+                          <option key={t.id} value={t.id}>
+                            {r.title}: {t.title}
+                          </option>
+                        ))
+                      )}
+                  </Select>
+                </Field>
+              )}
+            </div>
+          )}
 
           <Field label="Description / objectives" optional>
             <Input value={description} onChange={e => setDescription(e.target.value)} placeholder="e.g. Focus on algorithms and problem solving" />

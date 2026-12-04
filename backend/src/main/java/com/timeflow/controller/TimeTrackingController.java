@@ -46,7 +46,24 @@ public class TimeTrackingController extends ApiSupport {
 
     @GetMapping("/api/time-records")
     List<?> list(@AuthenticationPrincipal AppUser u) {
-        return records.findByUserIdOrderByDateDescStartTimeDesc(me(u).id).stream().map(this::record).toList();
+        AppUser user = me(u);
+        List<TimeRecord> list = records.findByUserIdOrderByDateDescStartTimeDesc(user.id);
+        Map<UUID, String> areaTitles = new HashMap<>();
+        if (areas != null && list.stream().anyMatch(x -> x.learningAreaId != null)) {
+            for (LearningArea a : areas.findByUserIdOrderByCreatedAtDesc(user.id)) {
+                areaTitles.put(a.id, a.title);
+            }
+        }
+        Map<UUID, String> topicTitles = new HashMap<>();
+        if (topics != null && list.stream().anyMatch(x -> x.roadmapTopicId != null)) {
+            for (TimeRecord r : list) {
+                if (r.roadmapTopicId != null && !topicTitles.containsKey(r.roadmapTopicId)) {
+                    topics.findByIdAndRoadmapUserId(r.roadmapTopicId, user.id)
+                            .ifPresent(t -> topicTitles.put(t.id, t.title));
+                }
+            }
+        }
+        return list.stream().map(x -> record(x, areaTitles, topicTitles)).toList();
     }
 
     @PostMapping("/api/time-records")
@@ -216,17 +233,33 @@ public class TimeTrackingController extends ApiSupport {
     }
 
     Map<String, Object> record(TimeRecord x) {
+        return record(x, null, null);
+    }
+
+    Map<String, Object> record(TimeRecord x, Map<UUID, String> areaTitles, Map<UUID, String> topicTitles) {
+        String areaTitle = x.learningAreaId == null ? null
+                : (areaTitles != null ? areaTitles.get(x.learningAreaId)
+                : (areas == null ? null : areas.findByIdAndUserId(x.learningAreaId, x.user.id).map(a -> a.title).orElse(null)));
+        String topicTitle = x.roadmapTopicId == null ? null
+                : (topicTitles != null ? topicTitles.get(x.roadmapTopicId)
+                : (topics == null ? null : topics.findByIdAndRoadmapUserId(x.roadmapTopicId, x.user.id).map(t -> t.title).orElse(null)));
         return m("id", id(x.id), "userId", id(x.user.id), "title", x.title, "taskId", id(x.taskId),
                 "timetableEntryId", id(x.timetableEntryId), "learningAreaId", id(x.learningAreaId),
-                "roadmapTopicId", id(x.roadmapTopicId), "categoryId", x.category == null ? null : id(x.category.id),
+                "learningAreaTitle", areaTitle, "roadmapTopicId", id(x.roadmapTopicId),
+                "roadmapTopicTitle", topicTitle, "categoryId", x.category == null ? null : id(x.category.id),
                 "plannedMinutes", x.plannedMinutes, "actualMinutes", x.actualMinutes,
                 "startTime", iso(x.startTime), "endTime", iso(x.endTime), "date", x.date.toString(),
                 "notes", x.notes, "createdAt", iso(x.createdAt));
     }
 
     Map<String, Object> timer(ActiveTimer x) {
+        String areaTitle = (x.learningAreaId == null || areas == null || x.user == null) ? null
+                : areas.findByIdAndUserId(x.learningAreaId, x.user.id).map(a -> a.title).orElse(null);
+        String topicTitle = (x.roadmapTopicId == null || topics == null || x.user == null) ? null
+                : topics.findByIdAndRoadmapUserId(x.roadmapTopicId, x.user.id).map(t -> t.title).orElse(null);
         return m("id", id(x.id), "title", x.title, "taskId", id(x.taskId), "timetableEntryId", id(x.timetableEntryId),
-                "learningAreaId", id(x.learningAreaId), "roadmapTopicId", id(x.roadmapTopicId),
+                "learningAreaId", id(x.learningAreaId), "learningAreaTitle", areaTitle,
+                "roadmapTopicId", id(x.roadmapTopicId), "roadmapTopicTitle", topicTitle,
                 "categoryId", x.category == null ? null : id(x.category.id), "plannedMinutes", x.plannedMinutes,
                 "startTime", iso(x.startTime), "isPaused", x.isPaused, "pausedAt", iso(x.pausedAt),
                 "accumulatedPausedSeconds", x.accumulatedPausedSeconds);

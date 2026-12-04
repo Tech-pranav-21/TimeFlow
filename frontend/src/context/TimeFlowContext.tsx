@@ -54,6 +54,8 @@ interface TimeFlowContextType {
     title: string;
     taskId?: string;
     timetableEntryId?: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
     categoryId?: string;
     plannedMinutes: number;
   }) => Promise<void>;
@@ -63,11 +65,29 @@ interface TimeFlowContextType {
   refreshTimer: () => Promise<void>;
   isAddActivityOpen: boolean;
   setIsAddActivityOpen: (open: boolean) => void;
+  activityModalDraft: {
+    initialDate?: string;
+    title?: string;
+    categoryId?: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
+  } | null;
+  openAddActivityModal: (draft?: {
+    initialDate?: string;
+    title?: string;
+    categoryId?: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
+  }) => void;
+  clearActivityModalDraft: () => void;
   isAddTaskOpen: boolean;
   setIsAddTaskOpen: (open: boolean) => void;
   taskModalInitialDate?: string;
   taskModalInitialTime?: string;
   openAddTaskModal: (initialDate?: string, initialTime?: string) => void;
+  focusedEntity: { tab: NavTab; id: string } | null;
+  navigateToItem: (tab: NavTab, id?: string) => void;
+  clearFocusedEntity: () => void;
   isCategoriesModalOpen: boolean;
   setIsCategoriesModalOpen: (open: boolean) => void;
   isFeedbackModalOpen: boolean;
@@ -83,6 +103,8 @@ interface TimeFlowContextType {
     categoryId?: string;
     taskId?: string;
     timetableEntryId?: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
     plannedMinutes?: number;
   } | null;
   setPendingTrackingDraft: (draft: {
@@ -90,6 +112,8 @@ interface TimeFlowContextType {
     categoryId?: string;
     taskId?: string;
     timetableEntryId?: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
     plannedMinutes?: number;
   } | null) => void;
   toastMessage: { id: number; text: string; type: 'success' | 'info' | 'warning' | 'error' } | null;
@@ -124,9 +148,17 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
   }, [settings?.theme]);
 
   const [isAddActivityOpen, setIsAddActivityOpen] = useState(false);
+  const [activityModalDraft, setActivityModalDraft] = useState<{
+    initialDate?: string;
+    title?: string;
+    categoryId?: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
+  } | null>(null);
   const [isAddTaskOpen, setIsAddTaskOpen] = useState(false);
   const [taskModalInitialDate, setTaskModalInitialDate] = useState<string | undefined>(undefined);
   const [taskModalInitialTime, setTaskModalInitialTime] = useState<string | undefined>(undefined);
+  const [focusedEntity, setFocusedEntity] = useState<{ tab: NavTab; id: string } | null>(null);
   const [isCategoriesModalOpen, setIsCategoriesModalOpen] = useState(false);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -137,6 +169,8 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
     categoryId?: string;
     taskId?: string;
     timetableEntryId?: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
     plannedMinutes?: number;
   } | null>(null);
 
@@ -157,6 +191,30 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
     setTaskModalInitialDate(initialDate);
     setTaskModalInitialTime(initialTime);
     setIsAddTaskOpen(true);
+  }, []);
+
+  const openAddActivityModal = useCallback((draft?: {
+    initialDate?: string;
+    title?: string;
+    categoryId?: string;
+    learningAreaId?: string;
+    roadmapTopicId?: string;
+  }) => {
+    setActivityModalDraft(draft ?? null);
+    setIsAddActivityOpen(true);
+  }, []);
+
+  const clearActivityModalDraft = useCallback(() => {
+    setActivityModalDraft(null);
+  }, []);
+
+  const navigateToItem = useCallback((tab: NavTab, id?: string) => {
+    setFocusedEntity(id ? { tab, id } : null);
+    setActiveTab(tab);
+  }, []);
+
+  const clearFocusedEntity = useCallback(() => {
+    setFocusedEntity(null);
   }, []);
 
   const [toastMessage, setToastMessage] = useState<{
@@ -417,11 +475,17 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
         refreshTimer,
         isAddActivityOpen,
         setIsAddActivityOpen,
+        activityModalDraft,
+        openAddActivityModal,
+        clearActivityModalDraft,
         isAddTaskOpen,
         setIsAddTaskOpen,
         taskModalInitialDate,
         taskModalInitialTime,
         openAddTaskModal,
+        focusedEntity,
+        navigateToItem,
+        clearFocusedEntity,
         isCategoriesModalOpen,
         setIsCategoriesModalOpen,
         isFeedbackModalOpen,

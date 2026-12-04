@@ -85,6 +85,11 @@ export interface TimetableEntry {
   categoryId?: string; // absent from the API response when the entry has no category (e.g. its category was deleted)
   description?: string;
   isOverride?: boolean;
+  taskId?: string;
+  learningAreaId?: string;
+  learningAreaTitle?: string;
+  roadmapTopicId?: string;
+  roadmapTopicTitle?: string;
 }
 
 export interface Timetable {
@@ -163,6 +168,10 @@ export interface TimeRecord {
   title: string;
   taskId?: string;
   timetableEntryId?: string;
+  learningAreaId?: string;
+  learningAreaTitle?: string;
+  roadmapTopicId?: string;
+  roadmapTopicTitle?: string;
   categoryId?: string; // absent from the API response when the record has no category (e.g. its category was deleted)
   plannedMinutes: number;
   actualMinutes: number;
@@ -178,6 +187,10 @@ export interface ActiveTimer {
   title: string;
   taskId?: string;
   timetableEntryId?: string;
+  learningAreaId?: string;
+  learningAreaTitle?: string;
+  roadmapTopicId?: string;
+  roadmapTopicTitle?: string;
   categoryId?: string; // absent from the API response when the timer has no category (e.g. its category was deleted)
   plannedMinutes: number;
   startTime: string; // ISO string
@@ -229,6 +242,7 @@ export interface LearningArea {
   targetCompletionDate?: string;
   progressPercentage: number;
   totalHoursSpent?: number;
+  trackedMinutes?: number;
   createdAt: string;
 }
 
@@ -416,6 +430,10 @@ export interface DashboardData {
   };
 }
 
+export type TimeSourceKey = 'learning' | 'roadmap' | 'task' | 'timetable' | 'general';
+
+export type TimeBySource = Record<TimeSourceKey, { minutes: number; hours: number }>;
+
 export interface DailyAnalytics {
   date: string;
   timeSpentMinutes: number;
@@ -431,6 +449,7 @@ export interface DailyAnalytics {
     color: string;
     minutes: number;
   }[];
+  timeBySource?: TimeBySource;
 }
 
 export interface WeeklyAnalytics {
@@ -451,6 +470,7 @@ export interface WeeklyAnalytics {
     color: string;
     minutes: number;
   }[];
+  timeBySource?: TimeBySource;
   dailyData: {
     day: string;
     date: string;
@@ -475,6 +495,7 @@ export interface MonthlyAnalytics {
     hours: number;
     minutes: number;
   }[];
+  timeBySource?: TimeBySource;
   trendDays: {
     date: string;
     hours: number;
@@ -505,10 +526,13 @@ export interface LearningItem {
   userId: string;
   title: string;
   type: LearningType;
-  status: 'planned' | 'in_progress' | 'completed';
+  categoryId?: string;
+  goal?: string;
+  status: 'planned' | 'in_progress' | 'completed' | 'paused';
   targetCompletionDate?: string;
   progressPercentage: number;
   totalHoursSpent?: number;
+  trackedMinutes?: number;
   notes?: string;
   createdAt: string;
 }
@@ -538,6 +562,7 @@ export interface ProductivityAnalytics {
     percentage: number;
     color: string;
   }[];
+  timeBySource?: TimeBySource;
   insights: string[];
 }
 

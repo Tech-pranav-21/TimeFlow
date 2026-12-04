@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
-import type { ProductivityAnalytics } from '../../types.js';
+import type { ProductivityAnalytics, TimeBySource, TimeSourceKey } from '../../types.js';
 import {
   Badge,
   Card,
@@ -38,6 +38,32 @@ import {
   SegmentedControl,
   usePrefersReducedMotion,
 } from '../ui/index.js';
+
+const SOURCE_META: Array<{ key: TimeSourceKey; label: string; color: string }> = [
+  { key: 'learning', label: 'Learning', color: '#0891b2' },
+  { key: 'roadmap', label: 'Roadmap', color: '#7c3aed' },
+  { key: 'task', label: 'Tasks', color: '#2563eb' },
+  { key: 'timetable', label: 'Timetable', color: '#059669' },
+  { key: 'general', label: 'General', color: '#64748b' },
+];
+
+export function buildSourceBreakdown(timeBySource: TimeBySource | undefined, totalActualMinutes: number) {
+  if (!timeBySource) return [];
+  const denominator = totalActualMinutes > 0
+    ? totalActualMinutes
+    : SOURCE_META.reduce((acc, s) => acc + (timeBySource[s.key]?.minutes ?? 0), 0);
+  return SOURCE_META.map(s => {
+    const entry = timeBySource[s.key] ?? { minutes: 0, hours: 0 };
+    return {
+      key: s.key,
+      label: s.label,
+      color: s.color,
+      minutes: entry.minutes,
+      hours: entry.hours,
+      percentage: denominator > 0 ? Math.round((entry.minutes / denominator) * 100) : 0,
+    };
+  }).filter(item => item.minutes > 0);
+}
 
 type Timeframe = 'today' | 'week' | 'month';
 
@@ -106,6 +132,11 @@ export const AnalyticsView: React.FC = () => {
       percentage: c.percentage,
     }));
   }, [data]);
+
+  const sourceBreakdown = useMemo(
+    () => buildSourceBreakdown(data?.timeBySource, data?.summary.totalActualMinutes ?? 0),
+    [data]
+  );
 
   const hasDailyData = chartDataWeekly.length > 0 && !chartDataWeekly.every(d => d.Planned === 0 && d.Actual === 0);
 
@@ -323,6 +354,45 @@ export const AnalyticsView: React.FC = () => {
               )}
             </Card>
           </div>
+
+          {/* Time by Activity Source (mutually exclusive) */}
+          <Card as="section" aria-labelledby="source-breakdown-title" className="space-y-4">
+            <SectionHeading
+              id="source-breakdown-title"
+              icon={<Layers />}
+              title="Time by activity source"
+              description="Each tracked session is attributed once (Learning > Roadmap > Task > Timetable > General) and reconciles to total tracked time."
+            />
+
+            {sourceBreakdown.length === 0 ? (
+              <p className="rounded-control bg-surface-sunken px-4 py-6 text-center text-sm text-ink-muted">
+                No tracked time recorded in this period yet.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                {sourceBreakdown.map(src => (
+                  <div key={src.key} className="rounded-card border border-line bg-surface-sunken/40 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="flex items-center gap-1.5 font-semibold text-ink">
+                        <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: src.color }} />
+                        {src.label}
+                      </span>
+                      <span className="tabular-nums font-semibold text-ink-soft">{src.percentage}%</span>
+                    </div>
+                    <p className="text-lg font-bold tabular-nums text-ink">
+                      {Math.floor(src.minutes / 60)}h {src.minutes % 60}m
+                    </p>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-sunken">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{ width: `${Math.min(src.percentage, 100)}%`, backgroundColor: src.color }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
 
           {/* Daily Schedule Adherence Table / Grid */}
           {chartDataWeekly.length > 0 && (

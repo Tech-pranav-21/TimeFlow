@@ -68,6 +68,8 @@ const MainLayout: React.FC = () => {
     taskModalInitialTime,
     isAddActivityOpen,
     setIsAddActivityOpen,
+    activityModalDraft,
+    clearActivityModalDraft,
     isCategoriesModalOpen,
     setIsCategoriesModalOpen,
     isFeedbackModalOpen,
@@ -174,7 +176,15 @@ const MainLayout: React.FC = () => {
 
       <AddActivityModal
         isOpen={isAddActivityOpen}
-        onClose={() => setIsAddActivityOpen(false)}
+        onClose={() => {
+          setIsAddActivityOpen(false);
+          clearActivityModalDraft();
+        }}
+        initialDate={activityModalDraft?.initialDate}
+        initialTitle={activityModalDraft?.title}
+        initialCategoryId={activityModalDraft?.categoryId}
+        initialLearningAreaId={activityModalDraft?.learningAreaId}
+        initialRoadmapTopicId={activityModalDraft?.roadmapTopicId}
       />
 
       <CategoriesModal

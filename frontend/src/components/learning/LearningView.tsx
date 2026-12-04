@@ -15,6 +15,8 @@ import {
   Search,
   Filter,
   TrendingUp,
+  Play,
+  CalendarPlus,
 } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
@@ -40,7 +42,16 @@ import {
 } from '../ui/index.js';
 
 export const LearningView: React.FC = () => {
-  const { showToast } = useTimeFlow();
+  const {
+    categories,
+    activeTimer,
+    startTimer,
+    openAddActivityModal,
+    focusedEntity,
+    clearFocusedEntity,
+    setActiveTab,
+    showToast,
+  } = useTimeFlow();
   const [items, setItems] = useState<LearningItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -48,13 +59,14 @@ export const LearningView: React.FC = () => {
   const [showAddForm, setShowAddForm] = useState(false);
 
   // Filter & Search states
-  const [statusFilter, setStatusFilter] = useState<'all' | 'in_progress' | 'completed'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'in_progress' | 'paused' | 'completed'>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Add form states
   const [title, setTitle] = useState('');
   const [type, setType] = useState<LearningType>('course');
+  const [categoryId, setCategoryId] = useState('');
   const [targetDate, setTargetDate] = useState('');
   const [notes, setNotes] = useState('');
   const [totalHours, setTotalHours] = useState('');
@@ -63,7 +75,8 @@ export const LearningView: React.FC = () => {
   const [editingItem, setEditingItem] = useState<LearningItem | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editType, setEditType] = useState<LearningType>('course');
-  const [editStatus, setEditStatus] = useState<'in_progress' | 'completed'>('in_progress');
+  const [editCategoryId, setEditCategoryId] = useState('');
+  const [editStatus, setEditStatus] = useState<'in_progress' | 'paused' | 'completed'>('in_progress');
   const [editTargetDate, setEditTargetDate] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editHours, setEditHours] = useState('');
@@ -88,7 +101,21 @@ export const LearningView: React.FC = () => {
 
   useEffect(() => {
     loadLearning();
+    const onRecordUpdated = () => loadLearning();
+    window.addEventListener('timeflow_record_updated', onRecordUpdated);
+    return () => window.removeEventListener('timeflow_record_updated', onRecordUpdated);
   }, [loadLearning]);
+
+  const highlightedId = focusedEntity?.tab === 'learning' ? focusedEntity.id : null;
+  useEffect(() => {
+    if (!highlightedId) return;
+    const el = document.getElementById(`learning-card-${highlightedId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    const timer = window.setTimeout(() => clearFocusedEntity(), 4000);
+    return () => window.clearTimeout(timer);
+  }, [highlightedId, items.length, clearFocusedEntity]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,6 +125,7 @@ export const LearningView: React.FC = () => {
       await api.createLearningItem({
         title: title.trim(),
         type,
+        categoryId: categoryId || undefined,
         status: 'in_progress',
         progressPercentage: 0,
         targetCompletionDate: targetDate || undefined,
@@ -106,6 +134,7 @@ export const LearningView: React.FC = () => {
       });
       showToast(`Added "${title}" to your learning curriculum`, 'success');
       setTitle('');
+      setCategoryId('');
       setNotes('');
       setTotalHours('');
       setTargetDate('');
@@ -185,7 +214,8 @@ export const LearningView: React.FC = () => {
     setEditingItem(item);
     setEditTitle(item.title);
     setEditType(item.type);
-    setEditStatus(item.status === 'completed' ? 'completed' : 'in_progress');
+    setEditCategoryId(item.categoryId || '');
+    setEditStatus(item.status === 'completed' ? 'completed' : item.status === 'paused' ? 'paused' : 'in_progress');
     setEditTargetDate(item.targetCompletionDate || '');
     setEditNotes(item.notes || '');
     setEditHours(item.totalHoursSpent !== undefined ? String(item.totalHoursSpent) : '');
@@ -200,6 +230,7 @@ export const LearningView: React.FC = () => {
       await api.updateLearningItem(editingItem.id, {
         title: editTitle.trim(),
         type: editType,
+        categoryId: editCategoryId || undefined,
         status: editStatus,
         targetCompletionDate: editTargetDate || undefined,
         totalHoursSpent: editHours ? Number(editHours) : undefined,
@@ -230,8 +261,15 @@ export const LearningView: React.FC = () => {
   };
 
   const inProgressCount = items.filter(i => i.status === 'in_progress').length;
+  const pausedCount = items.filter(i => i.status === 'paused').length;
   const completedCount = items.filter(i => i.status === 'completed').length;
   const totalHoursSpent = items.reduce((acc, i) => acc + (i.totalHoursSpent || 0), 0);
+  const totalTrackedMinutes = items.reduce((acc, i) => acc + (i.trackedMinutes || 0), 0);
+  const formatTracked = (mins: number) => {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  };
   const avgProgress = items.length > 0
     ? Math.round(items.reduce((acc, i) => acc + i.progressPercentage, 0) / items.length)
     : 0;
@@ -249,6 +287,7 @@ export const LearningView: React.FC = () => {
     return items.filter(item => {
       // Status filter
       if (statusFilter === 'in_progress' && item.status !== 'in_progress') return false;
+      if (statusFilter === 'paused' && item.status !== 'paused') return false;
       if (statusFilter === 'completed' && item.status !== 'completed') return false;
       // Type filter
       if (typeFilter !== 'all' && item.type !== typeFilter) return false;
@@ -297,7 +336,10 @@ export const LearningView: React.FC = () => {
         </Card>
         <Card>
           <dt className="text-xs font-medium text-ink-muted">Hours invested</dt>
-          <dd className="mt-1 text-2xl font-semibold tabular-nums text-ink">{totalHoursSpent}h total</dd>
+          <dd className="mt-1 text-2xl font-semibold tabular-nums text-ink">{formatTracked(totalTrackedMinutes)} tracked</dd>
+          {totalHoursSpent > 0 && (
+            <p className="mt-0.5 text-xs tabular-nums text-ink-muted">+ {totalHoursSpent}h manual baseline</p>
+          )}
         </Card>
         <Card>
           <dt className="text-xs font-medium text-ink-muted">Average completion</dt>
@@ -328,11 +370,19 @@ export const LearningView: React.FC = () => {
               </Field>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Field label="Category" optional>
+                <Select value={categoryId} onChange={e => setCategoryId(e.target.value)}>
+                  <option value="">None</option>
+                  {categories.map(c => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </Select>
+              </Field>
               <Field label="Target completion date" optional>
                 <Input type="date" value={targetDate} onChange={e => setTargetDate(e.target.value)} />
               </Field>
-              <Field label="Total hours spent" optional>
+              <Field label="Manual hours baseline" optional>
                 <Input type="number" min={0} step={0.5} inputMode="decimal" className="tabular-nums" value={totalHours} onChange={e => setTotalHours(e.target.value)} placeholder="0" />
               </Field>
               <Field label="Notes / syllabus link" optional>
@@ -354,13 +404,14 @@ export const LearningView: React.FC = () => {
       {items.length > 0 && (
         <div className="flex flex-col gap-3 rounded-card border border-line bg-surface p-3.5 sm:flex-row sm:items-center sm:justify-between shadow-card">
           <div className="flex flex-wrap items-center gap-2">
-            <SegmentedControl<'all' | 'in_progress' | 'completed'>
+            <SegmentedControl<'all' | 'in_progress' | 'paused' | 'completed'>
               label="Filter by status"
               value={statusFilter}
               onChange={setStatusFilter}
               options={[
                 { value: 'all', label: `All (${items.length})` },
                 { value: 'in_progress', label: `In progress (${inProgressCount})` },
+                ...(pausedCount > 0 ? [{ value: 'paused' as const, label: `Paused (${pausedCount})` }] : []),
                 { value: 'completed', label: `Completed (${completedCount})` },
               ]}
             />
@@ -442,8 +493,12 @@ export const LearningView: React.FC = () => {
                 : item.progressPercentage;
 
               return (
-                <li key={item.id}>
-                  <Card className="flex h-full flex-col justify-between space-y-4 transition-shadow hover:shadow-lift">
+                <li key={item.id} id={`learning-card-${item.id}`}>
+                  <Card
+                    className={`flex h-full flex-col justify-between space-y-4 transition-shadow hover:shadow-lift ${
+                      highlightedId === item.id ? 'ring-2 ring-brand-500 ring-offset-2' : ''
+                    }`}
+                  >
                     <div className="space-y-3">
                       {/* Card Header */}
                       <div className="flex items-start justify-between gap-2">
@@ -555,7 +610,11 @@ export const LearningView: React.FC = () => {
 
                         <div className="flex items-center gap-1.5">
                           <Clock aria-hidden="true" className="h-3.5 w-3.5" />
-                          <label htmlFor={`hours-${item.id}`} className="sr-only">Hours spent</label>
+                          <span className="font-semibold tabular-nums text-brand-700" title="Automatically summed from tracked time records">
+                            {formatTracked(item.trackedMinutes || 0)} tracked
+                          </span>
+                          <span className="text-ink-subtle">·</span>
+                          <label htmlFor={`hours-${item.id}`} className="sr-only">Manual hours spent</label>
                           <Input
                             id={`hours-${item.id}`}
                             key={item.totalHoursSpent ?? 'unset'}
@@ -567,10 +626,46 @@ export const LearningView: React.FC = () => {
                             defaultValue={item.totalHoursSpent ?? ''}
                             onBlur={e => handleUpdateHours(item, e.target.value === '' ? undefined : Number(e.target.value))}
                             placeholder="0"
-                            className="w-16! tabular-nums h-7 text-xs"
+                            className="w-14! tabular-nums h-7 text-xs"
                           />
-                          <span aria-hidden="true" className="font-medium">h spent</span>
+                          <span aria-hidden="true" className="text-ink-muted">h manual</span>
                         </div>
+                      </div>
+
+                      {/* Quick integration actions: Start Timer & Schedule Study */}
+                      <div className="flex flex-wrap items-center gap-2 border-t border-line/60 pt-2.5">
+                        <Button
+                          size="sm"
+                          variant="subtle"
+                          disabled={!!activeTimer}
+                          leadingIcon={<Play aria-hidden="true" className="h-3.5 w-3.5" />}
+                          onClick={async () => {
+                            await startTimer({
+                              title: item.title,
+                              learningAreaId: item.id,
+                              categoryId: item.categoryId || categories[0]?.id,
+                              plannedMinutes: 45,
+                            });
+                            setActiveTab('tracking');
+                          }}
+                          title={activeTimer ? 'Stop current timer first' : `Start timer for ${item.title}`}
+                        >
+                          Start timer
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          leadingIcon={<CalendarPlus aria-hidden="true" className="h-3.5 w-3.5" />}
+                          onClick={() =>
+                            openAddActivityModal({
+                              title: item.title,
+                              categoryId: item.categoryId,
+                              learningAreaId: item.id,
+                            })
+                          }
+                        >
+                          Schedule study
+                        </Button>
                       </div>
                     </div>
                   </Card>
@@ -632,10 +727,24 @@ export const LearningView: React.FC = () => {
                   disabled={isUpdating}
                 >
                   <option value="in_progress">In progress</option>
+                  <option value="paused">Paused</option>
                   <option value="completed">Completed</option>
                 </Select>
               </Field>
             </div>
+
+            <Field label="Category" optional>
+              <Select
+                value={editCategoryId}
+                onChange={e => setEditCategoryId(e.target.value)}
+                disabled={isUpdating}
+              >
+                <option value="">None</option>
+                {categories.map(c => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </Select>
+            </Field>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Target completion date" optional>

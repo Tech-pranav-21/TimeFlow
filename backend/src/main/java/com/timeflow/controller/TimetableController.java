@@ -481,12 +481,28 @@ public class TimetableController extends ApiSupport {
             )).toList());
         }
 
+        Map<UUID, String> areaTitles = new HashMap<>();
+        if (areas != null && m.entries.stream().anyMatch(e -> e.learningAreaId != null)) {
+            for (LearningArea a : areas.findByUserIdOrderByCreatedAtDesc(m.user.id)) {
+                areaTitles.put(a.id, a.title);
+            }
+        }
+        Map<UUID, String> topicTitles = new HashMap<>();
+        if (topics != null && m.entries.stream().anyMatch(e -> e.roadmapTopicId != null)) {
+            for (TimetableEntry e : m.entries) {
+                if (e.roadmapTopicId != null && !topicTitles.containsKey(e.roadmapTopicId)) {
+                    topics.findByIdAndRoadmapUserId(e.roadmapTopicId, m.user.id)
+                            .ifPresent(t -> topicTitles.put(t.id, t.title));
+                }
+            }
+        }
+
         return m(
                 "id", id(m.id),
                 "userId", id(m.user.id),
                 "month", m.month,
                 "type", m.type,
-                "entries", m.entries.stream().sorted(Comparator.comparing(e -> e.date.toString() + e.startTime)).map(this::entry).toList(),
+                "entries", m.entries.stream().sorted(Comparator.comparing(e -> e.date.toString() + e.startTime)).map(e -> entry(e, areaTitles, topicTitles)).toList(),
                 "initialSetupCompleted", m.initialSetupCompleted,
                 "overriddenDates", m.entries.stream().filter(e -> e.isOverride).map(e -> e.date.toString()).distinct().toList(),
                 "weekdayPatterns", p,
@@ -495,6 +511,17 @@ public class TimetableController extends ApiSupport {
     }
 
     private Map<String, Object> entry(TimetableEntry e) {
+        return entry(e, null, null);
+    }
+
+    private Map<String, Object> entry(TimetableEntry e, Map<UUID, String> areaTitles, Map<UUID, String> topicTitles) {
+        UUID userId = e.timetableMonth != null && e.timetableMonth.user != null ? e.timetableMonth.user.id : null;
+        String areaTitle = e.learningAreaId == null ? null
+                : (areaTitles != null ? areaTitles.get(e.learningAreaId)
+                : (areas == null || userId == null ? null : areas.findByIdAndUserId(e.learningAreaId, userId).map(a -> a.title).orElse(null)));
+        String topicTitle = e.roadmapTopicId == null ? null
+                : (topicTitles != null ? topicTitles.get(e.roadmapTopicId)
+                : (topics == null || userId == null ? null : topics.findByIdAndRoadmapUserId(e.roadmapTopicId, userId).map(t -> t.title).orElse(null)));
         return m(
                 "id", id(e.id),
                 "dayOfWeek", e.dayOfWeek,
@@ -513,7 +540,9 @@ public class TimetableController extends ApiSupport {
                 "isOverride", e.isOverride,
                 "taskId", id(e.taskId),
                 "learningAreaId", id(e.learningAreaId),
-                "roadmapTopicId", id(e.roadmapTopicId)
+                "learningAreaTitle", areaTitle,
+                "roadmapTopicId", id(e.roadmapTopicId),
+                "roadmapTopicTitle", topicTitle
         );
     }
 

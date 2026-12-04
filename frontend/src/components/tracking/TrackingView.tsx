@@ -4,7 +4,7 @@ import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appTodayStr } from '../../lib/appDate.js';
 import { formatTimeOfDay } from '../../lib/userPreferences.js';
-import type { TimeRecord } from '../../types.js';
+import type { TimeRecord, LearningArea, Roadmap } from '../../types.js';
 import {
   Badge,
   Button,
@@ -38,9 +38,12 @@ export const TrackingView: React.FC = () => {
     timeFormat,
     pendingTrackingDraft,
     setPendingTrackingDraft,
+    navigateToItem,
   } = useTimeFlow();
 
   const [records, setRecords] = useState<TimeRecord[]>([]);
+  const [learningAreas, setLearningAreas] = useState<LearningArea[]>([]);
+  const [roadmaps, setRoadmaps] = useState<Roadmap[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const confirm = useConfirm();
@@ -51,6 +54,8 @@ export const TrackingView: React.FC = () => {
   const [title, setTitle] = useState('');
   const [categoryId, setCategoryId] = useState(categories[0]?.id || '');
   const [plannedMinutes, setPlannedMinutes] = useState(45);
+  const [learningAreaId, setLearningAreaId] = useState('');
+  const [roadmapTopicId, setRoadmapTopicId] = useState('');
   const [stopNotes, setStopNotes] = useState('');
 
   // Manual past entry form toggle
@@ -76,6 +81,13 @@ export const TrackingView: React.FC = () => {
 
   useEffect(() => {
     loadRecords();
+    Promise.all([
+      api.getLearningAreas().catch(() => [] as LearningArea[]),
+      api.getRoadmaps().catch(() => [] as Roadmap[]),
+    ]).then(([areas, rms]) => {
+      setLearningAreas(areas);
+      setRoadmaps(rms);
+    });
     const handleRefresh = () => {
       loadRecords();
     };
@@ -100,6 +112,12 @@ export const TrackingView: React.FC = () => {
     if (pendingTrackingDraft.plannedMinutes) {
       setPlannedMinutes(pendingTrackingDraft.plannedMinutes);
     }
+    if (pendingTrackingDraft.learningAreaId) {
+      setLearningAreaId(pendingTrackingDraft.learningAreaId);
+    }
+    if (pendingTrackingDraft.roadmapTopicId) {
+      setRoadmapTopicId(pendingTrackingDraft.roadmapTopicId);
+    }
     setPendingTrackingDraft(null);
   }, [pendingTrackingDraft, setPendingTrackingDraft]);
 
@@ -123,8 +141,12 @@ export const TrackingView: React.FC = () => {
         title: title.trim(),
         categoryId: categoryId || (categories[0]?.id || ''),
         plannedMinutes: Number(plannedMinutes) || 30,
+        learningAreaId: learningAreaId || undefined,
+        roadmapTopicId: roadmapTopicId || undefined,
       });
       setTitle('');
+      setLearningAreaId('');
+      setRoadmapTopicId('');
     } catch (err) {
       // Handled in context
     }
@@ -152,6 +174,8 @@ export const TrackingView: React.FC = () => {
         actualMinutes: Number(manualMinutes) || 1,
         plannedMinutes: Number(manualPlanned) || Number(manualMinutes),
         categoryId: categoryId || (categories[0]?.id || ''),
+        learningAreaId: learningAreaId || undefined,
+        roadmapTopicId: roadmapTopicId || undefined,
         notes: manualNotes.trim() || undefined,
       });
       showToast('Logged manual time record', 'success');
@@ -319,6 +343,16 @@ export const TrackingView: React.FC = () => {
         <h2 className="mt-2 text-2xl font-bold tracking-tight text-ink sm:text-3xl">
           {activeTimer ? activeTimer.title : 'Focus timer'}
         </h2>
+        {activeTimer && (activeTimer.learningAreaTitle || activeTimer.roadmapTopicTitle) && (
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+            {activeTimer.learningAreaTitle && (
+              <Badge tone="brand">Learning: {activeTimer.learningAreaTitle}</Badge>
+            )}
+            {activeTimer.roadmapTopicTitle && (
+              <Badge tone="neutral">Topic: {activeTimer.roadmapTopicTitle}</Badge>
+            )}
+          </div>
+        )}
 
         {/* Large digital stopwatch display */}
         <div className="my-6">
@@ -370,6 +404,16 @@ export const TrackingView: React.FC = () => {
               )}
             </div>
 
+            <div className="w-full max-w-sm">
+              <Input
+                value={stopNotes}
+                onChange={e => setStopNotes(e.target.value)}
+                placeholder="Session reflection notes (optional)..."
+                aria-label="Session reflection notes"
+                className="rounded-xl text-xs"
+              />
+            </div>
+
             <p className="text-xs font-medium text-ink-muted">
               Started at:{' '}
               {new Date(activeTimer.startTime).toLocaleTimeString([], {
@@ -381,21 +425,85 @@ export const TrackingView: React.FC = () => {
             </p>
           </div>
         ) : (
-          <form onSubmit={handleStart} className="flex flex-wrap items-center justify-center gap-3 w-full max-w-md">
-            <Input
-              value={title}
-              onChange={e => setTitle(e.target.value)}
-              placeholder="What are you working on?"
-              className="flex-1 rounded-xl"
-            />
-            <Button
-              type="submit"
-              size="md"
-              leadingIcon={<Play aria-hidden="true" className="h-4 w-4 fill-current" />}
-              className="rounded-xl"
-            >
-              Start tracking
-            </Button>
+          <form onSubmit={handleStart} className="w-full max-w-2xl space-y-3">
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <Input
+                value={title}
+                onChange={e => setTitle(e.target.value)}
+                placeholder="What are you working on?"
+                className="min-w-48 flex-1 rounded-xl"
+              />
+              <Button
+                type="submit"
+                size="md"
+                leadingIcon={<Play aria-hidden="true" className="h-4 w-4 fill-current" />}
+                className="rounded-xl"
+              >
+                Start tracking
+              </Button>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 text-left">
+              <Select
+                value={categoryId}
+                onChange={e => setCategoryId(e.target.value)}
+                aria-label="Timer category"
+              >
+                {categories.map(c => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </Select>
+              <Input
+                type="number"
+                min={5}
+                max={480}
+                value={plannedMinutes}
+                onChange={e => setPlannedMinutes(Number(e.target.value) || 30)}
+                placeholder="Planned min"
+                aria-label="Planned minutes"
+              />
+              <Select
+                value={learningAreaId}
+                onChange={e => {
+                  const nextArea = e.target.value;
+                  setLearningAreaId(nextArea);
+                  if (nextArea && roadmapTopicId) {
+                    const rm = roadmaps.find(r => r.topics.some(t => t.id === roadmapTopicId));
+                    if (rm?.learningAreaId && rm.learningAreaId !== nextArea) {
+                      setRoadmapTopicId('');
+                    }
+                  }
+                }}
+                aria-label="Linked learning goal"
+              >
+                <option value="">No learning link</option>
+                {learningAreas.map(a => (
+                  <option key={a.id} value={a.id}>{a.title}</option>
+                ))}
+              </Select>
+              <Select
+                value={roadmapTopicId}
+                onChange={e => {
+                  const nextTopic = e.target.value;
+                  setRoadmapTopicId(nextTopic);
+                  if (nextTopic) {
+                    const rm = roadmaps.find(r => r.topics.some(t => t.id === nextTopic));
+                    if (rm?.learningAreaId && !learningAreaId) {
+                      setLearningAreaId(rm.learningAreaId);
+                    }
+                  }
+                }}
+                aria-label="Linked roadmap topic"
+              >
+                <option value="">No topic link</option>
+                {roadmaps
+                  .filter(r => !learningAreaId || !r.learningAreaId || r.learningAreaId === learningAreaId)
+                  .flatMap(r =>
+                    r.topics.map(t => (
+                      <option key={t.id} value={t.id}>{r.title}: {t.title}</option>
+                    ))
+                  )}
+              </Select>
+            </div>
           </form>
         )}
       </Card>
@@ -485,7 +593,24 @@ export const TrackingView: React.FC = () => {
                         style={{ backgroundColor: dotColor }}
                       />
                       <div className="min-w-0">
-                        <span className="truncate font-semibold text-sm text-ink">{r.title}</span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate font-semibold text-sm text-ink">{r.title}</span>
+                          {r.learningAreaTitle && (
+                            <button
+                              type="button"
+                              onClick={() => r.learningAreaId && navigateToItem('learning', r.learningAreaId)}
+                              className="inline-flex items-center rounded bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300"
+                              title="Open learning goal"
+                            >
+                              {r.learningAreaTitle}
+                            </button>
+                          )}
+                          {r.roadmapTopicTitle && (
+                            <span className="inline-flex items-center rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800 dark:bg-purple-950/50 dark:text-purple-300">
+                              {r.roadmapTopicTitle}
+                            </span>
+                          )}
+                        </div>
                         {r.notes && (
                           <p className="truncate text-xs text-ink-muted italic">&ldquo;{r.notes}&rdquo;</p>
                         )}
