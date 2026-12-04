@@ -199,6 +199,7 @@ public class NotificationController extends ApiSupport {
                 "overdueReminders", p.overdueReminders,
                 "timetableReminders", p.timetableReminders,
                 "roadmapReminders", p.roadmapReminders,
+                "learningReminders", p.learningReminders,
                 "dailyDigestEnabled", p.dailyDigestEnabled,
                 "dailyDigestTime", p.dailyDigestTime,
                 "customRemindersEnabled", p.customRemindersEnabled,

@@ -90,6 +90,7 @@ class InsightsAnalyticsTest {
     @Test
     void actualTimeRecordsDriveHoursAndMostProductiveDay() {
         TimeRecord r = rec(90);
+        r.date = LocalDate.of(2026, 9, 14);
         when(records.findByUserIdAndDateBetween(eq(userB), eq(LocalDate.of(2026, 9, 14)), eq(LocalDate.of(2026, 9, 14))))
                 .thenReturn(List.of(r));
         when(records.findByUserIdAndDateBetween(eq(userB), eq(LocalDate.of(2026, 9, 9)), eq(LocalDate.of(2026, 9, 15))))
@@ -143,6 +144,93 @@ class InsightsAnalyticsTest {
         assertEquals(90, todayRecords.get(0).get("actualMinutes"));
         assertEquals("2026-09-15T12:30:00Z", todayRecords.get(0).get("startTime"));
         assertEquals("2026-09-15T14:00:00Z", todayRecords.get(0).get("endTime"));
+    }
+
+    @Test
+    void categoryDistributionIncludesUncategorizedAndReconcilesToTotalMinutes() {
+        AppUser u = user(userB);
+        LocalDate d = LocalDate.of(2026, 9, 15);
+        Category study = new Category(u, "Study", "#3b82f6", "book");
+        study.id = UUID.randomUUID();
+
+        TimeRecord categorized = rec(45);
+        categorized.category = study;
+        categorized.date = d;
+        TimeRecord uncategorized = rec(30);
+        uncategorized.category = null;
+        uncategorized.date = d;
+
+        when(categories.findByUserIdOrderByName(userB)).thenReturn(List.of(study));
+        when(records.findByUserIdAndDateBetween(eq(userB), eq(d), eq(d))).thenReturn(List.of(categorized, uncategorized));
+
+        Map<String, Object> daily = insights.daily(u, "2026-09-15");
+        assertEquals(75, daily.get("actualMinutes"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> dist = (List<Map<String, Object>>) daily.get("categoryDistribution");
+        assertEquals(2, dist.size());
+        int sum = dist.stream().mapToInt(m -> ((Number) m.get("minutes")).intValue()).sum();
+        assertEquals(75, sum);
+        assertTrue(dist.stream().anyMatch(m -> "Uncategorized".equals(m.get("name")) && Integer.valueOf(30).equals(m.get("minutes"))));
+    }
+
+    @Test
+    void timeBySourceUsesMutuallyExclusivePrecedenceAndReconcilesToTotalMinutes() {
+        AppUser u = user(userB);
+        LocalDate d = LocalDate.of(2026, 9, 15);
+        UUID areaId = UUID.randomUUID();
+        UUID topicId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        UUID entryId = UUID.randomUUID();
+
+        // Record with ALL four references -> classified once as "learning"
+        TimeRecord learningRec = rec(50);
+        learningRec.learningAreaId = areaId;
+        learningRec.roadmapTopicId = topicId;
+        learningRec.taskId = taskId;
+        learningRec.timetableEntryId = entryId;
+        learningRec.date = d;
+
+        // Record with roadmapTopicId + taskId + timetableEntryId -> "roadmap"
+        TimeRecord roadmapRec = rec(40);
+        roadmapRec.roadmapTopicId = topicId;
+        roadmapRec.taskId = taskId;
+        roadmapRec.timetableEntryId = entryId;
+        roadmapRec.date = d;
+
+        // Record with taskId + timetableEntryId -> "task"
+        TimeRecord taskRec = rec(30);
+        taskRec.taskId = taskId;
+        taskRec.timetableEntryId = entryId;
+        taskRec.date = d;
+
+        // Record with timetableEntryId only -> "timetable"
+        TimeRecord timetableRec = rec(20);
+        timetableRec.timetableEntryId = entryId;
+        timetableRec.date = d;
+
+        // Record with no links -> "general"
+        TimeRecord generalRec = rec(10);
+        generalRec.date = d;
+
+        when(records.findByUserIdAndDateBetween(eq(userB), eq(d), eq(d)))
+                .thenReturn(List.of(learningRec, roadmapRec, taskRec, timetableRec, generalRec));
+
+        Map<String, Object> daily = insights.daily(u, "2026-09-15");
+        assertEquals(150, daily.get("actualMinutes"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Map<String, Object>> bySource = (Map<String, Map<String, Object>>) daily.get("timeBySource");
+        assertEquals(50, bySource.get("learning").get("minutes"));
+        assertEquals(40, bySource.get("roadmap").get("minutes"));
+        assertEquals(30, bySource.get("task").get("minutes"));
+        assertEquals(20, bySource.get("timetable").get("minutes"));
+        assertEquals(10, bySource.get("general").get("minutes"));
+
+        int totalSourceMins = bySource.values().stream()
+                .mapToInt(v -> ((Number) v.get("minutes")).intValue())
+                .sum();
+        assertEquals(150, totalSourceMins);
     }
 
     static TimeRecord rec(int minutes) {

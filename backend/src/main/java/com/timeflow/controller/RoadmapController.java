@@ -66,19 +66,28 @@ public class RoadmapController extends ApiSupport {
 
     @PostMapping("/{id}/topics")
     ResponseEntity<?> addTopic(@AuthenticationPrincipal AppUser u, @PathVariable UUID id, @RequestBody Map<String, Object> r) {
-        Roadmap x = roadmaps.findByIdAndUserId(id, me(u).id).orElseThrow();
+        AppUser user = me(u);
+        Roadmap x = roadmaps.findByIdAndUserId(id, user.id).orElseThrow();
         RoadmapTopic t = new RoadmapTopic();
         t.roadmap = x;
         t.title = req(r, "title");
         t.month = req(r, "month");
         t.originalMonth = t.month;
         t.orderIndex = x.topics.size();
+        if (r.containsKey("notes")) t.notes = str(r, "notes");
+        if (r.containsKey("estimatedHours") && r.get("estimatedHours") != null) t.estimatedHours = Double.valueOf(r.get("estimatedHours").toString());
+        if (r.containsKey("progressPercentage")) t.progressPercentage = number(r.get("progressPercentage"), 0);
+        if (r.containsKey("categoryId")) t.category = category(uuid(r.get("categoryId")), user, categories);
+        if (r.containsKey("prerequisiteTopicId")) {
+            t.prerequisiteTopicId = validatePrerequisite(x, null, uuid(r.get("prerequisiteTopicId")));
+        }
         return ResponseEntity.status(201).body(topic(topics.save(t)));
     }
 
     @PutMapping("/topics/{id}")
     Map<String, Object> updateTopic(@AuthenticationPrincipal AppUser u, @PathVariable UUID id, @RequestBody Map<String, Object> r) {
-        RoadmapTopic t = topics.findByIdAndRoadmapUserId(id, me(u).id).orElseThrow();
+        AppUser user = me(u);
+        RoadmapTopic t = topics.findByIdAndRoadmapUserId(id, user.id).orElseThrow();
         if (r.containsKey("title")) t.title = req(r, "title");
         if (r.containsKey("month")) t.month = req(r, "month");
         if (r.containsKey("status")) {
@@ -86,10 +95,13 @@ public class RoadmapController extends ApiSupport {
             t.completedAt = "completed".equals(t.status) ? Instant.now() : null;
         }
         if (r.containsKey("notes")) t.notes = str(r, "notes");
-        if (r.containsKey("estimatedHours")) t.estimatedHours = Double.valueOf(r.get("estimatedHours").toString());
-        if (r.containsKey("actualHoursSpent")) t.actualHoursSpent = Double.valueOf(r.get("actualHoursSpent").toString());
+        if (r.containsKey("estimatedHours")) t.estimatedHours = r.get("estimatedHours") == null ? null : Double.valueOf(r.get("estimatedHours").toString());
+        if (r.containsKey("actualHoursSpent")) t.actualHoursSpent = r.get("actualHoursSpent") == null ? null : Double.valueOf(r.get("actualHoursSpent").toString());
         if (r.containsKey("progressPercentage")) t.progressPercentage = number(r.get("progressPercentage"), 0);
-        if (r.containsKey("categoryId")) t.category = category(uuid(r.get("categoryId")), me(u), categories);
+        if (r.containsKey("categoryId")) t.category = category(uuid(r.get("categoryId")), user, categories);
+        if (r.containsKey("prerequisiteTopicId")) {
+            t.prerequisiteTopicId = validatePrerequisite(t.roadmap, t.id, uuid(r.get("prerequisiteTopicId")));
+        }
         return topic(topics.save(t));
     }
 
@@ -138,6 +150,30 @@ public class RoadmapController extends ApiSupport {
         return OwnedReferences.requireOwned(uuid(raw), id -> areas.findByIdAndUserId(id, u.id));
     }
 
+    private UUID validatePrerequisite(Roadmap roadmap, UUID topicId, UUID prereqId) {
+        if (prereqId == null) {
+            return null;
+        }
+        if (topicId != null && prereqId.equals(topicId)) {
+            throw new IllegalArgumentException("A topic cannot depend on itself");
+        }
+        RoadmapTopic prereq = topics.findByIdAndRoadmapUserId(prereqId, roadmap.user.id)
+                .orElseThrow(() -> new NoSuchElementException("Not found"));
+        if (prereq.roadmap == null || !prereq.roadmap.id.equals(roadmap.id)) {
+            throw new IllegalArgumentException("Prerequisite topic must belong to the same roadmap");
+        }
+        Set<UUID> visited = new HashSet<>();
+        UUID cursor = prereq.prerequisiteTopicId;
+        while (cursor != null) {
+            if (cursor.equals(topicId) || !visited.add(cursor)) {
+                throw new IllegalArgumentException("Circular prerequisite dependency detected");
+            }
+            RoadmapTopic next = topics.findByIdAndRoadmapUserId(cursor, roadmap.user.id).orElse(null);
+            cursor = next == null ? null : next.prerequisiteTopicId;
+        }
+        return prereqId;
+    }
+
     Map<String, Object> roadmap(Roadmap r) {
         return m("id", id(r.id), "userId", id(r.user.id), "title", r.title, "description", r.description,
                 "learningAreaId", id(r.learningAreaId), "month", r.month,
@@ -145,11 +181,26 @@ public class RoadmapController extends ApiSupport {
     }
 
     Map<String, Object> topic(RoadmapTopic t) {
+        RoadmapTopic prereq = null;
+        if (t.prerequisiteTopicId != null) {
+            if (t.roadmap != null && t.roadmap.topics != null) {
+                prereq = t.roadmap.topics.stream()
+                        .filter(x -> t.prerequisiteTopicId.equals(x.id))
+                        .findFirst()
+                        .orElse(null);
+            }
+            if (prereq == null && t.roadmap != null && t.roadmap.user != null) {
+                prereq = topics.findByIdAndRoadmapUserId(t.prerequisiteTopicId, t.roadmap.user.id).orElse(null);
+            }
+        }
         return m("id", id(t.id), "roadmapId", id(t.roadmap.id), "userId", id(t.roadmap.user.id), "title", t.title,
                 "month", t.month, "status", t.status, "completedAt", iso(t.completedAt), "originalMonth", t.originalMonth,
                 "orderIndex", t.orderIndex, "notes", t.notes, "estimatedHours", t.estimatedHours,
                 "actualHoursSpent", t.actualHoursSpent, "progressPercentage", t.progressPercentage,
-                "transferredFromMonth", t.transferredFromMonth, "categoryId", t.category == null ? null : id(t.category.id));
+                "transferredFromMonth", t.transferredFromMonth, "categoryId", t.category == null ? null : id(t.category.id),
+                "prerequisiteTopicId", id(t.prerequisiteTopicId),
+                "prerequisiteTitle", prereq == null ? null : prereq.title,
+                "prerequisiteStatus", prereq == null ? null : prereq.status);
     }
 
     static String req(Map<String, Object> r, String k) {

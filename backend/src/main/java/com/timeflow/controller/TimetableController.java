@@ -2,8 +2,10 @@ package com.timeflow.controller;
 
 import com.timeflow.entity.*;
 import com.timeflow.repository.*;
+import com.timeflow.security.OwnedReferences;
 import com.timeflow.timetable.AvailableSlotsService;
 import jakarta.transaction.Transactional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -20,8 +22,33 @@ public class TimetableController extends ApiSupport {
     final CategoryRepository categories;
     final HolidayScheduleRepository holidays;
     final HolidayOverrideRepository overrides;
+    final TaskRepository tasks;
+    final LearningAreaRepository areas;
+    final RoadmapTopicRepository topics;
     final AvailableSlotsService availableSlotsService;
     final ZoneId zone;
+
+    @Autowired
+    public TimetableController(
+            TimetableMonthRepository m,
+            CategoryRepository c,
+            HolidayScheduleRepository h,
+            HolidayOverrideRepository o,
+            TaskRepository tasks,
+            LearningAreaRepository areas,
+            RoadmapTopicRepository topics,
+            AvailableSlotsService availableSlotsService,
+            @Value("${app.timezone}") String timezone) {
+        this.months = m;
+        this.categories = c;
+        this.holidays = h;
+        this.overrides = o;
+        this.tasks = tasks;
+        this.areas = areas;
+        this.topics = topics;
+        this.availableSlotsService = availableSlotsService;
+        this.zone = ZoneId.of(timezone);
+    }
 
     public TimetableController(
             TimetableMonthRepository m,
@@ -29,13 +56,8 @@ public class TimetableController extends ApiSupport {
             HolidayScheduleRepository h,
             HolidayOverrideRepository o,
             AvailableSlotsService availableSlotsService,
-            @Value("${app.timezone}") String timezone) {
-        this.months = m;
-        this.categories = c;
-        this.holidays = h;
-        this.overrides = o;
-        this.availableSlotsService = availableSlotsService;
-        this.zone = ZoneId.of(timezone);
+            String timezone) {
+        this(m, c, h, o, null, null, null, availableSlotsService, timezone);
     }
 
     // Today's timetable is locked: entries cannot be added, edited, or deleted
@@ -231,6 +253,16 @@ public class TimetableController extends ApiSupport {
         e.endTime = newEnd;
         if (x.containsKey("description")) e.description = str(x, "description");
         if (x.containsKey("categoryId")) e.category = category(uuid(x.get("categoryId")), user, categories);
+        if (x.containsKey("taskId") || x.containsKey("learningAreaId") || x.containsKey("roadmapTopicId")) {
+            UUID rawTaskId = x.containsKey("taskId") ? uuid(x.get("taskId")) : e.taskId;
+            UUID rawAreaId = x.containsKey("learningAreaId") ? uuid(x.get("learningAreaId")) : e.learningAreaId;
+            UUID rawTopicId = x.containsKey("roadmapTopicId") ? uuid(x.get("roadmapTopicId")) : e.roadmapTopicId;
+            OwnedReferences.ResolvedRefs refs = OwnedReferences.resolveCrossModuleRefs(
+                    user.id, rawTaskId, null, rawAreaId, rawTopicId, tasks, null, areas, topics);
+            e.taskId = refs.taskId();
+            e.learningAreaId = refs.learningAreaId();
+            e.roadmapTopicId = refs.roadmapTopicId();
+        }
         months.saveAndFlush(m);
         return entry(e);
     }
@@ -402,7 +434,7 @@ public class TimetableController extends ApiSupport {
     }
 
     private TimetableEntry entry(TimetableMonth m, LocalDate d, Map<String, Object> x, AppUser u, boolean over) {
-        return new TimetableEntry(
+        TimetableEntry e = new TimetableEntry(
                 m,
                 d,
                 req(x, "title"),
@@ -412,6 +444,21 @@ public class TimetableController extends ApiSupport {
                 str(x, "description"),
                 over
         );
+        OwnedReferences.ResolvedRefs refs = OwnedReferences.resolveCrossModuleRefs(
+                u.id,
+                uuid(x.get("taskId")),
+                null,
+                uuid(x.get("learningAreaId")),
+                uuid(x.get("roadmapTopicId")),
+                tasks,
+                null,
+                areas,
+                topics
+        );
+        e.taskId = refs.taskId();
+        e.learningAreaId = refs.learningAreaId();
+        e.roadmapTopicId = refs.roadmapTopicId();
+        return e;
     }
 
     private Map<String, Object> timetable(TimetableMonth m) {
@@ -463,7 +510,10 @@ public class TimetableController extends ApiSupport {
                         "icon", e.category.icon
                 ),
                 "description", e.description,
-                "isOverride", e.isOverride
+                "isOverride", e.isOverride,
+                "taskId", id(e.taskId),
+                "learningAreaId", id(e.learningAreaId),
+                "roadmapTopicId", id(e.roadmapTopicId)
         );
     }
 

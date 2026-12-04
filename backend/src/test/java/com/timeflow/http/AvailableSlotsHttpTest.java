@@ -57,6 +57,12 @@ class AvailableSlotsHttpTest {
     @MockBean
     HolidayOverrideRepository overrides;
     @MockBean
+    TaskRepository tasks;
+    @MockBean
+    LearningAreaRepository areas;
+    @MockBean
+    RoadmapTopicRepository topics;
+    @MockBean
     AvailableSlotsService availableSlotsService;
 
     AppUser user;

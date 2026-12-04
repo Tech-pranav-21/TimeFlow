@@ -4,6 +4,7 @@ import com.timeflow.entity.*;
 import com.timeflow.repository.*;
 import com.timeflow.security.OwnedReferences;
 import jakarta.transaction.Transactional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -20,16 +21,27 @@ public class TimeTrackingController extends ApiSupport {
     final CategoryRepository categories;
     final TaskRepository tasks;
     final TimetableEntryRepository entries;
+    final LearningAreaRepository areas;
+    final RoadmapTopicRepository topics;
     final ZoneId zone;
 
+    @Autowired
     public TimeTrackingController(TimeRecordRepository r, ActiveTimerRepository t, CategoryRepository c,
-            TaskRepository tasks, TimetableEntryRepository entries, @Value("${app.timezone}") String timezone) {
+            TaskRepository tasks, TimetableEntryRepository entries, LearningAreaRepository areas,
+            RoadmapTopicRepository topics, @Value("${app.timezone}") String timezone) {
         records = r;
         timers = t;
         categories = c;
         this.tasks = tasks;
         this.entries = entries;
+        this.areas = areas;
+        this.topics = topics;
         zone = ZoneId.of(timezone);
+    }
+
+    public TimeTrackingController(TimeRecordRepository r, ActiveTimerRepository t, CategoryRepository c,
+            TaskRepository tasks, TimetableEntryRepository entries, String timezone) {
+        this(r, t, c, tasks, entries, null, null, timezone);
     }
 
     @GetMapping("/api/time-records")
@@ -110,6 +122,8 @@ public class TimeTrackingController extends ApiSupport {
         x.title = t.title;
         x.taskId = t.taskId;
         x.timetableEntryId = t.timetableEntryId;
+        x.learningAreaId = t.learningAreaId;
+        x.roadmapTopicId = t.roadmapTopicId;
         x.category = t.category;
         x.plannedMinutes = t.plannedMinutes;
         x.actualMinutes = (int) (activeSeconds / 60L);
@@ -172,26 +186,39 @@ public class TimeTrackingController extends ApiSupport {
     }
 
     private void bindOwnedRefs(TimeRecord x, Map<String, Object> r, AppUser u) {
-        x.taskId = ownedTask(r, u);
-        x.timetableEntryId = ownedEntry(r, u);
+        OwnedReferences.ResolvedRefs refs = resolveRefs(r, u);
+        x.taskId = refs.taskId();
+        x.timetableEntryId = refs.timetableEntryId();
+        x.learningAreaId = refs.learningAreaId();
+        x.roadmapTopicId = refs.roadmapTopicId();
     }
 
     private void bindOwnedRefs(ActiveTimer t, Map<String, Object> r, AppUser u) {
-        t.taskId = ownedTask(r, u);
-        t.timetableEntryId = ownedEntry(r, u);
+        OwnedReferences.ResolvedRefs refs = resolveRefs(r, u);
+        t.taskId = refs.taskId();
+        t.timetableEntryId = refs.timetableEntryId();
+        t.learningAreaId = refs.learningAreaId();
+        t.roadmapTopicId = refs.roadmapTopicId();
     }
 
-    private UUID ownedTask(Map<String, Object> r, AppUser u) {
-        return OwnedReferences.requireOwned(uuid(r.get("taskId")), id -> tasks.findByIdAndUserId(id, u.id));
-    }
-
-    private UUID ownedEntry(Map<String, Object> r, AppUser u) {
-        return OwnedReferences.requireOwned(uuid(r.get("timetableEntryId")), id -> entries.findByIdAndTimetableMonthUserId(id, u.id));
+    private OwnedReferences.ResolvedRefs resolveRefs(Map<String, Object> r, AppUser u) {
+        return OwnedReferences.resolveCrossModuleRefs(
+                u.id,
+                uuid(r.get("taskId")),
+                uuid(r.get("timetableEntryId")),
+                uuid(r.get("learningAreaId")),
+                uuid(r.get("roadmapTopicId")),
+                tasks,
+                entries,
+                areas,
+                topics
+        );
     }
 
     Map<String, Object> record(TimeRecord x) {
         return m("id", id(x.id), "userId", id(x.user.id), "title", x.title, "taskId", id(x.taskId),
-                "timetableEntryId", id(x.timetableEntryId), "categoryId", x.category == null ? null : id(x.category.id),
+                "timetableEntryId", id(x.timetableEntryId), "learningAreaId", id(x.learningAreaId),
+                "roadmapTopicId", id(x.roadmapTopicId), "categoryId", x.category == null ? null : id(x.category.id),
                 "plannedMinutes", x.plannedMinutes, "actualMinutes", x.actualMinutes,
                 "startTime", iso(x.startTime), "endTime", iso(x.endTime), "date", x.date.toString(),
                 "notes", x.notes, "createdAt", iso(x.createdAt));
@@ -199,6 +226,7 @@ public class TimeTrackingController extends ApiSupport {
 
     Map<String, Object> timer(ActiveTimer x) {
         return m("id", id(x.id), "title", x.title, "taskId", id(x.taskId), "timetableEntryId", id(x.timetableEntryId),
+                "learningAreaId", id(x.learningAreaId), "roadmapTopicId", id(x.roadmapTopicId),
                 "categoryId", x.category == null ? null : id(x.category.id), "plannedMinutes", x.plannedMinutes,
                 "startTime", iso(x.startTime), "isPaused", x.isPaused, "pausedAt", iso(x.pausedAt),
                 "accumulatedPausedSeconds", x.accumulatedPausedSeconds);

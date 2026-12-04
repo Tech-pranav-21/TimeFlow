@@ -60,6 +60,9 @@ public class NotificationPreference implements Persistable<UUID> {
     @Column(name = "roadmap_reminders", nullable = false)
     public boolean roadmapReminders = true;
 
+    @Column(name = "learning_reminders", nullable = false)
+    public boolean learningReminders = true;
+
     @Column(name = "daily_digest_enabled", nullable = false)
     public boolean dailyDigestEnabled = true;
 

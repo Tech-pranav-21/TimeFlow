@@ -76,6 +76,7 @@ public class NotificationService {
         if (req.containsKey("overdueReminders")) pref.overdueReminders = bool(req.get("overdueReminders"), pref.overdueReminders);
         if (req.containsKey("timetableReminders")) pref.timetableReminders = bool(req.get("timetableReminders"), pref.timetableReminders);
         if (req.containsKey("roadmapReminders")) pref.roadmapReminders = bool(req.get("roadmapReminders"), pref.roadmapReminders);
+        if (req.containsKey("learningReminders")) pref.learningReminders = bool(req.get("learningReminders"), pref.learningReminders);
         if (req.containsKey("dailyDigestEnabled")) pref.dailyDigestEnabled = bool(req.get("dailyDigestEnabled"), pref.dailyDigestEnabled);
         if (req.containsKey("dailyDigestTime")) pref.dailyDigestTime = validTime(str(req.get("dailyDigestTime"), null));
         if (req.containsKey("customRemindersEnabled")) pref.customRemindersEnabled = bool(req.get("customRemindersEnabled"), pref.customRemindersEnabled);
@@ -103,6 +104,7 @@ public class NotificationService {
         if ("TASK".equalsIgnoreCase(category) && !pref.taskReminders) return Optional.empty();
         if ("TIMETABLE".equalsIgnoreCase(category) && !pref.timetableReminders) return Optional.empty();
         if ("ROADMAP".equalsIgnoreCase(category) && !pref.roadmapReminders) return Optional.empty();
+        if ("LEARNING".equalsIgnoreCase(category) && !pref.learningReminders) return Optional.empty();
         if ("DAILY".equalsIgnoreCase(category) && !pref.dailyDigestEnabled) return Optional.empty();
         if ("CUSTOM".equalsIgnoreCase(category) && !pref.customRemindersEnabled) return Optional.empty();
 

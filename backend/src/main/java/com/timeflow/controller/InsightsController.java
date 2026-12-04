@@ -120,12 +120,14 @@ public class InsightsController extends ApiSupport {
             }
         }
 
-        List<Map<String, Object>> weeklyProd = weekDays(user, d);
+        List<TimeRecord> allUserRecs = records.findByUserIdOrderByDateDescStartTimeDesc(user.id);
+        Map<LocalDate, Integer> minutesByDate = new HashMap<>();
+        for (TimeRecord r : allUserRecs) {
+            minutesByDate.merge(r.date, r.actualMinutes, Integer::sum);
+        }
+        List<Map<String, Object>> weeklyProd = weekDays(user, d, minutesByDate);
         long prodDaysThisWeek = weeklyProd.stream().filter(x -> Boolean.TRUE.equals(x.get("isProductive"))).count();
-        long totalDaysTracked = records.findByUserIdOrderByDateDescStartTimeDesc(user.id).stream()
-                .map(r -> r.date)
-                .distinct()
-                .count();
+        long totalDaysTracked = minutesByDate.keySet().size();
 
         return m(
                 "currentDate", d.toString(),
@@ -160,7 +162,7 @@ public class InsightsController extends ApiSupport {
                 "consistency", m(
                         "productiveDaysThisWeek", prodDaysThisWeek,
                         "totalDaysTracked", totalDaysTracked,
-                        "currentStreak", calculateStreak(user, d),
+                        "currentStreak", calculateStreak(d, minutesByDate),
                         "days", weeklyProd
                 )
         );
@@ -187,7 +189,8 @@ public class InsightsController extends ApiSupport {
                 "actualMinutes", actual,
                 "mostProductiveDay", actual > 0 ? d.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH) : null,
                 "consistencyScore", AnalyticsCalculator.consistencyScore(AnalyticsCalculator.isProductive(actual) ? 1 : 0, 1),
-                "categoryDistribution", categoryMinutes(user, rs)
+                "categoryDistribution", categoryMinutes(user, rs),
+                "timeBySource", timeBySource(user, rs)
         );
     }
 
@@ -197,21 +200,34 @@ public class InsightsController extends ApiSupport {
         LocalDate end = endDate == null ? LocalDate.now(zone) : LocalDate.parse(endDate);
         LocalDate start = end.minusDays(6);
 
+        List<TimeRecord> weekRecs = records.findByUserIdAndDateBetween(user.id, start, end);
+        List<Task> weekTasks = tasks.findByUserIdAndDateBetween(user.id, start, end);
+        Map<LocalDate, Integer> recMinsByDay = new HashMap<>();
+        for (TimeRecord r : weekRecs) {
+            recMinsByDay.merge(r.date, r.actualMinutes, Integer::sum);
+        }
+        Map<LocalDate, Integer> doneTasksByDay = new HashMap<>();
+        Map<LocalDate, Integer> totalTasksByDay = new HashMap<>();
+        for (Task t : weekTasks) {
+            totalTasksByDay.merge(t.date, 1, Integer::sum);
+            if ("completed".equals(t.status)) {
+                doneTasksByDay.merge(t.date, 1, Integer::sum);
+            }
+        }
+
         List<Map<String, Object>> days = new ArrayList<>();
         List<DayActual> actualByDay = new ArrayList<>();
         int plan = 0, act = 0, done = 0, totalTasks = 0;
 
         for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
             int p = getEffectivePlannedMinutes(user, d);
-            List<TimeRecord> dayRecs = records.findByUserIdAndDateBetween(user.id, d, d);
-            List<Task> dayTasks = tasks.findByUserIdAndDateBetween(user.id, d, d);
-            int a = dayRecs.stream().mapToInt(x -> x.actualMinutes).sum();
-            int td = (int) dayTasks.stream().filter(t -> "completed".equals(t.status)).count();
+            int a = recMinsByDay.getOrDefault(d, 0);
+            int td = doneTasksByDay.getOrDefault(d, 0);
 
             plan += p;
             act += a;
             done += td;
-            totalTasks += dayTasks.size();
+            totalTasks += totalTasksByDay.getOrDefault(d, 0);
             actualByDay.add(new DayActual(d, a));
 
             days.add(m(
@@ -228,7 +244,6 @@ public class InsightsController extends ApiSupport {
 
         DayActual best = AnalyticsCalculator.mostProductiveDay(actualByDay);
         long productiveDays = days.stream().filter(x -> Boolean.TRUE.equals(x.get("isProductive"))).count();
-        List<TimeRecord> weekRecs = records.findByUserIdAndDateBetween(user.id, start, end);
 
         return m(
                 "weekLabel", start + " to " + end,
@@ -244,6 +259,7 @@ public class InsightsController extends ApiSupport {
                 "consistencyScore", AnalyticsCalculator.consistencyScore((int) productiveDays, 7),
                 "mostProductiveDay", best == null ? null : best.fullDayName(),
                 "categoryDistribution", categoryMinutes(user, weekRecs),
+                "timeBySource", timeBySource(user, weekRecs),
                 "dailyData", days
         );
     }
@@ -256,6 +272,17 @@ public class InsightsController extends ApiSupport {
         List<Task> ts = tasks.findByUserIdAndDateBetween(user.id, ym.atDay(1), ym.atEndOfMonth());
         List<TimeRecord> rs = records.findByUserIdAndDateBetween(user.id, ym.atDay(1), ym.atEndOfMonth());
 
+        Map<LocalDate, Integer> recMinsByDay = new HashMap<>();
+        for (TimeRecord r : rs) {
+            recMinsByDay.merge(r.date, r.actualMinutes, Integer::sum);
+        }
+        Map<LocalDate, Long> doneTasksByDay = new HashMap<>();
+        for (Task t : ts) {
+            if ("completed".equals(t.status)) {
+                doneTasksByDay.merge(t.date, 1L, Long::sum);
+            }
+        }
+
         int actual = rs.stream().mapToInt(x -> x.actualMinutes).sum();
         int planned = 0;
         int done = (int) ts.stream().filter(t -> "completed".equals(t.status)).count();
@@ -265,7 +292,7 @@ public class InsightsController extends ApiSupport {
         List<DayActual> actualByDay = new ArrayList<>();
         for (int i = 1; i <= ym.lengthOfMonth(); i++) {
             LocalDate d = ym.atDay(i);
-            int a = records.findByUserIdAndDateBetween(user.id, d, d).stream().mapToInt(x -> x.actualMinutes).sum();
+            int a = recMinsByDay.getOrDefault(d, 0);
             int p = getEffectivePlannedMinutes(user, d);
             planned += p;
             if (AnalyticsCalculator.isProductive(a)) productiveDays++;
@@ -276,7 +303,7 @@ public class InsightsController extends ApiSupport {
                     "actualMinutes", a,
                     "hours", AnalyticsCalculator.hours(a),
                     "plannedHours", AnalyticsCalculator.hours(p),
-                    "tasksDone", tasks.findByUserIdAndDateBetween(user.id, d, d).stream().filter(t -> "completed".equals(t.status)).count()
+                    "tasksDone", doneTasksByDay.getOrDefault(d, 0L)
             ));
         }
 
@@ -293,6 +320,7 @@ public class InsightsController extends ApiSupport {
                 "totalTasks", ts.size(),
                 "completionPercentage", AnalyticsCalculator.completionPercentage(done, ts.size()),
                 "timeByCategory", categoryHours(user, rs),
+                "timeBySource", timeBySource(user, rs),
                 "trendDays", trend,
                 "mostProductiveDays", ranked.stream().map(x -> m(
                         "date", x.date().toString(),
@@ -405,55 +433,81 @@ public class InsightsController extends ApiSupport {
         );
     }
 
-    private List<Map<String, Object>> weekDays(AppUser u, LocalDate end) {
+    private List<Map<String, Object>> weekDays(AppUser u, LocalDate end, Map<LocalDate, Integer> minutesByDate) {
+        LocalDate start = end.minusDays(6);
+        Map<LocalDate, Long> doneTasksByDay = new HashMap<>();
+        for (Task t : tasks.findByUserIdAndDateBetween(u.id, start, end)) {
+            if ("completed".equals(t.status)) {
+                doneTasksByDay.merge(t.date, 1L, Long::sum);
+            }
+        }
         List<Map<String, Object>> x = new ArrayList<>();
-        for (LocalDate d = end.minusDays(6); !d.isAfter(end); d = d.plusDays(1)) {
-            int a = records.findByUserIdAndDateBetween(u.id, d, d).stream().mapToInt(r -> r.actualMinutes).sum();
+        for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
+            int a = minutesByDate.getOrDefault(d, 0);
             x.add(m(
                     "dayName", d.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.ENGLISH),
                     "date", d.toString(),
                     "productiveHours", AnalyticsCalculator.hours(a),
-                    "tasksCompleted", tasks.findByUserIdAndDateBetween(u.id, d, d).stream().filter(t -> "completed".equals(t.status)).count(),
+                    "tasksCompleted", doneTasksByDay.getOrDefault(d, 0L),
                     "isProductive", AnalyticsCalculator.isProductive(a)
             ));
         }
         return x;
     }
 
-    private int calculateStreak(AppUser user, LocalDate today) {
+    private int calculateStreak(LocalDate today, Map<LocalDate, Integer> minutesByDate) {
         int streak = 0;
         LocalDate check = today;
-        int todayMins = records.findByUserIdAndDateBetween(user.id, check, check).stream().mapToInt(r -> r.actualMinutes).sum();
-        if (todayMins > 0) {
+        if (minutesByDate.getOrDefault(check, 0) > 0) {
+            streak++;
+        }
+        check = check.minusDays(1);
+        while (minutesByDate.getOrDefault(check, 0) > 0) {
             streak++;
             check = check.minusDays(1);
-        } else {
-            check = check.minusDays(1);
-        }
-        while (true) {
-            int mins = records.findByUserIdAndDateBetween(user.id, check, check).stream().mapToInt(r -> r.actualMinutes).sum();
-            if (mins > 0) {
-                streak++;
-                check = check.minusDays(1);
-            } else {
-                break;
-            }
         }
         return streak;
     }
 
     private List<Map<String, Object>> byCategory(AppUser u, List<TimeRecord> rs) {
-        return categories.findByUserIdOrderByName(u.id).stream().map(c -> m(
-                "category", m(
-                        "id", id(c.id),
-                        "userId", id(u.id),
-                        "name", c.name,
-                        "color", c.color,
-                        "icon", c.icon,
-                        "createdAt", iso(c.createdAt)
-                ),
-                "minutes", rs.stream().filter(r -> r.category != null && r.category.id.equals(c.id)).mapToInt(r -> r.actualMinutes).sum()
-        )).filter(x -> ((Number) x.get("minutes")).intValue() > 0).toList();
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Category c : categories.findByUserIdOrderByName(u.id)) {
+            int mins = rs.stream()
+                    .filter(r -> r.category != null && r.category.id.equals(c.id))
+                    .mapToInt(r -> r.actualMinutes)
+                    .sum();
+            if (mins > 0) {
+                result.add(m(
+                        "category", m(
+                                "id", id(c.id),
+                                "userId", id(u.id),
+                                "name", c.name,
+                                "color", c.color,
+                                "icon", c.icon,
+                                "createdAt", iso(c.createdAt)
+                        ),
+                        "minutes", mins
+                ));
+            }
+        }
+        int uncategorizedMins = rs.stream()
+                .filter(r -> r.category == null)
+                .mapToInt(r -> r.actualMinutes)
+                .sum();
+        if (uncategorizedMins > 0) {
+            result.add(m(
+                    "category", m(
+                            "id", null,
+                            "userId", id(u.id),
+                            "name", "Uncategorized",
+                            "color", "#64748b",
+                            "icon", "folder",
+                            "createdAt", null
+                    ),
+                    "minutes", uncategorizedMins
+            ));
+        }
+        return result;
     }
 
     private List<Map<String, Object>> categoryMinutes(AppUser u, List<TimeRecord> rs) {
@@ -475,5 +529,57 @@ public class InsightsController extends ApiSupport {
                 "minutes", x.get("minutes"),
                 "hours", AnalyticsCalculator.hours(((Number) x.get("minutes")).intValue())
         )).toList();
+    }
+
+    private Map<String, Object> timeBySource(AppUser u, List<TimeRecord> rs) {
+        int learningMins = 0, roadmapMins = 0, taskMins = 0, timetableMins = 0, generalMins = 0;
+
+        boolean needsFallbackLookups = rs.stream().anyMatch(
+                r -> r.learningAreaId == null && (r.taskId != null || r.roadmapTopicId != null)
+        );
+        Map<UUID, Task> taskMap = new HashMap<>();
+        Map<UUID, UUID> topicToLearningArea = new HashMap<>();
+        if (needsFallbackLookups) {
+            for (Task t : tasks.findByUserIdOrderByDateAscTimeAsc(u.id)) {
+                taskMap.put(t.id, t);
+            }
+            for (Roadmap rm : roadmaps.findByUserIdOrderByCreatedAtDesc(u.id)) {
+                if (rm.learningAreaId != null) {
+                    for (RoadmapTopic topic : rm.topics) {
+                        topicToLearningArea.put(topic.id, rm.learningAreaId);
+                    }
+                }
+            }
+        }
+
+        for (TimeRecord r : rs) {
+            int mins = r.actualMinutes;
+            Task linkedTask = r.taskId == null ? null : taskMap.get(r.taskId);
+            UUID effectiveTopicId = r.roadmapTopicId != null ? r.roadmapTopicId
+                    : (linkedTask == null ? null : linkedTask.roadmapTopicId);
+            UUID effectiveLearningAreaId = r.learningAreaId != null ? r.learningAreaId
+                    : (linkedTask != null && linkedTask.learningAreaId != null ? linkedTask.learningAreaId
+                    : (effectiveTopicId == null ? null : topicToLearningArea.get(effectiveTopicId)));
+
+            if (effectiveLearningAreaId != null) {
+                learningMins += mins;
+            } else if (effectiveTopicId != null) {
+                roadmapMins += mins;
+            } else if (r.taskId != null) {
+                taskMins += mins;
+            } else if (r.timetableEntryId != null) {
+                timetableMins += mins;
+            } else {
+                generalMins += mins;
+            }
+        }
+
+        return m(
+                "learning", m("minutes", learningMins, "hours", AnalyticsCalculator.hours(learningMins)),
+                "roadmap", m("minutes", roadmapMins, "hours", AnalyticsCalculator.hours(roadmapMins)),
+                "task", m("minutes", taskMins, "hours", AnalyticsCalculator.hours(taskMins)),
+                "timetable", m("minutes", timetableMins, "hours", AnalyticsCalculator.hours(timetableMins)),
+                "general", m("minutes", generalMins, "hours", AnalyticsCalculator.hours(generalMins))
+        );
     }
 }
