@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { switchOrStartTimer, TimerSwitchStartError } from './timerSwitch.js';
+import { isSameTimerTarget, switchOrStartTimer, TimerSwitchStartError } from './timerSwitch.js';
 import type { ActiveTimer, TimeRecord } from '../types.js';
 
 function makeActive(overrides: Partial<ActiveTimer> = {}): ActiveTimer {
@@ -144,4 +144,17 @@ test('switchOrStartTimer throws TimerSwitchStartError with stoppedRecord if star
   assert.ok(caught instanceof TimerSwitchStartError);
   assert.equal(caught.stoppedRecord.id, 'rec-saved');
   assert.equal(caught.stoppedRecord.actualMinutes, 22);
+});
+
+test('isSameTimerTarget detects same task/learning/timetable vs different work', () => {
+  const activeTask = makeActive({ taskId: 'task-jsbs', title: 'Jsbs' });
+  assert.equal(isSameTimerTarget(activeTask, { title: 'Jsbs', taskId: 'task-jsbs', plannedMinutes: 30 }), true);
+  assert.equal(isSameTimerTarget(activeTask, { title: 'Other', taskId: 'task-2', plannedMinutes: 30 }), false);
+  assert.equal(isSameTimerTarget(activeTask, { title: 'Course', learningAreaId: 'area-1', plannedMinutes: 45 }), false);
+
+  const activeLearning = makeActive({ learningAreaId: 'area-1', title: 'DSA' });
+  assert.equal(isSameTimerTarget(activeLearning, { title: 'DSA', learningAreaId: 'area-1', plannedMinutes: 45 }), true);
+  assert.equal(isSameTimerTarget(activeLearning, { title: 'Jsbs', taskId: 'task-jsbs', plannedMinutes: 30 }), false);
+
+  assert.equal(isSameTimerTarget(null, { title: 'Jsbs', taskId: 'task-jsbs', plannedMinutes: 30 }), false);
 });

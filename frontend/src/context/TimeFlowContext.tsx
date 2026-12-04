@@ -14,6 +14,17 @@ import {
   resumeTimerState,
   saveTimerPauseState,
 } from '../lib/timerState.js';
+import { isSameTimerTarget } from '../lib/timerSwitch.js';
+
+const TIMER_SYNC_KEY = 'timeflow_timer_sync';
+
+function notifyTimerTabs() {
+  try {
+    window.localStorage.setItem(TIMER_SYNC_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
 
 export type NavTab =
   | 'dashboard'
@@ -381,6 +392,35 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
     };
   }, [activeTimer, pauseState]);
 
+  // Multi-tab and app-return synchronization: re-fetch server timer when tab
+  // regains focus/visibility or another tab updates TIMER_SYNC_KEY.
+  useEffect(() => {
+    if (!user) return;
+    let lastSyncAt = 0;
+    const syncFromServer = () => {
+      const now = Date.now();
+      if (now - lastSyncAt < 2000) return;
+      lastSyncAt = now;
+      void refreshTimer();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncFromServer();
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TIMER_SYNC_KEY) {
+        void refreshTimer();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', syncFromServer);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', syncFromServer);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [user, refreshTimer]);
+
   const startTimer = async (payload: {
     title: string;
     taskId?: string;
@@ -394,6 +434,16 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       showToast('Timer update already in progress, please wait…', 'info');
       return;
     }
+
+    if (isSameTimerTarget(activeTimer, payload)) {
+      if (pauseState?.isPaused) {
+        await resumeTimer();
+      } else {
+        showToast(`Already tracking "${activeTimer?.title}"`, 'info');
+      }
+      return;
+    }
+
     timerSwitchInFlight.current = true;
     setTimerBusy(true);
     try {
@@ -408,6 +458,7 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       setActiveTimer(result.active);
       setPauseState(initialPause);
       saveTimerPauseState(initialPause, window.localStorage);
+      notifyTimerTabs();
 
       if (result.stoppedRecord) {
         showToast(
@@ -440,6 +491,7 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       setPauseState(next);
       saveTimerPauseState(next, window.localStorage);
       setElapsedSeconds(computeElapsedSeconds(updated, next, Date.now()));
+      notifyTimerTabs();
       showToast('Timer paused', 'info');
     } catch (e: any) {
       showToast(e.message || 'Failed to pause timer', 'error');
@@ -463,6 +515,7 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       setPauseState(next);
       saveTimerPauseState(next, window.localStorage);
       setElapsedSeconds(computeElapsedSeconds(updated, next, Date.now()));
+      notifyTimerTabs();
       showToast('Timer resumed', 'success');
     } catch (e: any) {
       showToast(e.message || 'Failed to resume timer', 'error');
@@ -482,6 +535,7 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       setPauseState(null);
       clearTimerPauseState(window.localStorage);
       setElapsedSeconds(0);
+      notifyTimerTabs();
       showToast(`Logged ${record.actualMinutes}m for "${record.title}"`, 'success');
       window.dispatchEvent(new CustomEvent('timeflow_record_updated'));
       window.dispatchEvent(new CustomEvent('timeflow_task_updated'));

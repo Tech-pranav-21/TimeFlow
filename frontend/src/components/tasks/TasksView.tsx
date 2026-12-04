@@ -30,7 +30,7 @@ type TaskDateScope = 'all' | 'today' | 'upcoming' | 'overdue';
 const PRIORITY_ORDER: Record<Priority, number> = { urgent: 4, high: 3, medium: 2, low: 1 };
 
 export const TasksView: React.FC = () => {
-  const { categories, startTimer, setIsAddTaskOpen, showToast, appTimezone, timeFormat } = useTimeFlow();
+  const { categories, activeTimer, timerBusy, startTimer, setIsAddTaskOpen, showToast, appTimezone, timeFormat } = useTimeFlow();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -382,9 +382,10 @@ export const TasksView: React.FC = () => {
                             )}
                             {!isCompleted && (
                               <Button
-                                variant="subtle"
+                                variant={activeTimer?.taskId === task.id ? 'primary' : 'subtle'}
                                 size="sm"
-                                aria-label={`Track time for ${task.title}`}
+                                disabled={timerBusy}
+                                aria-label={activeTimer?.taskId === task.id ? `Tracking ${task.title}` : `Track time for ${task.title}`}
                                 leadingIcon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
                                 onClick={() =>
                                   startTimer({
@@ -396,7 +397,7 @@ export const TasksView: React.FC = () => {
                                 }
                                 className="min-h-11 px-3.5"
                               >
-                                Track
+                                {activeTimer?.taskId === task.id ? 'Tracking' : 'Track'}
                               </Button>
                             )}
                             <IconButton
@@ -488,8 +489,9 @@ export const TasksView: React.FC = () => {
                           )}
                           {!isCompleted && (
                             <IconButton
-                              label={`Track time for ${task.title}`}
+                              label={activeTimer?.taskId === task.id ? `Tracking ${task.title}` : `Track time for ${task.title}`}
                               size="sm"
+                              disabled={timerBusy}
                               variant="ghost"
                               icon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
                               onClick={() =>
@@ -500,7 +502,11 @@ export const TasksView: React.FC = () => {
                                   plannedMinutes: task.estimatedTimeMinutes || 30,
                                 })
                               }
-                              className="text-brand-600 hover:bg-brand-50 hover:text-brand-700"
+                              className={cn(
+                                activeTimer?.taskId === task.id
+                                  ? 'bg-brand-50 text-brand-700 ring-1 ring-brand-300'
+                                  : 'text-brand-600 hover:bg-brand-50 hover:text-brand-700'
+                              )}
                             />
                           )}
                           <IconButton

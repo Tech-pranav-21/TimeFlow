@@ -97,16 +97,24 @@ export const FloatingTimerBubble: React.FC = () => {
   if (!vm) return null;
 
   return (
-    <aside
-      aria-label="Global active timer"
-      className="fixed bottom-20 right-4 z-40 flex flex-col items-end gap-2 md:bottom-6 md:right-6"
-    >
+    <>
       {expanded && (
         <div
-          role="dialog"
-          aria-label="Active timer details"
-          className="w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-line bg-surface p-4 shadow-lift animate-fade-in"
-        >
+          aria-hidden="true"
+          onClick={() => setExpanded(false)}
+          className="fixed inset-0 z-30 bg-slate-950/25 backdrop-blur-[1px] lg:hidden"
+        />
+      )}
+      <aside
+        aria-label="Global active timer"
+        className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-3 z-40 flex max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2 lg:bottom-6 lg:right-6"
+      >
+        {expanded && (
+          <div
+            role="dialog"
+            aria-label="Active timer details"
+            className="w-[min(calc(100vw-1.5rem),22rem)] max-h-[calc(100dvh-11rem)] overflow-y-auto rounded-2xl border border-line bg-surface p-4 shadow-2xl animate-fade-in"
+          >
           <div className="flex items-start justify-between gap-2 border-b border-line pb-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -262,5 +270,6 @@ export const FloatingTimerBubble: React.FC = () => {
         </span>
       </button>
     </aside>
+    </>
   );
 };

@@ -29,6 +29,30 @@ export interface TimerSwitchResult {
   active: ActiveTimer;
 }
 
+export function isSameTimerTarget(
+  currentActive: ActiveTimer | null,
+  payload: StartTimerPayload
+): boolean {
+  if (!currentActive) return false;
+  if (payload.taskId && currentActive.taskId) {
+    return payload.taskId === currentActive.taskId;
+  }
+  if (payload.timetableEntryId && currentActive.timetableEntryId) {
+    return payload.timetableEntryId === currentActive.timetableEntryId;
+  }
+  if (
+    payload.learningAreaId &&
+    currentActive.learningAreaId &&
+    !payload.taskId &&
+    !currentActive.taskId &&
+    !payload.roadmapTopicId &&
+    !currentActive.roadmapTopicId
+  ) {
+    return payload.learningAreaId === currentActive.learningAreaId;
+  }
+  return false;
+}
+
 /**
  * Safely switches from an already-active timer (e.g. Learning -> Task or Task -> Learning)
  * by stopping and persisting the current session before starting the next one.

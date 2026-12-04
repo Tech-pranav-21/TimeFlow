@@ -77,6 +77,7 @@ const MainLayout: React.FC = () => {
     setIsFeedbackModalOpen,
     isNotificationsOpen,
     setIsNotificationsOpen,
+    activeTimer,
     toastMessage,
     dismissToast,
   } = useTimeFlow();
@@ -155,7 +156,15 @@ const MainLayout: React.FC = () => {
         <Navbar />
 
         {/* Workspace */}
-        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 pb-[calc(4.5rem+env(safe-area-inset-bottom))] focus:outline-none lg:pb-0">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className={
+            activeTimer
+              ? 'min-w-0 flex-1 pb-[calc(9.5rem+env(safe-area-inset-bottom))] focus:outline-none lg:pb-24'
+              : 'min-w-0 flex-1 pb-[calc(4.5rem+env(safe-area-inset-bottom))] focus:outline-none lg:pb-0'
+          }
+        >
           <div className="mx-auto w-full max-w-7xl px-4 py-5 sm:px-6 sm:py-7 lg:px-8">
             <p role="status" className="sr-only">
               {pageLabel} page

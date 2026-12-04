@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bell, Clock, Compass, LogOut, Menu, MessageSquare, Pause, Play, Plus, Calendar, Search, Square, Tags } from 'lucide-react';
+import { Bell, Clock, Compass, LogOut, Menu, MessageSquare, Plus, Calendar, Search, Tags } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { Badge, Button, IconButton, cn } from '../ui/index.js';
@@ -22,9 +22,6 @@ export const Navbar: React.FC = () => {
     activeTimer,
     elapsedSeconds,
     isTimerPaused,
-    pauseTimer,
-    resumeTimer,
-    stopTimer,
     setIsAddTaskOpen,
     setIsAddActivityOpen,
     setIsCategoriesModalOpen,
@@ -97,16 +94,18 @@ export const Navbar: React.FC = () => {
 
       {/* Right: Active timer + Actions + User avatar */}
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-        {/* Active Timer Pill if running or paused */}
+        {/* Compact Active Timer status indicator (primary controls live in FloatingTimerBubble) */}
         {activeTimer && (
-          <div
-            role="timer"
-            aria-label={`Timer ${isTimerPaused ? 'paused' : 'running'}: ${activeTimer.title}`}
+          <button
+            type="button"
+            onClick={() => setActiveTab('tracking')}
+            aria-label={`Active timer (${isTimerPaused ? 'paused' : 'running'}): ${activeTimer.title}, ${formatSeconds(elapsedSeconds)}. Open time tracking`}
+            title={`${activeTimer.title} (${isTimerPaused ? 'Paused' : 'Running'})`}
             className={cn(
-              'flex items-center gap-1.5 rounded-xl border py-1 pl-2.5 pr-1 sm:gap-2',
+              'hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors',
               isTimerPaused
-                ? 'border-amber-200 bg-amber-50'
-                : 'border-rose-200 bg-rose-50'
+                ? 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                : 'border-rose-200 bg-rose-50 text-rose-900 hover:bg-rose-100'
             )}
           >
             <span aria-hidden="true" className="relative flex h-2 w-2">
@@ -115,27 +114,8 @@ export const Navbar: React.FC = () => {
               )}
               <span className={cn('relative inline-flex h-2 w-2 rounded-full', isTimerPaused ? 'bg-amber-500' : 'bg-rose-600')} />
             </span>
-            <span className={cn('hidden max-w-[9rem] truncate text-xs font-medium sm:inline', isTimerPaused ? 'text-amber-950' : 'text-rose-950')}>
-              {activeTimer.title}
-            </span>
-            <span className={cn('font-mono text-xs font-semibold tabular-nums', isTimerPaused ? 'text-amber-800' : 'text-rose-800')}>
-              {formatSeconds(elapsedSeconds)}
-            </span>
-            <IconButton
-              label={isTimerPaused ? 'Resume timer' : 'Pause timer'}
-              size="sm"
-              variant="ghost"
-              icon={isTimerPaused ? <Play aria-hidden="true" className="h-3 w-3 fill-current" /> : <Pause aria-hidden="true" className="h-3 w-3" />}
-              onClick={() => (isTimerPaused ? resumeTimer() : pauseTimer())}
-            />
-            <IconButton
-              label="Stop timer and save time"
-              size="sm"
-              variant="danger-subtle"
-              icon={<Square aria-hidden="true" className="h-3 w-3 fill-current" />}
-              onClick={() => stopTimer()}
-            />
-          </div>
+            <span className="font-mono tabular-nums">{formatSeconds(elapsedSeconds)}</span>
+          </button>
         )}
 
         {/* Notification Bell with unread count badge */}

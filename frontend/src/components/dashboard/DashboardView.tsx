@@ -208,6 +208,8 @@ export const DashboardView: React.FC = () => {
   const { user } = useAuth();
   const {
     setActiveTab,
+    activeTimer,
+    timerBusy,
     startTimer,
     setIsAddTaskOpen,
     setIsAddActivityOpen,
@@ -521,6 +523,7 @@ export const DashboardView: React.FC = () => {
           <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
             <Button
               size="md"
+              disabled={timerBusy}
               leadingIcon={<Play aria-hidden="true" className="h-4 w-4 fill-current" />}
               onClick={() => {
                 if (data.currentActivity && data.currentActivity.type !== 'free') {
@@ -604,6 +607,7 @@ export const DashboardView: React.FC = () => {
                         <IconButton
                           label={`Start timer for ${item.title}`}
                           size="sm"
+                          disabled={timerBusy}
                           icon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
                           onClick={() =>
                             startTimer({
@@ -713,11 +717,17 @@ export const DashboardView: React.FC = () => {
                         </span>
                         {!isDone && (
                           <IconButton
-                            label={`Start tracking ${task.title}`}
+                            label={activeTimer?.taskId === task.id ? `Currently tracking ${task.title}` : `Start tracking ${task.title}`}
                             size="sm"
+                            disabled={timerBusy}
                             icon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
                             onClick={() => handleStartTaskTimer(task)}
-                            className="min-h-11 min-w-11 opacity-100 sm:min-h-0 sm:min-w-0 sm:opacity-70 sm:hover:opacity-100"
+                            className={cn(
+                              'min-h-11 min-w-11 sm:min-h-0 sm:min-w-0',
+                              activeTimer?.taskId === task.id
+                                ? 'bg-brand-50 text-brand-700 opacity-100 ring-1 ring-brand-300'
+                                : 'opacity-100 sm:opacity-70 sm:hover:opacity-100'
+                            )}
                           />
                         )}
                       </div>

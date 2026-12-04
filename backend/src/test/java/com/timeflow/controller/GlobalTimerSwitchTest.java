@@ -152,4 +152,83 @@ class GlobalTimerSwitchTest {
         verify(timers, never()).delete(any());
         verify(records, never()).save(any());
     }
+
+    @Test
+    void switchSupportsTaskToTaskAndTaskToLearningAndRestoresPausedActiveTimer() {
+        UUID taskAId = UUID.randomUUID();
+        Task taskA = new Task();
+        taskA.id = taskAId;
+        taskA.user = user;
+        taskA.title = "Task A";
+
+        UUID taskBId = UUID.randomUUID();
+        Task taskB = new Task();
+        taskB.id = taskBId;
+        taskB.user = user;
+        taskB.title = "Task B";
+
+        UUID areaId = UUID.randomUUID();
+        LearningArea area = new LearningArea();
+        area.id = areaId;
+        area.user = user;
+        area.title = "System Design";
+
+        ActiveTimer activeA = new ActiveTimer();
+        activeA.id = UUID.randomUUID();
+        activeA.user = user;
+        activeA.title = "Task A";
+        activeA.taskId = taskAId;
+        activeA.startTime = Instant.now().minusSeconds(600);
+
+        when(timers.findByUserId(userId)).thenReturn(Optional.of(activeA));
+        when(tasks.findByIdAndUserId(taskBId, userId)).thenReturn(Optional.of(taskB));
+        when(areas.findByIdAndUserId(areaId, userId)).thenReturn(Optional.of(area));
+
+        // Task A -> Task B
+        Map<String, Object> switchedB = controller.switchTimer(user, Map.of(
+                "title", "Task B",
+                "taskId", taskBId.toString(),
+                "plannedMinutes", 30
+        ));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> stoppedA = (Map<String, Object>) switchedB.get("stoppedRecord");
+        assertEquals("Task A", stoppedA.get("title"));
+        assertEquals(10, stoppedA.get("actualMinutes"));
+
+        // Task B -> Learning (paused)
+        ActiveTimer activeB = new ActiveTimer();
+        activeB.id = UUID.randomUUID();
+        activeB.user = user;
+        activeB.title = "Task B";
+        activeB.taskId = taskBId;
+        activeB.startTime = Instant.now().minusSeconds(300);
+        when(timers.findByUserId(userId)).thenReturn(Optional.of(activeB));
+
+        Map<String, Object> switchedLearn = controller.switchTimer(user, Map.of(
+                "title", "System Design",
+                "learningAreaId", areaId.toString(),
+                "plannedMinutes", 45
+        ));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> activeLearn = (Map<String, Object>) switchedLearn.get("active");
+        assertEquals(areaId.toString(), activeLearn.get("learningAreaId"));
+
+        // Restore paused timer via GET /api/timer/active
+        ActiveTimer pausedLearn = new ActiveTimer();
+        pausedLearn.id = UUID.randomUUID();
+        pausedLearn.user = user;
+        pausedLearn.title = "System Design";
+        pausedLearn.learningAreaId = areaId;
+        pausedLearn.isPaused = true;
+        pausedLearn.pausedAt = Instant.now().minusSeconds(30);
+        pausedLearn.accumulatedPausedSeconds = 90L;
+        when(timers.findByUserId(userId)).thenReturn(Optional.of(pausedLearn));
+
+        Map<String, Object> restored = controller.active(user);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> restoredActive = (Map<String, Object>) restored.get("active");
+        assertEquals(true, restoredActive.get("isPaused"));
+        assertEquals(90L, restoredActive.get("accumulatedPausedSeconds"));
+        assertEquals("System Design", restoredActive.get("title"));
+    }
 }
