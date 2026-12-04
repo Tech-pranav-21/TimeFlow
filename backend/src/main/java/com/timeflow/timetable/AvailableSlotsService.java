@@ -43,8 +43,9 @@ public class AvailableSlotsService extends ApiSupport {
 
     public Map<String, Object> availableSlots(AppUser user, LocalDate date) {
         List<AvailableSlotsCalculator.OccupiedBlock> occupied = new ArrayList<>();
-        occupied.addAll(timetableBlocks(user, date));
-        occupied.addAll(taskBlocks(user, date));
+        Set<UUID> pinnedTaskIds = new HashSet<>();
+        occupied.addAll(timetableBlocks(user, date, pinnedTaskIds));
+        occupied.addAll(taskBlocks(user, date, pinnedTaskIds));
 
         LocalTime[] window = dayWindow(user, date);
         AvailableSlotsCalculator.Result result = AvailableSlotsCalculator.compute(window[0], window[1], occupied);
@@ -79,7 +80,7 @@ public class AvailableSlotsService extends ApiSupport {
      * keep the typical-day window as the search range on working days.
      * Non-working days still use actual timetable/holiday entries if present.
      */
-    private List<AvailableSlotsCalculator.OccupiedBlock> timetableBlocks(AppUser user, LocalDate date) {
+    private List<AvailableSlotsCalculator.OccupiedBlock> timetableBlocks(AppUser user, LocalDate date, Set<UUID> pinnedTaskIds) {
         Optional<HolidayOverride> ho = overrides.findByUserIdAndDate(user.id, date);
         if (ho.isPresent() && ho.get().useHolidaySchedule) {
             HolidaySchedule hs = holidays.findByUserId(user.id).orElse(null);
@@ -96,6 +97,11 @@ public class AvailableSlotsService extends ApiSupport {
         return months.findByUserIdAndMonthAndType(user.id, date.toString().substring(0, 7), "normal")
                 .map(m -> m.entries.stream()
                         .filter(e -> e.date.equals(date))
+                        .peek(e -> {
+                            if (e.taskId != null) {
+                                pinnedTaskIds.add(e.taskId);
+                            }
+                        })
                         .map(e -> new AvailableSlotsCalculator.OccupiedBlock(
                                 e.title,
                                 e.startTime,
@@ -107,9 +113,12 @@ public class AvailableSlotsService extends ApiSupport {
                 .orElse(List.of());
     }
 
-    private List<AvailableSlotsCalculator.OccupiedBlock> taskBlocks(AppUser user, LocalDate date) {
+    private List<AvailableSlotsCalculator.OccupiedBlock> taskBlocks(AppUser user, LocalDate date, Set<UUID> pinnedTaskIds) {
         List<AvailableSlotsCalculator.OccupiedBlock> blocks = new ArrayList<>();
         for (Task t : tasks.findByUserIdAndDateBetween(user.id, date, date)) {
+            if (t.id != null && pinnedTaskIds.contains(t.id)) {
+                continue;
+            }
             LocalTime start = AvailableSlotsCalculator.parse(t.time);
             if (start == null) {
                 continue;

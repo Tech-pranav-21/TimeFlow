@@ -1,11 +1,13 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Lock, Unlock, Plus, Palmtree, ChevronLeft, ChevronRight, Copy, Trash2, Check, Sparkles, CalendarDays } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Lock, Unlock, Plus, Palmtree, ChevronLeft, ChevronRight, Copy, Trash2, Check, Sparkles, CalendarDays, Play, Edit3, CheckSquare, GraduationCap, Milestone } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appTodayStr, dayOfWeekOf, monthStrOf, addDaysToDateStr } from '../../lib/appDate.js';
 import { formatTimeOfDay } from '../../lib/userPreferences.js';
-import type { Timetable, TimetableEntry, HolidaySchedule, HolidayOverride, DayOfWeek, AvailableTimeSlots } from '../../types.js';
+import { buildTimetableDayItems, computeDurationMinutes } from '../../lib/timetableTasks.js';
+import type { Timetable, TimetableEntry, HolidaySchedule, HolidayOverride, DayOfWeek, AvailableTimeSlots, Task } from '../../types.js';
 import { AddActivityModal } from '../modals/AddActivityModal.js';
+import { AddTaskModal } from '../modals/AddTaskModal.js';
 import { MonthRolloverModal } from '../modals/MonthRolloverModal.js';
 import { MonthlyCalendarView } from './MonthlyCalendarView.js';
 import { DateScheduleModal } from './DateScheduleModal.js';
@@ -44,7 +46,18 @@ const DAY_LABELS: { value: DayOfWeek; name: string }[] = [
 ];
 
 export const TimetableView: React.FC = () => {
-  const { categories, showToast, setIsAddTaskOpen, openAddTaskModal, navigateToItem, settings, appTimezone, timeFormat } = useTimeFlow();
+  const {
+    categories,
+    showToast,
+    openAddTaskModal,
+    navigateToItem,
+    activeTimer,
+    timerBusy,
+    startTimer,
+    settings,
+    appTimezone,
+    timeFormat,
+  } = useTimeFlow();
   // App-timezone "today", not the browser's own clock (Issue 24) - this
   // drives the today-lock rule (isToday below) and the week/day date
   // mapping, both of which must agree with the backend's own
@@ -69,6 +82,8 @@ export const TimetableView: React.FC = () => {
   const [timetable, setTimetable] = useState<Timetable | null>(null);
   const [holidaySchedule, setHolidaySchedule] = useState<HolidaySchedule | null>(null);
   const [tomorrowHolidayOverride, setTomorrowHolidayOverride] = useState<HolidayOverride | null>(null);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const confirm = useConfirm();
@@ -133,6 +148,24 @@ export const TimetableView: React.FC = () => {
       // ignore
     }
   }, []);
+
+  const loadTasks = useCallback(async () => {
+    try {
+      const data = await api.getTasks();
+      setTasks(data);
+    } catch {
+      // ignore background task fetch failure
+    }
+  }, []);
+
+  const taskMap = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);
+
+  useEffect(() => {
+    loadTasks();
+    const handleTaskUpdate = () => loadTasks();
+    window.addEventListener('timeflow_task_updated', handleTaskUpdate);
+    return () => window.removeEventListener('timeflow_task_updated', handleTaskUpdate);
+  }, [loadTasks]);
 
   useEffect(() => {
     if (mode === 'normal') {
@@ -473,6 +506,11 @@ export const TimetableView: React.FC = () => {
                     const dayEntries = (timetable?.entries || [])
                       .filter(e => (e.date ? e.date === dateForDay : e.dayOfWeek === day.value))
                       .sort((a, b) => a.startTime.localeCompare(b.startTime));
+                    const isDayHoliday = holidayOverrides.some(h => h.date === dateForDay && h.useHolidaySchedule);
+                    const effectiveDayEntries = isDayHoliday
+                      ? (holidaySchedule?.entries || []).map(e => ({ ...e, dayOfWeek: day.value, date: dateForDay, isOverride: true, isHolidayEntry: true }))
+                      : dayEntries;
+                    const dayItems = buildTimetableDayItems(effectiveDayEntries, tasks, dateForDay, isDayHoliday);
 
                     return (
                       <li key={day.value} className="min-w-0">
@@ -500,57 +538,153 @@ export const TimetableView: React.FC = () => {
                                 </p>
                               )}
                             </div>
-                            <Badge tone="neutral" className="tabular-nums" aria-label={`${dayEntries.length} activities`}>
-                              {dayEntries.length}
+                            <Badge tone="neutral" className="tabular-nums" aria-label={`${dayItems.length} items`}>
+                              {dayItems.length}
                             </Badge>
                           </div>
 
                           <div className="min-h-40 flex-1 space-y-2 p-2">
-                            {dayEntries.length === 0 ? (
+                            {dayItems.length === 0 ? (
                               <p className="flex h-full min-h-32 items-center justify-center p-4 text-center text-xs text-ink-subtle">Free / open</p>
                             ) : (
-                              dayEntries.map(entry => {
-                                const cat = entry.categoryId ? catMap.get(entry.categoryId) : undefined;
+                              dayItems.map(item => {
+                                const cat = item.categoryId ? catMap.get(item.categoryId) : undefined;
+                                if (item.kind === 'task') {
+                                  const t = item.task;
+                                  const isDone = t.status === 'completed';
+                                  return (
+                                    <div key={item.id} className={cn('space-y-1.5 rounded-card border border-dashed border-brand-300 bg-brand-50/30 p-2.5 shadow-card dark:bg-brand-950/20', isDone && 'opacity-70')}>
+                                      <div className="flex items-start justify-between gap-1">
+                                        <span className="text-xs font-semibold tabular-nums text-brand-800 dark:text-brand-300">
+                                          {formatTimeOfDay(item.startTime, timeFormat)} – {formatTimeOfDay(item.endTime, timeFormat)}
+                                        </span>
+                                        <div className="flex items-center gap-0.5">
+                                          {!isDone && (
+                                            <IconButton
+                                              label={`Track ${t.title}`}
+                                              size="sm"
+                                              disabled={timerBusy}
+                                              variant="ghost"
+                                              icon={<Play aria-hidden="true" className="h-3 w-3 fill-current" />}
+                                              onClick={() =>
+                                                startTimer({
+                                                  title: t.title,
+                                                  taskId: t.id,
+                                                  learningAreaId: t.learningAreaId,
+                                                  roadmapTopicId: t.roadmapTopicId,
+                                                  categoryId: t.categoryId,
+                                                  plannedMinutes: t.estimatedTimeMinutes || 30,
+                                                })
+                                              }
+                                            />
+                                          )}
+                                          <IconButton
+                                            label={`Edit task ${t.title}`}
+                                            size="sm"
+                                            variant="ghost"
+                                            icon={<Edit3 aria-hidden="true" className="h-3 w-3" />}
+                                            onClick={() => setEditingTask(t)}
+                                          />
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => navigateToItem('tasks', t.id)}
+                                        className={cn('block w-full text-left break-words text-sm font-medium leading-snug text-ink hover:text-brand-700', isDone && 'line-through text-ink-subtle')}
+                                        title="Open task in Tasks"
+                                      >
+                                        {t.title}
+                                      </button>
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        <Badge tone="brand">Task</Badge>
+                                        <Badge tone={isDone ? 'success' : 'neutral'}>{t.status.replace('_', ' ')}</Badge>
+                                      </div>
+                                      {cat && <CategoryChip name={cat.name} color={cat.color} />}
+                                    </div>
+                                  );
+                                }
+
+                                const entry = item.entry;
                                 return (
                                   <div key={entry.id} className="space-y-1.5 rounded-card border border-line bg-surface p-2.5 shadow-card">
                                     <div className="flex items-start justify-between gap-1">
                                       <span className="text-xs font-semibold tabular-nums text-ink-soft">
                                         {formatTimeOfDay(entry.startTime, timeFormat)} – {formatTimeOfDay(entry.endTime, timeFormat)}
                                       </span>
-                                      {!isLockedForEdits ? (
-                                        <IconButton
-                                          label={`Delete ${entry.title}`}
-                                          size="sm"
-                                          variant="ghost-danger"
-                                          className="-mr-1.5 -mt-1.5"
-                                          icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />}
-                                          onClick={() => handleDeleteNormalEntry(entry.id, day.value)}
-                                        />
-                                      ) : (
-                                        <span className="text-ink-subtle" title="Locked">
-                                          <Lock aria-hidden="true" className="h-3 w-3" />
-                                          <span className="sr-only">Locked</span>
-                                        </span>
-                                      )}
+                                      <div className="flex items-center gap-0.5">
+                                        {!entry.isHolidayEntry && (
+                                          <IconButton
+                                            label={`Track ${entry.title}`}
+                                            size="sm"
+                                            disabled={timerBusy}
+                                            variant="ghost"
+                                            icon={<Play aria-hidden="true" className="h-3 w-3 fill-current" />}
+                                            onClick={() =>
+                                              startTimer({
+                                                title: entry.title,
+                                                timetableEntryId: entry.id,
+                                                taskId: entry.taskId,
+                                                learningAreaId: entry.learningAreaId,
+                                                roadmapTopicId: entry.roadmapTopicId,
+                                                categoryId: entry.categoryId,
+                                                plannedMinutes: computeDurationMinutes(entry.startTime, entry.endTime),
+                                              })
+                                            }
+                                          />
+                                        )}
+                                        {!isLockedForEdits && !entry.isHolidayEntry ? (
+                                          <IconButton
+                                            label={`Delete ${entry.title}`}
+                                            size="sm"
+                                            variant="ghost-danger"
+                                            className="-mr-1.5 -mt-1.5"
+                                            icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />}
+                                            onClick={() => handleDeleteNormalEntry(entry.id, day.value)}
+                                          />
+                                        ) : (
+                                          <span className="text-ink-subtle" title="Locked">
+                                            <Lock aria-hidden="true" className="h-3 w-3" />
+                                            <span className="sr-only">Locked</span>
+                                          </span>
+                                        )}
+                                      </div>
                                     </div>
                                     <p className="break-words text-sm font-medium leading-snug text-ink">{entry.title}</p>
                                     {entry.description && <p className="line-clamp-2 break-words text-xs text-ink-muted">{entry.description}</p>}
-                                    {(entry.learningAreaTitle || entry.roadmapTopicTitle) && (
+                                    {(entry.taskId || entry.learningAreaTitle || entry.roadmapTopicTitle) && (
                                       <div className="flex flex-wrap gap-1 pt-0.5">
+                                        {entry.taskId && (
+                                          <button
+                                            type="button"
+                                            onClick={() => navigateToItem('tasks', entry.taskId)}
+                                            className="inline-flex max-w-full items-center gap-1 rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-semibold text-brand-800 hover:bg-brand-100 dark:bg-brand-950/50 dark:text-brand-300"
+                                            title="Open pinned task"
+                                          >
+                                            <CheckSquare className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                            <span className="truncate">{taskMap.get(entry.taskId)?.title || 'Task'}</span>
+                                          </button>
+                                        )}
                                         {entry.learningAreaTitle && (
                                           <button
                                             type="button"
                                             onClick={() => entry.learningAreaId && navigateToItem('learning', entry.learningAreaId)}
-                                            className="inline-flex items-center gap-1 rounded bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300"
+                                            className="inline-flex max-w-full items-center gap-1 rounded bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300"
                                             title="Open learning goal"
                                           >
-                                            {entry.learningAreaTitle}
+                                            <GraduationCap className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                            <span className="truncate">{entry.learningAreaTitle}</span>
                                           </button>
                                         )}
                                         {entry.roadmapTopicTitle && (
-                                          <span className="inline-flex items-center rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800 dark:bg-purple-950/50 dark:text-purple-300">
-                                            {entry.roadmapTopicTitle}
-                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() => entry.roadmapTopicId && navigateToItem('roadmap', entry.roadmapTopicId)}
+                                            className="inline-flex max-w-full items-center gap-1 rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800 hover:bg-purple-100 dark:bg-purple-950/50 dark:text-purple-300"
+                                            title="Open roadmap topic"
+                                          >
+                                            <Milestone className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                            <span className="truncate">{entry.roadmapTopicTitle}</span>
+                                          </button>
                                         )}
                                       </div>
                                     )}
@@ -631,41 +765,126 @@ export const TimetableView: React.FC = () => {
                       const dayEntries = (timetable?.entries || [])
                         .filter(e => (e.date ? e.date === dayDate : e.dayOfWeek === selectedDay))
                         .sort((a, b) => a.startTime.localeCompare(b.startTime));
+                      const isDayHoliday = holidayOverrides.some(h => h.date === dayDate && h.useHolidaySchedule);
+                      const effectiveDayEntries = isDayHoliday
+                        ? (holidaySchedule?.entries || []).map(e => ({ ...e, dayOfWeek: selectedDay, date: dayDate, isOverride: true, isHolidayEntry: true }))
+                        : dayEntries;
+                      const dayItems = buildTimetableDayItems(effectiveDayEntries, tasks, dayDate, isDayHoliday);
 
-                      if (dayEntries.length === 0) {
+                      if (dayItems.length === 0) {
                         return <EmptyState icon={<CalendarDays />} title="Nothing scheduled" description="No scheduled activities for this day. The entire day is open for flexible tasks." />;
                       }
 
                       return (
                         <ul className="space-y-3">
-                          {dayEntries.map(entry => {
-                            const cat = entry.categoryId ? catMap.get(entry.categoryId) : undefined;
+                          {dayItems.map(item => {
+                            const cat = item.categoryId ? catMap.get(item.categoryId) : undefined;
+                            if (item.kind === 'task') {
+                              const t = item.task;
+                              const isDone = t.status === 'completed';
+                              return (
+                                <li key={item.id} className={cn('flex flex-wrap items-center justify-between gap-3 rounded-card border border-dashed border-brand-300 bg-brand-50/30 p-3.5 dark:bg-brand-950/20', isDone && 'opacity-70')}>
+                                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                                    <span className="shrink-0 rounded-md border border-brand-200 bg-surface px-2.5 py-1 text-xs font-semibold tabular-nums text-brand-800 dark:text-brand-300">
+                                      {formatTimeOfDay(item.startTime, timeFormat)} – {formatTimeOfDay(item.endTime, timeFormat)}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => navigateToItem('tasks', t.id)}
+                                        className={cn('block text-left break-words text-sm font-semibold text-ink hover:text-brand-700', isDone && 'line-through text-ink-subtle')}
+                                        title="Open task in Tasks"
+                                      >
+                                        {t.title}
+                                      </button>
+                                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                        <Badge tone="brand">Task</Badge>
+                                        <Badge tone={isDone ? 'success' : 'neutral'}>{t.status.replace('_', ' ')}</Badge>
+                                        <span className="text-xs tabular-nums text-ink-muted">{t.estimatedTimeMinutes}m</span>
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex shrink-0 items-center gap-1.5">
+                                    {cat && <CategoryChip name={cat.name} color={cat.color} className="max-sm:hidden" />}
+                                    {!isDone && (
+                                      <Button
+                                        size="sm"
+                                        variant={activeTimer?.taskId === t.id ? 'primary' : 'subtle'}
+                                        disabled={timerBusy}
+                                        leadingIcon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
+                                        onClick={() =>
+                                          startTimer({
+                                            title: t.title,
+                                            taskId: t.id,
+                                            learningAreaId: t.learningAreaId,
+                                            roadmapTopicId: t.roadmapTopicId,
+                                            categoryId: t.categoryId,
+                                            plannedMinutes: t.estimatedTimeMinutes || 30,
+                                          })
+                                        }
+                                        className="min-h-11 sm:min-h-0"
+                                      >
+                                        {activeTimer?.taskId === t.id ? 'Tracking' : 'Track'}
+                                      </Button>
+                                    )}
+                                    <IconButton
+                                      label={`Edit task ${t.title}`}
+                                      size="sm"
+                                      icon={<Edit3 aria-hidden="true" className="h-4 w-4" />}
+                                      onClick={() => setEditingTask(t)}
+                                      className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
+                                    />
+                                  </div>
+                                </li>
+                              );
+                            }
+
+                            const entry = item.entry;
                             const isLocked = isToday(selectedDay);
                             return (
-                              <li key={entry.id} className="flex items-center justify-between gap-3 rounded-card border border-line bg-surface-sunken/50 p-3.5">
-                                <div className="flex min-w-0 items-center gap-3">
+                              <li key={entry.id} className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface-sunken/50 p-3.5">
+                                <div className="flex min-w-0 flex-1 items-center gap-3">
                                   <span className="shrink-0 rounded-md border border-line bg-surface px-2.5 py-1 text-xs font-semibold tabular-nums text-ink-soft">
                                     {formatTimeOfDay(entry.startTime, timeFormat)} – {formatTimeOfDay(entry.endTime, timeFormat)}
                                   </span>
                                   <div className="min-w-0">
                                     <p className="break-words text-sm font-semibold text-ink">{entry.title}</p>
                                     {entry.description && <p className="mt-0.5 break-words text-xs text-ink-muted">{entry.description}</p>}
-                                    {(entry.learningAreaTitle || entry.roadmapTopicTitle) && (
+                                    {(entry.taskId || entry.learningAreaTitle || entry.roadmapTopicTitle) && (
                                       <div className="mt-1 flex flex-wrap gap-1.5">
+                                        {entry.taskId && (
+                                          <button
+                                            type="button"
+                                            onClick={() => navigateToItem('tasks', entry.taskId)}
+                                            className="inline-flex max-w-full items-center gap-1 rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-800 hover:bg-brand-100 dark:bg-brand-950/50 dark:text-brand-300"
+                                            title="Open pinned task"
+                                          >
+                                            <CheckSquare className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                            <span className="truncate">Task: {taskMap.get(entry.taskId)?.title || 'Linked task'}</span>
+                                          </button>
+                                        )}
                                         {entry.learningAreaTitle && (
                                           <button
                                             type="button"
                                             onClick={() => entry.learningAreaId && navigateToItem('learning', entry.learningAreaId)}
-                                            className="inline-flex items-center gap-1 rounded-md bg-cyan-50 px-2 py-0.5 text-[11px] font-semibold text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300"
+                                            className="inline-flex max-w-full items-center gap-1 rounded-md bg-cyan-50 px-2 py-0.5 text-[11px] font-semibold text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300"
                                             title="Open linked learning goal"
                                           >
-                                            Learning: {entry.learningAreaTitle}
+                                            <GraduationCap className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                            <span className="truncate">Learning: {entry.learningAreaTitle}</span>
                                           </button>
                                         )}
                                         {entry.roadmapTopicTitle && (
-                                          <span className="inline-flex items-center rounded-md bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-800 dark:bg-purple-950/50 dark:text-purple-300">
-                                            Topic: {entry.roadmapTopicTitle}
-                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() => entry.roadmapTopicId && navigateToItem('roadmap', entry.roadmapTopicId)}
+                                            className="inline-flex max-w-full items-center gap-1 rounded-md bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-800 hover:bg-purple-100 dark:bg-purple-950/50 dark:text-purple-300"
+                                            title="Open linked roadmap topic"
+                                          >
+                                            <Milestone className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                            <span className="truncate">Topic: {entry.roadmapTopicTitle}</span>
+                                          </button>
                                         )}
                                       </div>
                                     )}
@@ -674,13 +893,36 @@ export const TimetableView: React.FC = () => {
 
                                 <div className="flex shrink-0 items-center gap-2">
                                   {cat && <CategoryChip name={cat.name} color={cat.color} className="max-sm:hidden" />}
-                                  {!isLocked && (
+                                  {!entry.isHolidayEntry && (
+                                    <Button
+                                      size="sm"
+                                      variant={activeTimer?.timetableEntryId === entry.id ? 'primary' : 'subtle'}
+                                      disabled={timerBusy}
+                                      leadingIcon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
+                                      onClick={() =>
+                                        startTimer({
+                                          title: entry.title,
+                                          timetableEntryId: entry.id,
+                                          taskId: entry.taskId,
+                                          learningAreaId: entry.learningAreaId,
+                                          roadmapTopicId: entry.roadmapTopicId,
+                                          categoryId: entry.categoryId,
+                                          plannedMinutes: computeDurationMinutes(entry.startTime, entry.endTime),
+                                        })
+                                      }
+                                      className="min-h-11 sm:min-h-0"
+                                    >
+                                      {activeTimer?.timetableEntryId === entry.id ? 'Tracking' : 'Track'}
+                                    </Button>
+                                  )}
+                                  {!isLocked && !entry.isHolidayEntry && (
                                     <IconButton
                                       label={`Delete ${entry.title}`}
                                       size="sm"
                                       variant="ghost-danger"
                                       icon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
                                       onClick={() => handleDeleteNormalEntry(entry.id, selectedDay)}
+                                      className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
                                     />
                                   )}
                                 </div>
@@ -723,7 +965,16 @@ export const TimetableView: React.FC = () => {
                               </p>
                               <p className="mt-0.5 text-xs text-ink-muted">Duration: {slot.durationMinutes} minutes</p>
                             </div>
-                            <Button variant="subtle" size="sm" onClick={() => setIsAddTaskOpen(true)}>
+                            <Button
+                              variant="subtle"
+                              size="sm"
+                              onClick={() =>
+                                openAddTaskModal({
+                                  initialDate: getSelectedDayDateStr(),
+                                  initialTime: slot.startTime,
+                                })
+                              }
+                            >
                               Plan task
                             </Button>
                           </li>
@@ -743,7 +994,9 @@ export const TimetableView: React.FC = () => {
                   holidaySchedule={holidaySchedule}
                   holidayOverrides={holidayOverrides}
                   categories={categories}
+                  tasks={tasks}
                   onSelectDate={date => setSelectedDateForScheduleModal(date)}
+                  onEditTask={setEditingTask}
                   isFirstTimeSetup={isFirstTimeSetup}
                 />
               )}
@@ -875,17 +1128,28 @@ export const TimetableView: React.FC = () => {
           holidaySchedule={holidaySchedule}
           holidayOverride={holidayOverrides.find(h => h.date === selectedDateForScheduleModal) || null}
           categories={categories}
+          tasks={tasks}
           onClose={() => setSelectedDateForScheduleModal(null)}
           onUpdated={() => {
             loadNormalTimetable(selectedMonth);
             loadHolidayOverrides(selectedMonth);
           }}
-          onPlanTask={date => {
+          onPlanTask={(date, startTime) => {
             setSelectedDateForScheduleModal(null);
-            openAddTaskModal(date);
+            openAddTaskModal({ initialDate: date, initialTime: startTime });
+          }}
+          onEditTask={t => {
+            setSelectedDateForScheduleModal(null);
+            setEditingTask(t);
           }}
         />
       )}
+
+      <AddTaskModal
+        isOpen={!!editingTask}
+        onClose={() => setEditingTask(null)}
+        editingTask={editingTask}
+      />
     </div>
   );
 };

@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Palmtree, Sparkles, Plus, Trash2, Edit2, RotateCcw, Calendar as CalendarIcon, Clock } from 'lucide-react';
+import { Palmtree, Sparkles, Plus, Trash2, Edit2, RotateCcw, Calendar as CalendarIcon, Clock, CheckSquare, GraduationCap, Milestone } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appTodayStr } from '../../lib/appDate.js';
 import { formatTimeOfDay } from '../../lib/userPreferences.js';
+import { computeTaskEndTime, getScheduledTasksForDate } from '../../lib/timetableTasks.js';
 import type {
   Timetable,
   TimetableEntry,
@@ -11,7 +12,8 @@ import type {
   HolidayOverride,
   Category,
   DayOfWeek,
-  AvailableTimeSlots
+  AvailableTimeSlots,
+  Task,
 } from '../../types.js';
 import { Alert, Badge, Button, CategoryChip, Dialog, EmptyState, Field, IconButton, Input, Select, useConfirm } from '../ui/index.js';
 
@@ -23,9 +25,11 @@ interface Props {
   holidaySchedule: HolidaySchedule | null;
   holidayOverride: HolidayOverride | null;
   categories: Category[];
+  tasks?: Task[];
   onClose: () => void;
   onUpdated: () => void;
-  onPlanTask?: (date: string) => void;
+  onPlanTask?: (date: string, startTime?: string) => void;
+  onEditTask?: (task: Task) => void;
 }
 
 const WEEKDAY_NAMES = [
@@ -61,11 +65,13 @@ export const DateScheduleModal: React.FC<Props> = ({
   holidaySchedule,
   holidayOverride,
   categories,
+  tasks = [],
   onClose,
   onUpdated,
   onPlanTask,
+  onEditTask,
 }) => {
-  const { showToast, appTimezone, timeFormat } = useTimeFlow();
+  const { showToast, appTimezone, timeFormat, navigateToItem } = useTimeFlow();
   const confirm = useConfirm();
   const [loading, setLoading] = useState(false);
   const [availableSlots, setAvailableSlots] = useState<AvailableTimeSlots | null>(null);
@@ -85,6 +91,7 @@ export const DateScheduleModal: React.FC<Props> = ({
   const [editEndTime, setEditEndTime] = useState('');
   const [editCategoryId, setEditCategoryId] = useState('');
   const [editDescription, setEditDescription] = useState('');
+  const [editTaskId, setEditTaskId] = useState('');
 
   // Holiday confirmation prompt state
   const [showHolidayConfirm, setShowHolidayConfirm] = useState(false);
@@ -215,6 +222,7 @@ export const DateScheduleModal: React.FC<Props> = ({
     setEditEndTime(entry.endTime);
     setEditCategoryId(entry.categoryId || '');
     setEditDescription(entry.description || '');
+    setEditTaskId(entry.taskId || '');
   };
 
   // Save edit for this specific date
@@ -231,7 +239,7 @@ export const DateScheduleModal: React.FC<Props> = ({
 
     setLoading(true);
     try {
-      // Collect current entries for this date with the edited one
+      // Collect current entries for this date with the edited one, preserving cross-module links
       const updatedEntries = dateEntries.map(entry => {
         if (entry.id === editingEntryId) {
           return {
@@ -240,6 +248,9 @@ export const DateScheduleModal: React.FC<Props> = ({
             endTime: editEndTime,
             categoryId: editCategoryId,
             description: editDescription.trim() || undefined,
+            taskId: editTaskId || undefined,
+            learningAreaId: entry.learningAreaId,
+            roadmapTopicId: entry.roadmapTopicId,
           };
         }
         return {
@@ -248,6 +259,9 @@ export const DateScheduleModal: React.FC<Props> = ({
           endTime: entry.endTime,
           categoryId: entry.categoryId,
           description: entry.description,
+          taskId: entry.taskId,
+          learningAreaId: entry.learningAreaId,
+          roadmapTopicId: entry.roadmapTopicId,
         };
       });
 
@@ -280,7 +294,7 @@ export const DateScheduleModal: React.FC<Props> = ({
 
     setLoading(true);
     try {
-      // Remaining entries for this date only
+      // Remaining entries for this date only (preserving cross-module links)
       const remaining = dateEntries
         .filter(e => e.id !== entryId)
         .map(e => ({
@@ -289,6 +303,9 @@ export const DateScheduleModal: React.FC<Props> = ({
           endTime: e.endTime,
           categoryId: e.categoryId,
           description: e.description,
+          taskId: e.taskId,
+          learningAreaId: e.learningAreaId,
+          roadmapTopicId: e.roadmapTopicId,
         }));
 
       await api.setDateOverride(month, date, remaining);
@@ -515,6 +532,18 @@ export const DateScheduleModal: React.FC<Props> = ({
                         <Field label="Description" optional>
                           <Input size="sm" value={editDescription} onChange={e => setEditDescription(e.target.value)} placeholder="Description" />
                         </Field>
+                        {tasks.length > 0 && (
+                          <Field label="Pinned task" optional className="sm:col-span-2">
+                            <Select size="sm" value={editTaskId} onChange={e => setEditTaskId(e.target.value)}>
+                              <option value="">None (independent session)</option>
+                              {tasks.map(t => (
+                                <option key={t.id} value={t.id}>
+                                  {t.title} ({t.date}{t.time ? ` ${t.time}` : ''})
+                                </option>
+                              ))}
+                            </Select>
+                          </Field>
+                        )}
                       </div>
                       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                         <Button variant="secondary" size="sm" onClick={() => setEditingEntryId(null)}>
@@ -540,6 +569,52 @@ export const DateScheduleModal: React.FC<Props> = ({
                           {cat && <CategoryChip name={cat.name} color={cat.color} />}
                         </div>
                         {entry.description && <p className="mt-0.5 break-words text-xs text-ink-muted">{entry.description}</p>}
+                        {(entry.taskId || entry.learningAreaTitle || entry.roadmapTopicTitle) && (
+                          <div className="mt-1 flex flex-wrap gap-1.5">
+                            {entry.taskId && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClose();
+                                  navigateToItem('tasks', entry.taskId);
+                                }}
+                                className="inline-flex max-w-full items-center gap-1 rounded bg-brand-50 px-1.5 py-0.5 text-[11px] font-semibold text-brand-800 hover:bg-brand-100 dark:bg-brand-950/50 dark:text-brand-300"
+                                title="Open pinned task"
+                              >
+                                <CheckSquare className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span className="truncate">
+                                  Task: {tasks.find(t => t.id === entry.taskId)?.title || 'Linked task'}
+                                </span>
+                              </button>
+                            )}
+                            {entry.learningAreaTitle && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClose();
+                                  entry.learningAreaId && navigateToItem('learning', entry.learningAreaId);
+                                }}
+                                className="inline-flex max-w-full items-center gap-1 rounded bg-cyan-50 px-1.5 py-0.5 text-[11px] font-semibold text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300"
+                              >
+                                <GraduationCap className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span className="truncate">{entry.learningAreaTitle}</span>
+                              </button>
+                            )}
+                            {entry.roadmapTopicTitle && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClose();
+                                  entry.roadmapTopicId && navigateToItem('roadmap', entry.roadmapTopicId);
+                                }}
+                                className="inline-flex max-w-full items-center gap-1 rounded bg-purple-50 px-1.5 py-0.5 text-[11px] font-semibold text-purple-800 hover:bg-purple-100 dark:bg-purple-950/50 dark:text-purple-300"
+                              >
+                                <Milestone className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span className="truncate">{entry.roadmapTopicTitle}</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -569,6 +644,53 @@ export const DateScheduleModal: React.FC<Props> = ({
           )}
         </section>
 
+        {/* Scheduled tasks for this date */}
+        {(() => {
+          const pinnedIds = new Set(dateEntries.map(e => e.taskId).filter((id): id is string => Boolean(id)));
+          const scheduledTasks = getScheduledTasksForDate(tasks, date, pinnedIds);
+          if (scheduledTasks.length === 0) return null;
+          return (
+            <section aria-labelledby="date-tasks-title" className="border-t border-line pt-4 space-y-2.5">
+              <h3 id="date-tasks-title" className="flex items-center gap-2 text-sm font-semibold text-ink-soft">
+                <CheckSquare aria-hidden="true" className="h-4 w-4 text-brand-700" />
+                Scheduled tasks ({scheduledTasks.length})
+              </h3>
+              <ul className="space-y-2">
+                {scheduledTasks.map(t => {
+                  const endTime = computeTaskEndTime(t.time!, t.estimatedTimeMinutes);
+                  return (
+                    <li key={t.id} className="flex items-center justify-between gap-2 rounded-card border border-dashed border-brand-300 bg-brand-50/30 p-2.5 dark:bg-brand-950/20">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          navigateToItem('tasks', t.id);
+                        }}
+                        className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
+                      >
+                        <span className="shrink-0 rounded-md border border-brand-200 bg-surface px-2 py-0.5 text-xs font-semibold tabular-nums text-brand-800">
+                          {formatTimeOfDay(t.time!, timeFormat)} – {formatTimeOfDay(endTime, timeFormat)}
+                        </span>
+                        <span className="truncate text-sm font-semibold text-ink">{t.title}</span>
+                        <Badge tone={t.status === 'completed' ? 'success' : 'brand'}>{t.status.replace('_', ' ')}</Badge>
+                      </button>
+                      {onEditTask && (
+                        <IconButton
+                          label={`Edit task ${t.title}`}
+                          size="sm"
+                          icon={<Edit2 aria-hidden="true" className="h-4 w-4" />}
+                          onClick={() => onEditTask(t)}
+                          className="min-h-11 min-w-11 shrink-0 sm:min-h-0 sm:min-w-0"
+                        />
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          );
+        })()}
+
         {/* Free time slots */}
         {availableSlots && availableSlots.freeSlots.length > 0 && (
           <section aria-labelledby="date-slots-title" className="border-t border-line pt-4">
@@ -592,7 +714,7 @@ export const DateScheduleModal: React.FC<Props> = ({
                     <span className="ml-2 text-xs tabular-nums text-ink-muted">({slot.durationMinutes}m)</span>
                   </div>
                   {onPlanTask && (
-                    <Button variant="subtle" size="sm" onClick={() => onPlanTask(date)}>
+                    <Button variant="subtle" size="sm" onClick={() => onPlanTask(date, slot.startTime)}>
                       Plan task
                     </Button>
                   )}

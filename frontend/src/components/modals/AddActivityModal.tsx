@@ -3,7 +3,8 @@ import { Calendar } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appTodayStr, dayOfWeekOf, monthStrOf, addDaysToDateStr } from '../../lib/appDate.js';
-import type { DayOfWeek, TimetableEntry, Timetable, TimetablePatternItem, LearningArea, Roadmap } from '../../types.js';
+import { resolveActivityLinkSelection } from '../../lib/timetableTasks.js';
+import type { DayOfWeek, TimetableEntry, Timetable, TimetablePatternItem, LearningArea, Roadmap, Task } from '../../types.js';
 import { Alert, Badge, Button, Dialog, Field, Input, Select, cn } from '../ui/index.js';
 
 interface Props {
@@ -73,8 +74,10 @@ export const AddActivityModal: React.FC<Props> = ({
   const [description, setDescription] = useState('');
   const [learningAreaId, setLearningAreaId] = useState(initialLearningAreaId || '');
   const [roadmapTopicId, setRoadmapTopicId] = useState(initialRoadmapTopicId || '');
+  const [taskId, setTaskId] = useState('');
   const [learningAreas, setLearningAreas] = useState<LearningArea[]>([]);
   const [roadmaps, setRoadmaps] = useState<Roadmap[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [recurrence, setRecurrence] = useState<'weekly' | 'daily' | 'weekdays'>('weekly');
   const [loading, setLoading] = useState(false);
 
@@ -99,6 +102,7 @@ export const AddActivityModal: React.FC<Props> = ({
     if (initialCategoryId !== undefined) setCategoryId(initialCategoryId);
     if (initialLearningAreaId !== undefined) setLearningAreaId(initialLearningAreaId);
     if (initialRoadmapTopicId !== undefined) setRoadmapTopicId(initialRoadmapTopicId);
+    setTaskId('');
   }, [isOpen, initialDayOfWeek, initialDate, initialTitle, initialCategoryId, initialLearningAreaId, initialRoadmapTopicId]);
 
   useEffect(() => {
@@ -107,10 +111,12 @@ export const AddActivityModal: React.FC<Props> = ({
     Promise.all([
       api.getLearningAreas().catch(() => [] as LearningArea[]),
       api.getRoadmaps().catch(() => [] as Roadmap[]),
-    ]).then(([areas, rms]) => {
+      api.getTasks().catch(() => [] as Task[]),
+    ]).then(([areas, rms, tasksData]) => {
       if (cancelled) return;
       setLearningAreas(areas);
       setRoadmaps(rms);
+      setTasks(tasksData);
     });
     return () => { cancelled = true; };
   }, [isOpen]);
@@ -292,6 +298,7 @@ export const AddActivityModal: React.FC<Props> = ({
           categoryId: categoryId || (categories[0]?.id || ''),
           description: description.trim() || undefined,
           date: targetDate,
+          taskId: taskId || undefined,
           learningAreaId: learningAreaId || undefined,
           roadmapTopicId: roadmapTopicId || undefined,
         };
@@ -476,59 +483,100 @@ export const AddActivityModal: React.FC<Props> = ({
             )}
           </div>
 
-          {applyScope === 'single' && (learningAreas.length > 0 || roadmaps.some(r => r.topics.length > 0)) && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {learningAreas.length > 0 && (
-                <Field label="Linked learning goal" optional>
+          {applyScope === 'single' && (tasks.length > 0 || learningAreas.length > 0 || roadmaps.some(r => r.topics.length > 0)) && (
+            <div className="space-y-3">
+              {tasks.length > 0 && (
+                <Field label="Pin to task (optional)" optional>
                   <Select
-                    value={learningAreaId}
+                    value={taskId}
                     onChange={e => {
-                      const nextArea = e.target.value;
-                      setLearningAreaId(nextArea);
-                      if (nextArea && roadmapTopicId) {
-                        const topicRm = roadmaps.find(r => r.topics.some(t => t.id === roadmapTopicId));
-                        if (topicRm?.learningAreaId && topicRm.learningAreaId !== nextArea) {
-                          setRoadmapTopicId('');
+                      const nextTaskId = e.target.value;
+                      const next = resolveActivityLinkSelection(
+                        { taskId, learningAreaId, roadmapTopicId },
+                        { taskId: nextTaskId },
+                        tasks,
+                        roadmaps
+                      );
+                      setTaskId(next.taskId);
+                      setLearningAreaId(next.learningAreaId);
+                      setRoadmapTopicId(next.roadmapTopicId);
+                      if (nextTaskId) {
+                        const t = tasks.find(x => x.id === nextTaskId);
+                        if (t && !title.trim()) {
+                          setTitle(t.title);
+                          if (t.categoryId) setCategoryId(t.categoryId);
                         }
                       }
                     }}
                   >
-                    <option value="">None</option>
-                    {learningAreas.map(a => (
-                      <option key={a.id} value={a.id}>
-                        {a.title}
-                      </option>
-                    ))}
+                    <option value="">None (independent session)</option>
+                    {tasks
+                      .filter(t => t.status !== 'completed')
+                      .map(t => (
+                        <option key={t.id} value={t.id}>
+                          {t.title} ({t.date}{t.time ? ` ${t.time}` : ''})
+                        </option>
+                      ))}
                   </Select>
                 </Field>
               )}
-              {roadmaps.some(r => r.topics.length > 0) && (
-                <Field label="Linked roadmap topic" optional>
-                  <Select
-                    value={roadmapTopicId}
-                    onChange={e => {
-                      const nextTopic = e.target.value;
-                      setRoadmapTopicId(nextTopic);
-                      if (nextTopic) {
-                        const rm = roadmaps.find(r => r.topics.some(t => t.id === nextTopic));
-                        if (rm?.learningAreaId && !learningAreaId) {
-                          setLearningAreaId(rm.learningAreaId);
-                        }
-                      }
-                    }}
-                  >
-                    <option value="">None</option>
-                    {roadmaps
-                      .filter(r => !learningAreaId || !r.learningAreaId || r.learningAreaId === learningAreaId)
-                      .flatMap(r =>
-                        r.topics.map(t => (
-                          <option key={t.id} value={t.id}>
-                            {r.title}: {t.title}
+              {(learningAreas.length > 0 || roadmaps.some(r => r.topics.length > 0)) && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {learningAreas.length > 0 && (
+                    <Field label="Linked learning goal" optional>
+                      <Select
+                        value={learningAreaId}
+                        onChange={e => {
+                          const next = resolveActivityLinkSelection(
+                            { taskId, learningAreaId, roadmapTopicId },
+                            { learningAreaId: e.target.value },
+                            tasks,
+                            roadmaps
+                          );
+                          setTaskId(next.taskId);
+                          setLearningAreaId(next.learningAreaId);
+                          setRoadmapTopicId(next.roadmapTopicId);
+                        }}
+                      >
+                        <option value="">None</option>
+                        {learningAreas.map(a => (
+                          <option key={a.id} value={a.id}>
+                            {a.title}
                           </option>
-                        ))
-                      )}
-                  </Select>
-                </Field>
+                        ))}
+                      </Select>
+                    </Field>
+                  )}
+                  {roadmaps.some(r => r.topics.length > 0) && (
+                    <Field label="Linked roadmap topic" optional>
+                      <Select
+                        value={roadmapTopicId}
+                        onChange={e => {
+                          const next = resolveActivityLinkSelection(
+                            { taskId, learningAreaId, roadmapTopicId },
+                            { roadmapTopicId: e.target.value },
+                            tasks,
+                            roadmaps
+                          );
+                          setTaskId(next.taskId);
+                          setLearningAreaId(next.learningAreaId);
+                          setRoadmapTopicId(next.roadmapTopicId);
+                        }}
+                      >
+                        <option value="">None</option>
+                        {roadmaps
+                          .filter(r => !learningAreaId || !r.learningAreaId || r.learningAreaId === learningAreaId)
+                          .flatMap(r =>
+                            r.topics.map(t => (
+                              <option key={t.id} value={t.id}>
+                                {r.title}: {t.title}
+                              </option>
+                            ))
+                          )}
+                      </Select>
+                    </Field>
+                  )}
+                </div>
               )}
             </div>
           )}

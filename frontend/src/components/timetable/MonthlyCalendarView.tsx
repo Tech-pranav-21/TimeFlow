@@ -1,10 +1,11 @@
 import React, { useState, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Palmtree, Sparkles, CalendarDays, Edit3, Plus, Clock } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Palmtree, Sparkles, CalendarDays, Edit3, Plus, Clock, CheckSquare, GraduationCap, Milestone } from 'lucide-react';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appTodayStr, monthStrOf } from '../../lib/appDate.js';
 import { formatTimeOfDay } from '../../lib/userPreferences.js';
-import type { Timetable, HolidaySchedule, HolidayOverride, Category, DayOfWeek } from '../../types.js';
-import { Button, Card, cn } from '../ui/index.js';
+import { buildTimetableDayItems, type TimetableDayItem } from '../../lib/timetableTasks.js';
+import type { Timetable, HolidaySchedule, HolidayOverride, Category, DayOfWeek, Task, TimetableEntry } from '../../types.js';
+import { Badge, Button, Card, IconButton, cn } from '../ui/index.js';
 
 interface Props {
   month: string; // "YYYY-MM" e.g. "2026-10"
@@ -13,7 +14,9 @@ interface Props {
   holidaySchedule: HolidaySchedule | null;
   holidayOverrides: HolidayOverride[];
   categories: Category[];
+  tasks?: Task[];
   onSelectDate: (date: string) => void;
+  onEditTask?: (task: Task) => void;
   isFirstTimeSetup: boolean;
 }
 
@@ -42,9 +45,11 @@ export const MonthlyCalendarView: React.FC<Props> = ({
   holidaySchedule,
   holidayOverrides,
   categories,
+  tasks = [],
   onSelectDate,
+  onEditTask,
 }) => {
-  const { appTimezone, timeFormat, settings } = useTimeFlow();
+  const { appTimezone, timeFormat, settings, navigateToItem } = useTimeFlow();
   const catMap = useMemo(() => new Map(categories.map(c => [c.id, c])), [categories]);
 
   const [year, monthNum] = useMemo(() => month.split('-').map(Number), [month]);
@@ -110,8 +115,8 @@ export const MonthlyCalendarView: React.FC<Props> = ({
     };
   }, [year, monthNum, isSundayFirst]);
 
-  // Selected date agenda activities calculation
-  const selectedDayActivities = useMemo(() => {
+  // Selected date agenda activities calculation (entries + scheduled tasks)
+  const selectedDayActivities: TimetableDayItem[] = useMemo(() => {
     if (!activeSelectedDate) return [];
     const [y, m, d] = activeSelectedDate.split('-').map(Number);
     const dateObj = new Date(y, m - 1, d);
@@ -120,14 +125,18 @@ export const MonthlyCalendarView: React.FC<Props> = ({
     const holidayOverride = holidayOverrides.find(h => h.date === activeSelectedDate);
     const isHoliday = holidayOverride?.useHolidaySchedule === true;
 
-    if (isHoliday) {
-      return holidaySchedule?.entries || [];
-    }
+    const entriesForDay: TimetableEntry[] = isHoliday
+      ? (holidaySchedule?.entries || []).map(e => ({
+          ...e,
+          dayOfWeek: dow,
+          date: activeSelectedDate,
+          isOverride: true,
+          isHolidayEntry: true,
+        }))
+      : (timetable?.entries || []).filter(e => (e.date ? e.date === activeSelectedDate : e.dayOfWeek === dow));
 
-    return (timetable?.entries || [])
-      .filter(e => (e.date ? e.date === activeSelectedDate : e.dayOfWeek === dow))
-      .sort((a, b) => a.startTime.localeCompare(b.startTime));
-  }, [activeSelectedDate, holidayOverrides, holidaySchedule, timetable]);
+    return buildTimetableDayItems(entriesForDay, tasks, activeSelectedDate, isHoliday);
+  }, [activeSelectedDate, holidayOverrides, holidaySchedule, timetable, tasks]);
 
   // Selected date formatted title e.g. "Fri, Oct 17, 2026"
   const formattedSelectedDate = useMemo(() => {
@@ -233,15 +242,18 @@ export const MonthlyCalendarView: React.FC<Props> = ({
             // Date override
             const isOverride = timetable?.overriddenDates?.includes(dateStr) || false;
 
-            // Get activities for this day
-            let dayActivities = [];
-            if (isHoliday) {
-              dayActivities = holidaySchedule?.entries || [];
-            } else {
-              dayActivities = (timetable?.entries || [])
-                .filter(e => (e.date ? e.date === dateStr : e.dayOfWeek === dow))
-                .sort((a, b) => a.startTime.localeCompare(b.startTime));
-            }
+            // Get activities + scheduled tasks for this day
+            const entriesForDay: TimetableEntry[] = isHoliday
+              ? (holidaySchedule?.entries || []).map(e => ({
+                  ...e,
+                  dayOfWeek: dow,
+                  date: dateStr,
+                  isOverride: true,
+                  isHolidayEntry: true,
+                }))
+              : (timetable?.entries || []).filter(e => (e.date ? e.date === dateStr : e.dayOfWeek === dow));
+
+            const dayActivities = buildTimetableDayItems(entriesForDay, tasks, dateStr, isHoliday);
 
             const visibleActivities = dayActivities.slice(0, 2);
             const remainingCount = dayActivities.length - 2;
@@ -297,23 +309,27 @@ export const MonthlyCalendarView: React.FC<Props> = ({
 
                 {/* Activity previews */}
                 <div className="mt-1 flex-1 space-y-1">
-                  {visibleActivities.map((act, actIdx) => {
+                  {visibleActivities.map(act => {
                     const cat = act.categoryId ? catMap.get(act.categoryId) : undefined;
-                    const catBg = cat?.color ? `${cat.color}20` : '#eff6ff';
-                    const catText = cat?.color || '#2563eb';
+                    const catBg = cat?.color ? `${cat.color}20` : act.kind === 'task' ? '#f5f3ff' : '#eff6ff';
+                    const catText = cat?.color || (act.kind === 'task' ? '#6d28d9' : '#2563eb');
 
                     return (
                       <div
-                        key={act.id || actIdx}
-                        className="truncate rounded px-1.5 py-0.5 text-[10px] font-medium leading-tight transition-opacity"
+                        key={act.id}
+                        className={cn(
+                          'truncate rounded px-1.5 py-0.5 text-[10px] font-medium leading-tight transition-opacity',
+                          act.kind === 'task' && 'border border-dashed border-brand-300',
+                          act.kind === 'task' && act.task.status === 'completed' && 'line-through opacity-60'
+                        )}
                         style={{
                           backgroundColor: catBg,
                           color: catText,
                           borderLeft: `2.5px solid ${catText}`,
                         }}
-                        title={`${act.title} (${formatTimeOfDay(act.startTime, timeFormat)})`}
+                        title={`${act.kind === 'task' ? '[Task] ' : ''}${act.title} (${formatTimeOfDay(act.startTime, timeFormat)})`}
                       >
-                        {act.title}
+                        {act.kind === 'task' ? `✓ ${act.title}` : act.title}
                       </div>
                     );
                   })}
@@ -378,13 +394,63 @@ export const MonthlyCalendarView: React.FC<Props> = ({
             </div>
           ) : (
             <ul className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
-              {selectedDayActivities.map((act, idx) => {
+              {selectedDayActivities.map(act => {
                 const cat = act.categoryId ? catMap.get(act.categoryId) : undefined;
-                const accentColor = cat?.color || '#2563eb';
+                const accentColor = cat?.color || (act.kind === 'task' ? '#6d28d9' : '#2563eb');
 
+                if (act.kind === 'task') {
+                  const t = act.task;
+                  const isDone = t.status === 'completed';
+                  return (
+                    <li
+                      key={act.id}
+                      className={cn(
+                        'group relative flex items-start justify-between gap-2 rounded-xl border border-dashed border-brand-300 bg-brand-50/30 p-3 transition-all hover:border-brand-500 hover:shadow-sm dark:bg-brand-950/20',
+                        isDone && 'opacity-70'
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => navigateToItem('tasks', t.id)}
+                        className="flex min-w-0 flex-1 items-start gap-3 text-left"
+                        title="Open task in Tasks"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="mt-0.5 h-full min-h-[36px] w-1 shrink-0 rounded-full"
+                          style={{ backgroundColor: accentColor }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-xs font-semibold tabular-nums text-ink-muted">
+                              {formatTimeOfDay(act.startTime, timeFormat)} – {formatTimeOfDay(act.endTime, timeFormat)}
+                            </p>
+                            <Badge tone="brand">Task</Badge>
+                            <Badge tone={isDone ? 'success' : 'neutral'}>{t.status.replace('_', ' ')}</Badge>
+                            <span className="text-[11px] tabular-nums text-ink-muted">{t.estimatedTimeMinutes}m</span>
+                          </div>
+                          <h4 className={cn('mt-0.5 break-words text-sm font-semibold text-ink', isDone && 'line-through text-ink-subtle')}>
+                            {t.title}
+                          </h4>
+                        </div>
+                      </button>
+                      {onEditTask && (
+                        <IconButton
+                          label={`Edit task ${t.title}`}
+                          size="sm"
+                          icon={<Edit3 className="h-3.5 w-3.5" />}
+                          onClick={() => onEditTask(t)}
+                          className="min-h-11 min-w-11 shrink-0 sm:min-h-0 sm:min-w-0"
+                        />
+                      )}
+                    </li>
+                  );
+                }
+
+                const entry = act.entry;
                 return (
                   <li
-                    key={act.id || idx}
+                    key={act.id}
                     className="group relative flex items-start gap-3 rounded-xl border border-line bg-surface p-3 transition-all hover:border-brand-300 hover:shadow-sm"
                   >
                     <span
@@ -399,6 +465,40 @@ export const MonthlyCalendarView: React.FC<Props> = ({
                       <h4 className="mt-0.5 break-words text-sm font-semibold text-ink">
                         {act.title}
                       </h4>
+                      {(entry.taskId || entry.learningAreaTitle || entry.roadmapTopicTitle) && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {entry.taskId && (
+                            <button
+                              type="button"
+                              onClick={() => navigateToItem('tasks', entry.taskId)}
+                              className="inline-flex items-center gap-1 rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-semibold text-brand-800 hover:bg-brand-100"
+                            >
+                              <CheckSquare className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              Pinned task
+                            </button>
+                          )}
+                          {entry.learningAreaTitle && (
+                            <button
+                              type="button"
+                              onClick={() => entry.learningAreaId && navigateToItem('learning', entry.learningAreaId)}
+                              className="inline-flex items-center gap-1 rounded bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100"
+                            >
+                              <GraduationCap className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              {entry.learningAreaTitle}
+                            </button>
+                          )}
+                          {entry.roadmapTopicTitle && (
+                            <button
+                              type="button"
+                              onClick={() => entry.roadmapTopicId && navigateToItem('roadmap', entry.roadmapTopicId)}
+                              className="inline-flex items-center gap-1 rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800 hover:bg-purple-100"
+                            >
+                              <Milestone className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              {entry.roadmapTopicTitle}
+                            </button>
+                          )}
+                        </div>
+                      )}
                       {cat && (
                         <div className="mt-1 flex items-center gap-1.5">
                           <span
