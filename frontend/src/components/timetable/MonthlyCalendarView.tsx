@@ -155,14 +155,14 @@ export const MonthlyCalendarView: React.FC<Props> = ({
         className="overflow-hidden lg:col-span-8 border border-line shadow-sm"
       >
         {/* Calendar toolbar matching reference design: < Today > and Month Year */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-3.5 py-3 sm:px-5 sm:py-4">
           <div className="flex items-center gap-2">
             <div className="flex items-center rounded-lg border border-line bg-surface-sunken/60 p-0.5">
               <button
                 type="button"
                 onClick={handlePrevMonth}
                 aria-label="Previous month"
-                className="flex h-8 w-8 items-center justify-center rounded-md text-ink-muted hover:bg-surface hover:text-ink transition-colors"
+                className="flex h-10 w-10 items-center justify-center rounded-md text-ink-muted hover:bg-surface hover:text-ink transition-colors pointer-coarse:h-11 pointer-coarse:w-11 sm:h-8 sm:w-8"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -170,7 +170,7 @@ export const MonthlyCalendarView: React.FC<Props> = ({
                 type="button"
                 onClick={handleToday}
                 className={cn(
-                  "px-3 py-1 text-xs font-semibold rounded-md transition-colors",
+                  "min-h-10 px-3 py-1 text-xs font-semibold rounded-md transition-colors sm:min-h-0",
                   month === currentMonthStr
                     ? "bg-brand-600 text-white shadow-sm"
                     : "text-ink-soft hover:bg-surface hover:text-ink"
@@ -182,13 +182,13 @@ export const MonthlyCalendarView: React.FC<Props> = ({
                 type="button"
                 onClick={handleNextMonth}
                 aria-label="Next month"
-                className="flex h-8 w-8 items-center justify-center rounded-md text-ink-muted hover:bg-surface hover:text-ink transition-colors"
+                className="flex h-10 w-10 items-center justify-center rounded-md text-ink-muted hover:bg-surface hover:text-ink transition-colors pointer-coarse:h-11 pointer-coarse:w-11 sm:h-8 sm:w-8"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
 
-            <h2 className="ml-2 text-lg font-bold tracking-tight text-ink">{monthTitle}</h2>
+            <h2 className="ml-1 text-base font-bold tracking-tight text-ink sm:ml-2 sm:text-lg">{monthTitle}</h2>
           </div>
 
           {month !== currentMonthStr && (
@@ -211,7 +211,7 @@ export const MonthlyCalendarView: React.FC<Props> = ({
         <div role="group" aria-label="Dates" className="grid grid-cols-7 gap-px bg-line/80">
           {/* Leading ghost cells from previous month */}
           {leadingDays.map((ghostDay, idx) => (
-            <div key={`leading-${idx}`} aria-hidden="true" className="min-h-20 select-none bg-surface-sunken/40 p-2 md:min-h-24">
+            <div key={`leading-${idx}`} aria-hidden="true" className="min-h-16 select-none bg-surface-sunken/40 p-1.5 sm:min-h-20 sm:p-2 md:min-h-24">
               <span className="text-xs tabular-nums text-ink-subtle">{ghostDay}</span>
             </div>
           ))}
@@ -251,12 +251,15 @@ export const MonthlyCalendarView: React.FC<Props> = ({
                 key={dateStr}
                 type="button"
                 onClick={() => {
-                  setSelectedDate(dateStr);
+                  if (isSelected) {
+                    onSelectDate(dateStr);
+                  } else {
+                    setSelectedDate(dateStr);
+                  }
                 }}
-                onDoubleClick={() => onSelectDate(dateStr)}
-                aria-label={`${MONTH_NAMES[monthNum - 1]} ${day}, ${year}${isToday ? ', today' : ''}${isSelected ? ', selected' : ''}`}
+                aria-label={`${MONTH_NAMES[monthNum - 1]} ${day}, ${year}${isToday ? ', today' : ''}${isSelected ? ', selected, tap again to edit schedule' : ''}`}
                 className={cn(
-                  'group relative flex min-h-20 min-w-0 flex-col items-stretch justify-start p-1.5 text-left transition-colors focus-visible:z-10 md:min-h-24 md:p-2',
+                  'group relative flex min-h-16 min-w-0 flex-col items-stretch justify-start p-1 text-left transition-colors focus-visible:z-10 sm:min-h-20 sm:p-1.5 md:min-h-24 md:p-2',
                   isSelected
                     ? 'bg-blue-50/80 ring-2 ring-inset ring-brand-600 dark:bg-blue-950/40'
                     : isToday
@@ -326,7 +329,7 @@ export const MonthlyCalendarView: React.FC<Props> = ({
 
           {/* Trailing ghost cells to complete the last week row */}
           {Array.from({ length: trailingDays }, (_, i) => (
-            <div key={`trailing-${i}`} aria-hidden="true" className="min-h-20 select-none bg-surface-sunken/40 p-2 md:min-h-24">
+            <div key={`trailing-${i}`} aria-hidden="true" className="min-h-16 select-none bg-surface-sunken/40 p-1.5 sm:min-h-20 sm:p-2 md:min-h-24">
               <span className="text-xs tabular-nums text-ink-subtle">{i + 1}</span>
             </div>
           ))}
@@ -340,16 +343,18 @@ export const MonthlyCalendarView: React.FC<Props> = ({
         className="flex flex-col justify-between border border-line shadow-sm lg:col-span-4"
       >
         <div className="space-y-4">
-          <div className="flex items-center justify-between border-b border-line pb-3">
-            <div>
+          <div className="flex items-center justify-between gap-2 border-b border-line pb-3">
+            <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-wider text-brand-700">Selected Day</p>
-              <h3 className="mt-0.5 text-base font-bold text-ink">{formattedSelectedDate}</h3>
+              <h3 className="mt-0.5 truncate text-base font-bold text-ink">{formattedSelectedDate}</h3>
+              <p className="mt-0.5 text-[11px] text-ink-muted">Tap a date to preview, or tap again to edit</p>
             </div>
             <Button
               variant="subtle"
               size="sm"
               leadingIcon={<Edit3 className="h-3.5 w-3.5" />}
               onClick={() => onSelectDate(activeSelectedDate)}
+              className="min-h-11 shrink-0 sm:min-h-0"
             >
               Edit day
             </Button>

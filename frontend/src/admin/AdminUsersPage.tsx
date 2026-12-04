@@ -370,9 +370,9 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({ onNavigate, onVi
               </div>
             </div>
 
-            {/* Table View */}
-            {viewMode === 'table' ? (
-              <div className={`${ADMIN_CARD} overflow-hidden`}>
+            {/* Table View (desktop) / Card fallback (mobile) */}
+            {viewMode === 'table' && (
+              <div className={`${ADMIN_CARD} hidden overflow-hidden md:block`}>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-sm text-slate-200">
                     <thead className="border-b border-slate-800 bg-slate-900/80 text-xs uppercase tracking-wider text-slate-400">
@@ -451,9 +451,10 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({ onNavigate, onVi
                   </table>
                 </div>
               </div>
-            ) : (
-              /* Card Grid View */
-              <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            )}
+
+            {/* Card Grid View (always on mobile, or when selected on desktop) */}
+            <ul className={`grid grid-cols-1 gap-3 lg:grid-cols-2 ${viewMode === 'table' ? 'md:hidden' : ''}`}>
                 {users.map(u => (
                   <li key={u.id} className={`${ADMIN_CARD} flex flex-col p-4 sm:p-5`}>
                     <div className="flex items-start justify-between gap-3">
@@ -495,7 +496,6 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({ onNavigate, onVi
                   </li>
                 ))}
               </ul>
-            )}
 
             {/* Pagination Controls */}
             {totalPages > 1 && (

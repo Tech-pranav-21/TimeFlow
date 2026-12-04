@@ -181,7 +181,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({ isOpen, 
         <div
           role="dialog"
           aria-label="Notifications center"
-          className="w-screen max-w-md bg-surface border-l border-line shadow-2xl flex flex-col"
+          className="w-screen max-w-md bg-surface border-l border-line shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
         >
           {/* Header */}
           <div className="flex items-center justify-between border-b border-line px-5 py-4 bg-surface">

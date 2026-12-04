@@ -16,6 +16,8 @@ import static org.mockito.Mockito.*;
 
 class InternalSchedulerControllerTest {
 
+    private static final String SCHEDULER_SECRET = "0123456789abcdef0123456789abcdef";
+
     private NotificationSchedulerService schedulerService;
 
     @BeforeEach
@@ -28,11 +30,11 @@ class InternalSchedulerControllerTest {
     @Test
     void trigger_withCorrectSecret_succeeds() {
         InternalSchedulerController controller = new InternalSchedulerController(
-                schedulerService, false, "super-secret-key-123", 10, 60_000L
+                schedulerService, false, SCHEDULER_SECRET, 10, 60_000L
         );
         MockHttpServletRequest request = new MockHttpServletRequest();
 
-        ResponseEntity<?> resp = controller.trigger("Bearer super-secret-key-123", request);
+        ResponseEntity<?> resp = controller.trigger("Bearer " + SCHEDULER_SECRET, request);
 
         assertEquals(HttpStatus.OK, resp.getStatusCode());
         Map<?, ?> body = (Map<?, ?>) resp.getBody();
@@ -49,7 +51,7 @@ class InternalSchedulerControllerTest {
     @Test
     void trigger_withIncorrectSecret_rejectedWith401() {
         InternalSchedulerController controller = new InternalSchedulerController(
-                schedulerService, false, "super-secret-key-123", 10, 60_000L
+                schedulerService, false, SCHEDULER_SECRET, 10, 60_000L
         );
         MockHttpServletRequest request = new MockHttpServletRequest();
 
@@ -62,7 +64,7 @@ class InternalSchedulerControllerTest {
     @Test
     void trigger_withMissingAuthHeader_rejectedWith401() {
         InternalSchedulerController controller = new InternalSchedulerController(
-                schedulerService, false, "super-secret-key-123", 10, 60_000L
+                schedulerService, false, SCHEDULER_SECRET, 10, 60_000L
         );
         MockHttpServletRequest request = new MockHttpServletRequest();
 
@@ -75,12 +77,12 @@ class InternalSchedulerControllerTest {
     @Test
     void trigger_withInvalidAuthHeaderFormat_rejectedWith401() {
         InternalSchedulerController controller = new InternalSchedulerController(
-                schedulerService, false, "super-secret-key-123", 10, 60_000L
+                schedulerService, false, SCHEDULER_SECRET, 10, 60_000L
         );
         MockHttpServletRequest request = new MockHttpServletRequest();
 
         // Missing "Bearer " prefix
-        ResponseEntity<?> resp = controller.trigger("super-secret-key-123", request);
+        ResponseEntity<?> resp = controller.trigger(SCHEDULER_SECRET, request);
 
         assertEquals(HttpStatus.UNAUTHORIZED, resp.getStatusCode());
         verify(schedulerService, never()).evaluateReminders(any());
@@ -89,7 +91,7 @@ class InternalSchedulerControllerTest {
     @Test
     void trigger_withEmptyBearerToken_rejectedWith401() {
         InternalSchedulerController controller = new InternalSchedulerController(
-                schedulerService, false, "super-secret-key-123", 10, 60_000L
+                schedulerService, false, SCHEDULER_SECRET, 10, 60_000L
         );
         MockHttpServletRequest request = new MockHttpServletRequest();
 
@@ -113,47 +115,56 @@ class InternalSchedulerControllerTest {
         assertEquals(HttpStatus.UNAUTHORIZED, resp.getStatusCode());
         Map<?, ?> body = (Map<?, ?>) resp.getBody();
         assertNotNull(body);
-        assertTrue(body.get("error").toString().contains("unconfigured in production"));
+        assertTrue(body.get("error").toString().contains("unconfigured"));
         verify(schedulerService, never()).evaluateReminders(any());
     }
 
     @Test
-    void trigger_inDevModeWithMissingSecret_requiresDefaultDevSecret() {
-        // isProduction = false, secret = "" -> falls back safely to DEFAULT_DEV_SECRET
+    void trigger_withMissingSecret_failsClosedOutsideProductionToo() {
         InternalSchedulerController controller = new InternalSchedulerController(
                 schedulerService, false, "", 10, 60_000L
         );
         MockHttpServletRequest request = new MockHttpServletRequest();
 
-        // 1. Wrong token in dev mode -> 401
-        ResponseEntity<?> respFail = controller.trigger("Bearer wrong-dev-token", request);
-        assertEquals(HttpStatus.UNAUTHORIZED, respFail.getStatusCode());
+        ResponseEntity<?> response = controller.trigger("Bearer any-attempt", request);
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
         verify(schedulerService, never()).evaluateReminders(any());
+    }
 
-        // 2. Correct default dev token -> 200 OK
-        ResponseEntity<?> respOk = controller.trigger("Bearer " + InternalSchedulerController.DEFAULT_DEV_SECRET, request);
-        assertEquals(HttpStatus.OK, respOk.getStatusCode());
-        verify(schedulerService).evaluateReminders(any());
+    @Test
+    void trigger_ignoresSpoofedForwardingHeadersWhenNoProxyIsTrusted() {
+        InternalSchedulerController controller = new InternalSchedulerController(
+                schedulerService, false, SCHEDULER_SECRET, 1, 60_000L
+        );
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setRemoteAddr("192.0.2.25");
+        request.addHeader("X-Forwarded-For", "198.51.100.9");
+
+        assertEquals(HttpStatus.OK, controller.trigger("Bearer " + SCHEDULER_SECRET, request).getStatusCode());
+        MockHttpServletRequest spoofedRequest = new MockHttpServletRequest();
+        spoofedRequest.setRemoteAddr("192.0.2.25");
+        spoofedRequest.addHeader("X-Forwarded-For", "203.0.113.99");
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, controller.trigger("Bearer " + SCHEDULER_SECRET, spoofedRequest).getStatusCode());
     }
 
     @Test
     void trigger_excessiveRequests_blockedByRateLimiterWith429() {
         // Configure controller with limit of 3 requests per 60s
         InternalSchedulerController controller = new InternalSchedulerController(
-                schedulerService, false, "test-secret", 3, 60_000L
+                schedulerService, false, SCHEDULER_SECRET, 3, 60_000L
         );
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setRemoteAddr("192.168.1.100");
 
         // 1st request -> OK
-        assertEquals(HttpStatus.OK, controller.trigger("Bearer test-secret", request).getStatusCode());
+        assertEquals(HttpStatus.OK, controller.trigger("Bearer " + SCHEDULER_SECRET, request).getStatusCode());
         // 2nd request -> OK
-        assertEquals(HttpStatus.OK, controller.trigger("Bearer test-secret", request).getStatusCode());
+        assertEquals(HttpStatus.OK, controller.trigger("Bearer " + SCHEDULER_SECRET, request).getStatusCode());
         // 3rd request -> OK
-        assertEquals(HttpStatus.OK, controller.trigger("Bearer test-secret", request).getStatusCode());
+        assertEquals(HttpStatus.OK, controller.trigger("Bearer " + SCHEDULER_SECRET, request).getStatusCode());
 
         // 4th request exceeds limit -> 429 TOO_MANY_REQUESTS
-        ResponseEntity<?> throttled = controller.trigger("Bearer test-secret", request);
+        ResponseEntity<?> throttled = controller.trigger("Bearer " + SCHEDULER_SECRET, request);
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, throttled.getStatusCode());
         assertEquals("60", throttled.getHeaders().getFirst("Retry-After"));
         Map<?, ?> body = (Map<?, ?>) throttled.getBody();

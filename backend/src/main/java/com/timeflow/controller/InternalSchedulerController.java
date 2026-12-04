@@ -1,6 +1,7 @@
 package com.timeflow.controller;
 
 import com.timeflow.notification.NotificationSchedulerService;
+import com.timeflow.ratelimit.ClientIpResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,12 +25,13 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 public class InternalSchedulerController extends ApiSupport {
     private static final Logger log = LoggerFactory.getLogger(InternalSchedulerController.class);
 
-    public static final String DEFAULT_DEV_SECRET = "timeflow-dev-scheduler-secret";
     public static final String BEARER_PREFIX = "Bearer ";
+    private static final int MIN_SECRET_BYTES = 32;
 
     private final NotificationSchedulerService schedulerService;
     private final String configuredSecret;
     private final boolean isProduction;
+    private final ClientIpResolver clientIpResolver;
 
     private final int maxRequestsPerWindow;
     private final long windowMillis;
@@ -39,19 +41,22 @@ public class InternalSchedulerController extends ApiSupport {
     public InternalSchedulerController(
             NotificationSchedulerService schedulerService,
             Environment environment,
-            @Value("${app.scheduler.secret-key:${SCHEDULER_SECRET_KEY:}}") String secretKey) {
-        this(schedulerService, environment, secretKey, 5, 60_000L);
+            @Value("${app.scheduler.secret-key:${SCHEDULER_SECRET_KEY:}}") String secretKey,
+            ClientIpResolver clientIpResolver) {
+        this(schedulerService, environment, secretKey, clientIpResolver, 5, 60_000L);
     }
 
     public InternalSchedulerController(
             NotificationSchedulerService schedulerService,
             Environment environment,
             String secretKey,
+            ClientIpResolver clientIpResolver,
             int maxRequestsPerWindow,
             long windowMillis) {
         this.schedulerService = schedulerService;
         this.configuredSecret = secretKey != null ? secretKey.trim() : "";
         this.isProduction = detectProduction(environment);
+        this.clientIpResolver = clientIpResolver;
         this.maxRequestsPerWindow = maxRequestsPerWindow;
         this.windowMillis = windowMillis;
     }
@@ -66,6 +71,7 @@ public class InternalSchedulerController extends ApiSupport {
         this.schedulerService = schedulerService;
         this.configuredSecret = secretKey != null ? secretKey.trim() : "";
         this.isProduction = isProduction;
+        this.clientIpResolver = new ClientIpResolver(0);
         this.maxRequestsPerWindow = maxRequestsPerWindow;
         this.windowMillis = windowMillis;
     }
@@ -101,10 +107,10 @@ public class InternalSchedulerController extends ApiSupport {
         // 3. Resolve Expected Secret & Fail-Closed Logic
         String effectiveSecret = resolveEffectiveSecret();
         if (effectiveSecret == null) {
-            // Production environment with missing or unconfigured secret key -> FAIL CLOSED
-            log.error("Scheduler trigger rejected: SCHEDULER_SECRET_KEY is unconfigured in production environment (fail-closed).");
+        // Missing scheduler credentials must never grant internal job access.
+            log.error("Scheduler trigger rejected: SCHEDULER_SECRET_KEY is missing or too short (fail-closed).");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(m("error", "Scheduler trigger authentication is unconfigured in production"));
+                    .body(m("error", "Scheduler trigger authentication is unconfigured"));
         }
 
         // 4. Constant-time token verification to prevent timing attacks
@@ -134,15 +140,10 @@ public class InternalSchedulerController extends ApiSupport {
     }
 
     private String resolveEffectiveSecret() {
-        if (!configuredSecret.isEmpty()) {
+        if (configuredSecret.getBytes(StandardCharsets.UTF_8).length >= MIN_SECRET_BYTES) {
             return configuredSecret;
         }
-        if (isProduction) {
-            // In production, an empty secret must never grant access
-            return null;
-        }
-        // In local development / test, require the standard dev secret rather than anonymous access
-        return DEFAULT_DEV_SECRET;
+        return null;
     }
 
     private boolean isAllowedByRateLimit(String clientKey) {
@@ -164,16 +165,7 @@ public class InternalSchedulerController extends ApiSupport {
         if (request == null) {
             return "direct-client";
         }
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
-        }
-        String realIp = request.getHeader("X-Real-IP");
-        if (realIp != null && !realIp.isBlank()) {
-            return realIp.trim();
-        }
-        String remoteAddr = request.getRemoteAddr();
-        return remoteAddr != null ? remoteAddr : "unknown-client";
+        return clientIpResolver.resolve(request.getRemoteAddr(), java.util.Collections.list(request.getHeaders("X-Forwarded-For")));
     }
 
     private static boolean detectProduction(Environment env) {

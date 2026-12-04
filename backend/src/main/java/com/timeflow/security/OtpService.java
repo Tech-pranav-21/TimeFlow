@@ -87,17 +87,23 @@ public class OtpService {
             PasswordResetTokenRepository tokenRepository,
             PasswordEncoder passwordEncoder,
             @Autowired(required = false) EmailService emailService,
-            @Value("${app.otp.secret:${app.jwt.secret:timeflow-default-otp-secret-key-at-least-32-bytes}}") String otpSecretKey,
+            @Value("${app.otp.secret:${app.jwt.secret:}}") String otpSecretKey,
             @Value("${app.otp.test-code:}") String testCode) {
         this.userRepository = userRepository;
         this.otpRepository = otpRepository;
         this.tokenRepository = tokenRepository;
         this.passwordEncoder = passwordEncoder;
         this.emailService = emailService;
-        this.otpSecretKey = (otpSecretKey != null && !otpSecretKey.isBlank())
-                ? otpSecretKey.trim()
-                : "timeflow-default-otp-secret-key-at-least-32-bytes";
+        this.otpSecretKey = requireSecureSecret(otpSecretKey);
         this.testCode = (testCode != null && !testCode.isBlank()) ? testCode.trim() : null;
+    }
+
+    private static String requireSecureSecret(String secret) {
+        String value = secret == null ? "" : secret.trim();
+        if (value.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalArgumentException("TIMEFLOW_OTP_SECRET (or TIMEFLOW_JWT_SECRET) must be at least 32 bytes");
+        }
+        return value;
     }
 
     // -------------------------------------------------------------------------

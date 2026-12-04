@@ -36,6 +36,8 @@ class RateLimitServiceTest {
         m.put(RateLimitBucket.ADMIN_LOGIN, new RateLimitPolicy(5, Duration.ofHours(24), RefundMode.ON_SUCCESS, "admin"));
         m.put(RateLimitBucket.SIGNUP, new RateLimitPolicy(5, Duration.ofHours(1), RefundMode.NEVER, "signup"));
         m.put(RateLimitBucket.DEMO_START, new RateLimitPolicy(10, Duration.ofHours(1), RefundMode.ON_FAILURE, "demo"));
+        m.put(RateLimitBucket.PASSWORD_RESET_VERIFY, new RateLimitPolicy(5, FIFTEEN_MINUTES, RefundMode.NEVER, "reset"));
+        m.put(RateLimitBucket.USERNAME_CHECK, new RateLimitPolicy(30, Duration.ofMinutes(1), RefundMode.NEVER, "username"));
         return m;
     }
 
@@ -85,6 +87,8 @@ class RateLimitServiceTest {
         assertTrue(service.acquire(RateLimitBucket.SIGNUP, "1.1.1.1").allowed());
         assertTrue(service.acquire(RateLimitBucket.ADMIN_LOGIN, "1.1.1.1").allowed());
         assertTrue(service.acquire(RateLimitBucket.DEMO_START, "1.1.1.1").allowed());
+        assertTrue(service.acquire(RateLimitBucket.PASSWORD_RESET_VERIFY, "1.1.1.1").allowed());
+        assertTrue(service.acquire(RateLimitBucket.USERNAME_CHECK, "1.1.1.1").allowed());
     }
 
     @Test

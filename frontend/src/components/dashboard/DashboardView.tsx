@@ -291,12 +291,12 @@ export const DashboardView: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <Button
             size="md"
             leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}
             onClick={() => setIsAddTaskOpen(true)}
-            className="rounded-lg"
+            className="w-full rounded-lg sm:w-auto"
           >
             New task
           </Button>
@@ -305,7 +305,7 @@ export const DashboardView: React.FC = () => {
             size="md"
             leadingIcon={<Calendar aria-hidden="true" className="h-4 w-4" />}
             onClick={() => setIsAddActivityOpen(true)}
-            className="rounded-lg"
+            className="w-full rounded-lg sm:w-auto"
           >
             Add schedule
           </Button>
@@ -320,76 +320,76 @@ export const DashboardView: React.FC = () => {
       )}
 
       {/* 4 Stat Metric Cards in a single row matching reference */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4 lg:gap-4">
         {/* Card 1: Tasks today */}
-        <Card className="flex items-center gap-3 rounded-xl p-3.5 transition-all hover:shadow-card">
+        <Card className="flex items-center gap-2.5 rounded-xl p-3 transition-all hover:shadow-card sm:gap-3 sm:p-4">
           <span
             aria-hidden="true"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-metric-tasks-bg text-metric-tasks"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-metric-tasks-bg text-metric-tasks sm:h-10 sm:w-10"
           >
-            <Check className="h-6 w-6 stroke-[2.5]" />
+            <Check className="h-5 w-5 stroke-[2.5] sm:h-6 sm:w-6" />
           </span>
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-ink-muted">Tasks today</p>
-            <p className="mt-0.5 text-xl font-bold tracking-tight tabular-nums text-ink">
+            <p className="truncate text-xs font-semibold text-ink-muted">Tasks today</p>
+            <p className="mt-0.5 text-lg font-bold tracking-tight tabular-nums text-ink sm:text-xl">
               {data.completedTasksCount} / {data.totalTasksCount}
             </p>
-            <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+            <p className="truncate text-xs font-medium text-emerald-600 dark:text-emerald-400">
               {data.completionPercentage}% completed
             </p>
           </div>
         </Card>
 
         {/* Card 2: Planned time */}
-        <Card className="flex items-center gap-3 rounded-xl p-3.5 transition-all hover:shadow-card">
+        <Card className="flex items-center gap-2.5 rounded-xl p-3 transition-all hover:shadow-card sm:gap-3 sm:p-4">
           <span
             aria-hidden="true"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-metric-planned-bg text-metric-planned"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-metric-planned-bg text-metric-planned sm:h-10 sm:w-10"
           >
-            <Calendar className="h-6 w-6 stroke-[2.2]" />
+            <Calendar className="h-5 w-5 stroke-[2.2] sm:h-6 sm:w-6" />
           </span>
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-ink-muted">Planned time</p>
-            <p className="mt-0.5 text-xl font-bold tracking-tight tabular-nums text-ink">
+            <p className="truncate text-xs font-semibold text-ink-muted">Planned time</p>
+            <p className="mt-0.5 text-lg font-bold tracking-tight tabular-nums text-ink sm:text-xl">
               {plannedHours}h {plannedMins}m
             </p>
-            <p className="text-xs font-medium text-ink-muted">Today&apos;s schedule</p>
+            <p className="truncate text-xs font-medium text-ink-muted">Today&apos;s schedule</p>
           </div>
         </Card>
 
         {/* Card 3: Actual time */}
-        <Card className="flex items-center gap-3 rounded-xl p-3.5 transition-all hover:shadow-card">
+        <Card className="flex items-center gap-2.5 rounded-xl p-3 transition-all hover:shadow-card sm:gap-3 sm:p-4">
           <span
             aria-hidden="true"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-metric-actual-bg text-metric-actual"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-metric-actual-bg text-metric-actual sm:h-10 sm:w-10"
           >
-            <Clock className="h-6 w-6 stroke-[2.2]" />
+            <Clock className="h-5 w-5 stroke-[2.2] sm:h-6 sm:w-6" />
           </span>
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-ink-muted">Actual time</p>
-            <p className="mt-0.5 text-xl font-bold tracking-tight tabular-nums text-ink">
+            <p className="truncate text-xs font-semibold text-ink-muted">Actual time</p>
+            <p className="mt-0.5 text-lg font-bold tracking-tight tabular-nums text-ink sm:text-xl">
               {actualHours}h {actualMins}m
             </p>
-            <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
+            <p className="truncate text-xs font-medium text-amber-600 dark:text-amber-400">
               {data.plannedVsActualRatio}% of planned
             </p>
           </div>
         </Card>
 
         {/* Card 4: Focus score */}
-        <Card className="flex items-center gap-3 rounded-xl p-3.5 transition-all hover:shadow-card">
+        <Card className="flex items-center gap-2.5 rounded-xl p-3 transition-all hover:shadow-card sm:gap-3 sm:p-4">
           <span
             aria-hidden="true"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-metric-focus-bg text-metric-focus"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-metric-focus-bg text-metric-focus sm:h-10 sm:w-10"
           >
-            <BarChart3 className="h-6 w-6 stroke-[2.2]" />
+            <BarChart3 className="h-5 w-5 stroke-[2.2] sm:h-6 sm:w-6" />
           </span>
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-ink-muted">Focus score</p>
-            <p className="mt-0.5 text-xl font-bold tracking-tight tabular-nums text-ink">
+            <p className="truncate text-xs font-semibold text-ink-muted">Focus score</p>
+            <p className="mt-0.5 text-lg font-bold tracking-tight tabular-nums text-ink sm:text-xl">
               {focusScore}%
             </p>
-            <p className="text-xs font-medium text-cyan-600 dark:text-cyan-400">Good progress</p>
+            <p className="truncate text-xs font-medium text-cyan-600 dark:text-cyan-400">Good progress</p>
           </div>
         </Card>
       </div>
@@ -456,7 +456,7 @@ export const DashboardView: React.FC = () => {
                   setActiveTab('tracking');
                 }
               }}
-              className="rounded-lg"
+              className="flex-1 rounded-lg sm:flex-none"
             >
               Start tracking
             </Button>
@@ -464,7 +464,7 @@ export const DashboardView: React.FC = () => {
               variant="secondary"
               size="md"
               onClick={() => setActiveTab('timetable')}
-              className="rounded-lg"
+              className="flex-1 rounded-lg sm:flex-none"
             >
               View details
             </Button>
@@ -481,7 +481,7 @@ export const DashboardView: React.FC = () => {
             <button
               type="button"
               onClick={() => setActiveTab('timetable')}
-              className="text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline"
+              className="flex min-h-11 items-center px-2 -mr-2 text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline sm:min-h-0 sm:px-0 sm:mr-0"
             >
               View timetable
             </button>
@@ -529,7 +529,7 @@ export const DashboardView: React.FC = () => {
                         <IconButton
                           label={`Start timer for ${item.title}`}
                           size="sm"
-                          icon={<Play aria-hidden="true" className="h-3 w-3 fill-current" />}
+                          icon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
                           onClick={() =>
                             startTimer({
                               title: item.title,
@@ -538,7 +538,7 @@ export const DashboardView: React.FC = () => {
                               plannedMinutes: 45,
                             })
                           }
-                          className="opacity-70 hover:opacity-100"
+                          className="min-h-11 min-w-11 opacity-100 sm:min-h-0 sm:min-w-0 sm:opacity-70 sm:hover:opacity-100"
                         />
                       </div>
                     </li>
@@ -562,7 +562,7 @@ export const DashboardView: React.FC = () => {
             <button
               type="button"
               onClick={() => setActiveTab('tasks')}
-              className="flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline"
+              className="flex min-h-11 items-center gap-1 px-2 -mr-2 text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline sm:min-h-0 sm:px-0 sm:mr-0"
             >
               View all <ArrowRight className="h-3 w-3" />
             </button>
@@ -595,8 +595,8 @@ export const DashboardView: React.FC = () => {
                       : 'bg-emerald-50 text-emerald-700 border-emerald-200';
 
                   return (
-                    <li key={task.id} className="flex items-center justify-between gap-3 py-2.5">
-                      <div className="flex min-w-0 items-center gap-3">
+                    <li key={task.id} className="flex items-center justify-between gap-2 py-2 sm:gap-3 sm:py-2.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">
                         <button
                           type="button"
                           role="checkbox"
@@ -604,7 +604,7 @@ export const DashboardView: React.FC = () => {
                           aria-label={task.title}
                           onClick={() => handleTaskToggle(task)}
                           className={cn(
-                            '-m-0.5 shrink-0 rounded-full p-0.5 transition-colors',
+                            '-ml-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors sm:m-0 sm:h-6 sm:w-6',
                             isDone ? 'text-emerald-600' : 'text-slate-300 hover:text-blue-600'
                           )}
                         >
@@ -624,7 +624,7 @@ export const DashboardView: React.FC = () => {
                         </span>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-2.5">
+                      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
                         <span
                           className={cn(
                             'rounded-md border px-2 py-0.5 text-xs font-semibold capitalize',
@@ -633,16 +633,16 @@ export const DashboardView: React.FC = () => {
                         >
                           {task.priority}
                         </span>
-                        <span className="text-xs font-medium text-ink-muted">
+                        <span className="hidden text-xs font-medium text-ink-muted sm:inline">
                           {task.estimatedTimeMinutes ? `${Math.round(task.estimatedTimeMinutes / 60) || 1}h` : '1h'}
                         </span>
                         {!isDone && (
                           <IconButton
                             label={`Start tracking ${task.title}`}
                             size="sm"
-                            icon={<Play aria-hidden="true" className="h-3 w-3 fill-current" />}
+                            icon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
                             onClick={() => handleStartTaskTimer(task)}
-                            className="opacity-70 hover:opacity-100"
+                            className="min-h-11 min-w-11 opacity-100 sm:min-h-0 sm:min-w-0 sm:opacity-70 sm:hover:opacity-100"
                           />
                         )}
                       </div>
@@ -656,7 +656,7 @@ export const DashboardView: React.FC = () => {
 
         {/* Right: Productivity overview with Recharts */}
         <Card className="flex flex-col rounded-xl p-4 lg:col-span-6">
-          <div className="flex items-center justify-between pb-3 border-b border-line">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-line">
             <div className="flex items-center gap-2">
               <BarChart3 className="h-4 w-4 text-blue-600" />
               <h2 className="text-base font-bold text-ink">Productivity overview</h2>
@@ -676,13 +676,14 @@ export const DashboardView: React.FC = () => {
             </div>
           </div>
 
-          <div className="mt-3 h-52 w-full">
+          <div className="mt-3 h-56 w-full sm:h-52">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <BarChart data={chartData} margin={{ top: 10, right: 6, left: -18, bottom: 0 }}>
                 <XAxis
                   dataKey="name"
                   stroke="#94a3b8"
                   fontSize={11}
+                  interval={0}
                   tickLine={false}
                   axisLine={false}
                 />

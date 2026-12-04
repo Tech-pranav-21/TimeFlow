@@ -23,7 +23,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ title, section, onNavigate
       Skip to main content
     </a>
     <AdminHeader title={title} section={section} onNavigate={onNavigate} />
-    <main id="admin-main" className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
+    <main id="admin-main" className="mx-auto w-full max-w-7xl px-4 py-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-8">
       {children}
     </main>
   </div>

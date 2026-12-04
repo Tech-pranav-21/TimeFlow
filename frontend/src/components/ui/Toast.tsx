@@ -43,7 +43,7 @@ export const ToastRegion: React.FC<ToastRegionProps> = ({ toast, onDismiss }) =>
   };
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex flex-col items-center gap-2 p-4 sm:items-end sm:p-6">
+    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 p-4 sm:items-end sm:p-6 lg:bottom-[env(safe-area-inset-bottom)]">
       <div role="status" aria-live="polite" aria-atomic="true" className="contents">
         {toast && toast.type !== 'error' ? card(toast) : null}
       </div>

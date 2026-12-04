@@ -168,7 +168,7 @@ export const TasksView: React.FC = () => {
         <Button
           leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}
           onClick={() => setIsAddTaskOpen(true)}
-          className="shrink-0 rounded-xl"
+          className="w-full shrink-0 rounded-xl sm:w-auto"
         >
           New task
         </Button>
@@ -195,7 +195,7 @@ export const TasksView: React.FC = () => {
                   onClick={() => setFilterMode(tab.value)}
                   aria-pressed={filterMode === tab.value}
                   className={cn(
-                    'shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap',
+                    'min-h-10 shrink-0 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all duration-150 whitespace-nowrap sm:min-h-0 sm:px-3 sm:py-1.5',
                     filterMode === tab.value
                       ? 'bg-brand-600 text-white shadow-sm'
                       : 'text-ink-muted hover:text-ink'
@@ -206,8 +206,8 @@ export const TasksView: React.FC = () => {
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Field label="Search tasks" hideLabel className="min-w-0 flex-1 sm:flex-none sm:w-56">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+              <Field label="Search tasks" hideLabel className="col-span-2 min-w-0 sm:w-56">
                 <SearchInput size="sm" placeholder="Search tasks…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
               </Field>
               <Field label="Category" hideLabel className="min-w-0">
@@ -228,7 +228,7 @@ export const TasksView: React.FC = () => {
                 </Select>
               </Field>
               {filtersActive && (
-                <Button variant="ghost" size="sm" onClick={clearFilters} className="shrink-0 text-xs">
+                <Button variant="ghost" size="sm" onClick={clearFilters} className="col-span-2 shrink-0 justify-center text-xs sm:col-span-1">
                   Clear
                 </Button>
               )}
@@ -305,8 +305,8 @@ export const TasksView: React.FC = () => {
                   return (
                     <li key={task.id} className={cn('transition-colors hover:bg-surface-sunken/30', isCompleted && 'opacity-70')}>
                       {/* Mobile layout */}
-                      <div className="flex flex-col gap-2.5 p-4 md:hidden">
-                        <div className="flex items-start gap-3">
+                      <div className="flex flex-col gap-3 p-4 md:hidden">
+                        <div className="flex items-start gap-2">
                           <button
                             type="button"
                             role="checkbox"
@@ -314,7 +314,7 @@ export const TasksView: React.FC = () => {
                             aria-label={task.title}
                             onClick={() => handleStatusChange(task, isCompleted ? 'pending' : 'completed')}
                             className={cn(
-                              'mt-0.5 shrink-0 rounded-full transition-colors',
+                              '-ml-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors',
                               isCompleted ? 'text-emerald-600' : 'text-slate-300 hover:text-blue-600'
                             )}
                           >
@@ -324,25 +324,32 @@ export const TasksView: React.FC = () => {
                               <Circle className="h-5 w-5" />
                             )}
                           </button>
-                          <div className="flex-1 min-w-0">
-                            <span className={cn('font-medium text-sm', isCompleted ? 'line-through text-ink-subtle' : 'text-ink')}>
+                          <div className="flex-1 min-w-0 pt-0.5">
+                            <span className={cn('block font-medium text-sm leading-snug break-words', isCompleted ? 'line-through text-ink-subtle' : 'text-ink')}>
                               {task.title}
                             </span>
-                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            {task.description && (
+                              <p className="mt-0.5 line-clamp-2 text-xs text-ink-muted">{task.description}</p>
+                            )}
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
                               <PriorityBadge priority={task.priority} />
                               {cat && <CategoryChip name={cat.name} color={cat.color} />}
                               {isOverdue && <Badge tone="danger" icon={<AlertTriangle aria-hidden="true" />}>Overdue</Badge>}
                             </div>
                           </div>
                         </div>
-                        <div className="flex items-center justify-between pl-8">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pl-9">
                           <div className="flex items-center gap-3 text-xs text-ink-muted">
-                            <span className="flex items-center gap-1">
-                              <Calendar className="h-3 w-3" />
-                              {task.date}
+                            <span className="flex items-center gap-1 tabular-nums">
+                              <Calendar className="h-3.5 w-3.5" />
+                              {task.deadline ? (
+                                <span className="font-medium text-rose-600">{task.deadline}</span>
+                              ) : (
+                                task.date
+                              )}
                             </span>
-                            <span className="flex items-center gap-1">
-                              <Clock className="h-3 w-3" />
+                            <span className="flex items-center gap-1 tabular-nums">
+                              <Clock className="h-3.5 w-3.5" />
                               {estHours}
                             </span>
                           </div>
@@ -352,7 +359,7 @@ export const TasksView: React.FC = () => {
                                 variant="subtle"
                                 size="sm"
                                 aria-label={`Track time for ${task.title}`}
-                                leadingIcon={<Play aria-hidden="true" className="h-3 w-3 fill-current" />}
+                                leadingIcon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
                                 onClick={() =>
                                   startTimer({
                                     title: task.title,
@@ -361,6 +368,7 @@ export const TasksView: React.FC = () => {
                                     plannedMinutes: task.estimatedTimeMinutes || 30,
                                   })
                                 }
+                                className="min-h-11 px-3.5"
                               >
                                 Track
                               </Button>
@@ -371,6 +379,7 @@ export const TasksView: React.FC = () => {
                               variant="ghost-danger"
                               icon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
                               onClick={() => handleDeleteTask(task.id, task.title)}
+                              className="min-h-11 min-w-11"
                             />
                           </div>
                         </div>

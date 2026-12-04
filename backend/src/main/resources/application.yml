@@ -34,11 +34,14 @@ app:
     secret: ${TIMEFLOW_JWT_SECRET:${JWT_SECRET:}}
     expiry-minutes: ${JWT_EXPIRY_MINUTES:2880}
   otp:
-    # Phase 4 HMAC-SHA256 secret for OTP storage. Defaults to TIMEFLOW_JWT_SECRET if unset.
+    # HMAC-SHA256 secret for OTP storage. May deliberately reuse the required JWT secret.
     secret: ${TIMEFLOW_OTP_SECRET:${TIMEFLOW_JWT_SECRET:${JWT_SECRET:}}}
     expiry-minutes: ${OTP_EXPIRY_MINUTES:10}
     cooldown-seconds: ${OTP_COOLDOWN_SECONDS:60}
     max-attempts: ${OTP_MAX_ATTEMPTS:5}
+  scheduler:
+    # Required for the externally-invoked internal scheduler endpoint; blank fails closed.
+    secret-key: ${SCHEDULER_SECRET_KEY:}
   demo-login:
     # Disabled everywhere by default, including local development. The old
     # shared demo pair (alex@example.com / password123) is rejected by
@@ -82,6 +85,12 @@ app:
     demo-start:
       max-starts: ${RATE_LIMIT_DEMO_START_MAX_STARTS:10}
       window-minutes: ${RATE_LIMIT_DEMO_START_WINDOW_MINUTES:60}
+    password-reset-verify:
+      max-attempts: ${RATE_LIMIT_PASSWORD_RESET_VERIFY_MAX_ATTEMPTS:5}
+      window-minutes: ${RATE_LIMIT_PASSWORD_RESET_VERIFY_WINDOW_MINUTES:15}
+    username-check:
+      max-attempts: ${RATE_LIMIT_USERNAME_CHECK_MAX_ATTEMPTS:30}
+      window-minutes: ${RATE_LIMIT_USERNAME_CHECK_WINDOW_MINUTES:1}
     # Number of trusted reverse proxies in front of the app. 0 = ignore X-Forwarded-For and use the
     # direct connection address. MUST be set correctly behind a proxy (e.g. Render) - see
     # backend/RATE_LIMITING.md "Client IP detection".

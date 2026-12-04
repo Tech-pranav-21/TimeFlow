@@ -5,6 +5,7 @@ import type { NavTab } from '../../context/TimeFlowContext.js';
 export interface NavItem {
   id: NavTab;
   label: string;
+  shortLabel?: string;
   icon: React.ComponentType<{ className?: string }>;
 }
 
@@ -21,7 +22,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { id: 'timetable', label: 'Timetable', icon: CalendarDays },
       { id: 'tasks', label: 'Tasks', icon: CheckSquare },
-      { id: 'tracking', label: 'Actual Time', icon: Clock },
+      { id: 'tracking', label: 'Actual Time', shortLabel: 'Tracking', icon: Clock },
       { id: 'roadmap', label: 'Roadmap', icon: Milestone },
       { id: 'learning', label: 'Learning', icon: GraduationCap },
       { id: 'analytics', label: 'Analytics', icon: BarChart3 },
@@ -37,6 +38,18 @@ export const NAV_GROUPS: NavGroup[] = [
 ];
 
 export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap(g => g.items);
+
+export const MOBILE_PRIMARY_TABS: NavTab[] = ['dashboard', 'tasks', 'timetable', 'tracking'];
+
+export function getMobilePrimaryNavItems(): NavItem[] {
+  return MOBILE_PRIMARY_TABS
+    .map(id => NAV_ITEMS.find(item => item.id === id))
+    .filter((item): item is NavItem => Boolean(item));
+}
+
+export function isMobileSecondaryTab(tab: NavTab): boolean {
+  return !MOBILE_PRIMARY_TABS.includes(tab);
+}
 
 export function navLabel(tab: NavTab): string {
   return NAV_ITEMS.find(i => i.id === tab)?.label ?? 'Dashboard';

@@ -49,7 +49,7 @@ const BUTTON_VARIANTS: Record<AdminButtonVariant, string> = {
 };
 
 const BUTTON_SIZES: Record<AdminButtonSize, string> = {
-  sm: 'h-8 px-2.5 text-xs pointer-coarse:min-h-10',
+  sm: 'h-8 px-2.5 text-xs pointer-coarse:min-h-11',
   md: 'h-10 px-3.5 text-sm pointer-coarse:min-h-11',
   lg: 'h-11 px-5 text-sm',
 };
@@ -85,5 +85,5 @@ export const ADMIN_NOTICE_TONES = {
 } as const;
 
 /** Wrapper for a table that may be wider than the screen: it scrolls sideways, inside itself, and can be scrolled by keyboard. */
-export const ADMIN_TABLE_SCROLLER = 'relative overflow-x-auto rounded-card border border-slate-800';
+export const ADMIN_TABLE_SCROLLER = 'relative w-full max-w-full overflow-x-auto rounded-card border border-slate-800';
 export const ADMIN_TH = 'px-3 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-400';

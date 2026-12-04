@@ -69,7 +69,7 @@ const MobileDrawer: React.FC<{ activeTab: NavTab; onSelect: (tab: NavTab) => voi
         aria-modal="true"
         aria-label="Navigation menu"
         tabIndex={-1}
-        className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] animate-drawer-in flex-col bg-[#0c1527] text-white shadow-dialog focus:outline-none"
+        className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] animate-drawer-in flex-col bg-[#0c1527] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-white shadow-dialog focus:outline-none"
       >
         <div className="flex h-14 shrink-0 items-center justify-between border-b border-slate-800/60 px-4">
           <div className="flex items-center gap-3">
@@ -82,7 +82,7 @@ const MobileDrawer: React.FC<{ activeTab: NavTab; onSelect: (tab: NavTab) => voi
             type="button"
             onClick={onClose}
             aria-label="Close navigation menu"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white/5 hover:text-white"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-white/5 hover:text-white pointer-coarse:h-11 pointer-coarse:w-11"
           >
             <X aria-hidden="true" className="h-5 w-5" />
           </button>
@@ -122,7 +122,7 @@ const MobileDrawer: React.FC<{ activeTab: NavTab; onSelect: (tab: NavTab) => voi
                 logout();
               }}
               aria-label="Sign out"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white/5 hover:text-white"
+              className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-white/5 hover:text-white pointer-coarse:h-11 pointer-coarse:w-11"
             >
               <LogOut aria-hidden="true" className="h-4 w-4" />
             </button>

@@ -529,8 +529,8 @@ export const DateScheduleModal: React.FC<Props> = ({
                 }
 
                 return (
-                  <li key={entry.id} className="flex items-center justify-between gap-3 rounded-card border border-line bg-surface p-3 shadow-card transition-colors hover:border-line-strong">
-                    <div className="flex min-w-0 items-center gap-3">
+                  <li key={entry.id} className="flex items-start justify-between gap-2 rounded-card border border-line bg-surface p-3 shadow-card transition-colors hover:border-line-strong sm:items-center sm:gap-3">
+                    <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:gap-3">
                       <span className="shrink-0 rounded-md border border-line bg-surface-sunken px-2 py-0.5 text-xs font-semibold tabular-nums text-ink-soft">
                         {formatTimeOfDay(entry.startTime, timeFormat)} – {formatTimeOfDay(entry.endTime, timeFormat)}
                       </span>
@@ -545,13 +545,20 @@ export const DateScheduleModal: React.FC<Props> = ({
 
                     {canEditDate && (
                       <div className="flex shrink-0 items-center gap-1">
-                        <IconButton label={`Edit ${entry.title} for this date only`} size="sm" icon={<Edit2 aria-hidden="true" className="h-4 w-4" />} onClick={() => handleStartEdit(entry)} />
+                        <IconButton
+                          label={`Edit ${entry.title} for this date only`}
+                          size="sm"
+                          icon={<Edit2 aria-hidden="true" className="h-4 w-4" />}
+                          onClick={() => handleStartEdit(entry)}
+                          className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
+                        />
                         <IconButton
                           label={`Delete ${entry.title} from this date only`}
                           size="sm"
                           variant="ghost-danger"
                           icon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
                           onClick={() => handleDeleteEntry(entry.id)}
+                          className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
                         />
                       </div>
                     )}

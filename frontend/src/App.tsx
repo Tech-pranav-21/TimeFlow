@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext.js';
 import { TimeFlowProvider, useTimeFlow } from './context/TimeFlowContext.js';
 import { Navbar } from './components/layout/Navbar.js';
 import { Sidebar } from './components/layout/Sidebar.js';
+import { MobileBottomNav } from './components/layout/MobileBottomNav.js';
 import { AuthPage } from './components/auth/AuthPage.js';
 import { navLabel } from './components/layout/navigation.js';
 import { ConfirmProvider, LoadingState, Spinner, ToastRegion } from './components/ui/index.js';
@@ -151,8 +152,8 @@ const MainLayout: React.FC = () => {
         <Navbar />
 
         {/* Workspace */}
-        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
-          <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-7 lg:px-8">
+        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 pb-[calc(4.5rem+env(safe-area-inset-bottom))] focus:outline-none lg:pb-0">
+          <div className="mx-auto w-full max-w-7xl px-4 py-5 sm:px-6 sm:py-7 lg:px-8">
             <p role="status" className="sr-only">
               {pageLabel} page
             </p>
@@ -193,6 +194,9 @@ const MainLayout: React.FC = () => {
         isOpen={isNotificationsOpen}
         onClose={() => setIsNotificationsOpen(false)}
       />
+
+      {/* Mobile Bottom Navigation */}
+      <MobileBottomNav />
 
       {/* Toast notifications (live regions) */}
       <ToastRegion toast={toastMessage} onDismiss={dismissToast} />

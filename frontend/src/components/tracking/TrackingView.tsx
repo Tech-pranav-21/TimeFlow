@@ -28,7 +28,10 @@ export const TrackingView: React.FC = () => {
     categories,
     activeTimer,
     elapsedSeconds,
+    isTimerPaused,
     startTimer,
+    pauseTimer,
+    resumeTimer,
     stopTimer,
     showToast,
     appTimezone,
@@ -285,9 +288,18 @@ export const TrackingView: React.FC = () => {
       )}
 
       {/* Hero Stopwatch Card matching reference design */}
-      <Card className="flex flex-col items-center justify-center p-8 text-center rounded-2xl transition-all shadow-sm">
-        <p className="text-sm font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
-          {activeTimer ? 'Tracking in progress' : 'Ready to track'}
+      <Card className="flex flex-col items-center justify-center p-6 text-center rounded-2xl transition-all shadow-sm sm:p-8">
+        <p
+          className={cn(
+            'text-sm font-semibold uppercase tracking-wider',
+            activeTimer
+              ? isTimerPaused
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-blue-600 dark:text-blue-400'
+              : 'text-blue-600 dark:text-blue-400'
+          )}
+        >
+          {activeTimer ? (isTimerPaused ? 'Timer paused' : 'Tracking in progress') : 'Ready to track'}
         </p>
 
         <h2 className="mt-2 text-2xl font-bold tracking-tight text-ink sm:text-3xl">
@@ -298,8 +310,11 @@ export const TrackingView: React.FC = () => {
         <div className="my-6">
           <p
             role="timer"
-            aria-label="Elapsed time"
-            className="font-mono text-5xl font-extrabold tabular-nums tracking-wider text-ink sm:text-6xl md:text-7xl"
+            aria-label={isTimerPaused ? 'Elapsed time (paused)' : 'Elapsed time'}
+            className={cn(
+              'font-mono text-4xl font-extrabold tabular-nums tracking-wider transition-opacity sm:text-6xl md:text-7xl',
+              isTimerPaused ? 'text-ink-muted opacity-80' : 'text-ink'
+            )}
           >
             {formatSeconds(elapsedSeconds)}
           </p>
@@ -308,26 +323,37 @@ export const TrackingView: React.FC = () => {
         {/* Stopwatch Action Controls matching reference */}
         {activeTimer ? (
           <div className="flex flex-col items-center gap-4">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={handleStop}
-                className="inline-flex items-center gap-2 rounded-xl bg-rose-500 px-8 py-3 text-sm font-bold text-white shadow-md shadow-rose-500/30 transition-all hover:bg-rose-600"
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-rose-500 px-6 py-3 text-sm font-bold text-white shadow-md shadow-rose-500/30 transition-all hover:bg-rose-600 sm:px-8"
               >
                 <Square className="h-4 w-4 fill-current" />
                 Stop
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  showToast('Stopwatch paused. Click again to resume.', 'info');
-                }}
-                className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink"
-                title="Pause timer"
-              >
-                <Pause className="h-5 w-5" />
-              </button>
+              {isTimerPaused ? (
+                <button
+                  type="button"
+                  onClick={resumeTimer}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand-600 px-6 py-3 text-sm font-bold text-white shadow-md shadow-brand-600/25 transition-all hover:bg-brand-700"
+                  aria-label="Resume timer"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  Resume
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={pauseTimer}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-surface px-5 py-3 text-sm font-semibold text-ink-soft transition-colors hover:bg-surface-sunken hover:text-ink"
+                  aria-label="Pause timer"
+                >
+                  <Pause className="h-4 w-4" />
+                  Pause
+                </button>
+              )}
             </div>
 
             <p className="text-xs font-medium text-ink-muted">

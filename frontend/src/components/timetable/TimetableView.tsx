@@ -373,11 +373,23 @@ export const TimetableView: React.FC = () => {
           {/* Toolbar: month selector, view mode, rollover */}
           <Card padding="sm" className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap items-center gap-1.5">
-              <IconButton label="Previous month" size="sm" icon={<ChevronLeft aria-hidden="true" className="h-4 w-4" />} onClick={() => setSelectedMonth(getPrevMonth(selectedMonth))} />
+              <IconButton
+                label="Previous month"
+                size="sm"
+                icon={<ChevronLeft aria-hidden="true" className="h-4 w-4" />}
+                onClick={() => setSelectedMonth(getPrevMonth(selectedMonth))}
+                className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
+              />
               <span aria-live="polite" className="min-w-20 px-1 text-center text-sm font-semibold tabular-nums text-ink">
                 {selectedMonth}
               </span>
-              <IconButton label="Next month" size="sm" icon={<ChevronRight aria-hidden="true" className="h-4 w-4" />} onClick={() => setSelectedMonth(getNextMonth(selectedMonth))} />
+              <IconButton
+                label="Next month"
+                size="sm"
+                icon={<ChevronRight aria-hidden="true" className="h-4 w-4" />}
+                onClick={() => setSelectedMonth(getNextMonth(selectedMonth))}
+                className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
+              />
               {selectedMonth === currentMonthStr && (
                 <Badge tone="success" className="ml-1">
                   Current month

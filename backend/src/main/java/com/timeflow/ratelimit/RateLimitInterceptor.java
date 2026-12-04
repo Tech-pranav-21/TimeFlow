@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * TIMEFLOW-FIX-30 Stage 4: the single enforcement point for the four public/authentication
- * limits. Registered (see {@link RateLimitConfig}) for exactly these POST endpoints and nothing
+ * limits. Registered (see {@link RateLimitConfig}) for exactly these authentication endpoints and nothing
  * else, so ordinary application traffic (dashboard, tasks, timetable, ...) is never counted.
  *
  * <p>Why a Spring MVC interceptor rather than a servlet filter: it runs <em>after</em> Spring
@@ -36,7 +36,8 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
     static final String[] PROTECTED_PATHS = {
             "/api/auth/login", "/api/auth/signup", "/api/admin/auth/login", "/api/demo/start",
-            "/api/auth/register/send-otp"
+            "/api/auth/register/send-otp", "/api/auth/forgot-password/verify-otp",
+            "/api/auth/check-username", "/api/auth/register/check-username"
     };
 
     private static final Logger log = LoggerFactory.getLogger(RateLimitInterceptor.class);
@@ -56,7 +57,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws IOException {
-        if (!"POST".equalsIgnoreCase(request.getMethod()) || request.getAttribute(DECISION_ATTR) != null) {
+        if (request.getAttribute(DECISION_ATTR) != null) {
             return true;
         }
         RateLimitBucket bucket = bucketFor(request);
@@ -130,6 +131,8 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             case "/api/admin/auth/login" -> RateLimitBucket.ADMIN_LOGIN;
             case "/api/auth/signup", "/api/auth/register/send-otp" -> RateLimitBucket.SIGNUP;
             case "/api/demo/start" -> RateLimitBucket.DEMO_START;
+            case "/api/auth/forgot-password/verify-otp" -> RateLimitBucket.PASSWORD_RESET_VERIFY;
+            case "/api/auth/check-username", "/api/auth/register/check-username" -> RateLimitBucket.USERNAME_CHECK;
             default -> null;
         };
     }

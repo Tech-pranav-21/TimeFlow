@@ -1,7 +1,7 @@
 package com.timeflow.ratelimit;
 
 /**
- * TIMEFLOW-FIX-30 Stage 4: the four independently-counted limits. Each bucket has its own
+ * Each bucket has its own independently-counted limit.
  * counter per client, so e.g. a burst of signups never uses up someone's login allowance.
  * The {@link #name()} is also the {@code bucket} value stored in {@code rate_limit_counters}.
  */
@@ -13,5 +13,9 @@ public enum RateLimitBucket {
     /** POST /api/auth/signup. */
     SIGNUP,
     /** POST /api/demo/start - public demo session creation. */
-    DEMO_START
+    DEMO_START,
+    /** POST /api/auth/forgot-password/verify-otp - password-reset OTP guesses. */
+    PASSWORD_RESET_VERIFY,
+    /** GET /api/auth/(register/)check-username - public username availability checks. */
+    USERNAME_CHECK
 }

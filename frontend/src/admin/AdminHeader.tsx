@@ -58,9 +58,9 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({ title, section, onNavi
   }, [section]);
 
   return (
-    <header className="sticky top-0 z-20 border-b border-slate-800 bg-slate-950">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        <div className="flex min-w-0 items-center gap-3">
+    <header className="sticky top-0 z-20 border-b border-slate-800 bg-slate-950 pt-[env(safe-area-inset-top)]">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-3 sm:px-6">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-brand-500/15 text-brand-300">
             <ShieldCheck className="h-5 w-5" />
           </span>
@@ -71,33 +71,33 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({ title, section, onNavi
             {admin && <p className="truncate text-xs text-slate-400">Signed in as {admin.email}</p>}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => onNavigate('analytics')}
-            className={adminButton(section === 'analytics' ? 'primary' : 'secondary', 'md', 'shrink-0')}
+            className={adminButton(section === 'analytics' ? 'primary' : 'secondary', 'sm', 'shrink-0 sm:h-10 sm:px-3.5 sm:text-sm')}
             aria-label="Analytics"
           >
-            <BarChart3 aria-hidden="true" className="h-4 w-4" /> Analytics
+            <BarChart3 aria-hidden="true" className="h-4 w-4" /> <span className="hidden min-[380px]:inline">Analytics</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('activity')}
-            className={adminButton(section === 'activity' ? 'primary' : 'secondary', 'md', 'shrink-0')}
+            className={adminButton(section === 'activity' ? 'primary' : 'secondary', 'sm', 'shrink-0 sm:h-10 sm:px-3.5 sm:text-sm')}
             aria-label="User and platform activity"
           >
-            <History aria-hidden="true" className="h-4 w-4" /> Activity
+            <History aria-hidden="true" className="h-4 w-4" /> <span className="hidden min-[380px]:inline">Activity</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('feedback')}
-            className={adminButton(section === 'feedback' ? 'primary' : 'secondary', 'md', 'shrink-0')}
+            className={adminButton(section === 'feedback' ? 'primary' : 'secondary', 'sm', 'shrink-0 sm:h-10 sm:px-3.5 sm:text-sm')}
             aria-label="Feedback and inquiries"
           >
-            <MessageSquare aria-hidden="true" className="h-4 w-4" /> Feedback
+            <MessageSquare aria-hidden="true" className="h-4 w-4" /> <span className="hidden min-[380px]:inline">Feedback</span>
           </button>
-          <button type="button" onClick={() => logout()} className={adminButton('secondary', 'md', 'shrink-0')}>
-            <LogOut aria-hidden="true" className="h-4 w-4" /> Sign out
+          <button type="button" onClick={() => logout()} className={adminButton('secondary', 'sm', 'shrink-0 sm:h-10 sm:px-3.5 sm:text-sm')}>
+            <LogOut aria-hidden="true" className="h-4 w-4" /> <span>Sign out</span>
           </button>
         </div>
       </div>

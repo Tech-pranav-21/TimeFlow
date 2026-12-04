@@ -63,7 +63,7 @@ export const Dialog: React.FC<DialogProps> = ({
   if (!open) return null;
 
   const content = (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+    <div className="fixed inset-0 z-50 flex items-end justify-center pt-[env(safe-area-inset-top)] sm:items-center sm:p-4">
       <div
         aria-hidden="true"
         className="absolute inset-0 animate-fade-in bg-slate-950/50"
@@ -79,7 +79,7 @@ export const Dialog: React.FC<DialogProps> = ({
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
         className={cn(
-          'relative flex max-h-[92dvh] w-full animate-pop-in flex-col rounded-t-dialog bg-surface shadow-dialog focus:outline-none sm:max-h-[90dvh] sm:rounded-dialog',
+          'relative flex max-h-[92dvh] w-full animate-pop-in flex-col rounded-t-dialog bg-surface pb-[env(safe-area-inset-bottom)] shadow-dialog focus:outline-none sm:max-h-[90dvh] sm:rounded-dialog sm:pb-0',
           SIZES[size]
         )}
       >

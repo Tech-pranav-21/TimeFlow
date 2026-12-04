@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bell, Clock, Compass, LogOut, Menu, MessageSquare, Plus, Calendar, Search, Square, Tags } from 'lucide-react';
+import { Bell, Clock, Compass, LogOut, Menu, MessageSquare, Pause, Play, Plus, Calendar, Search, Square, Tags } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { Badge, Button, IconButton, cn } from '../ui/index.js';
@@ -21,6 +21,9 @@ export const Navbar: React.FC = () => {
   const {
     activeTimer,
     elapsedSeconds,
+    isTimerPaused,
+    pauseTimer,
+    resumeTimer,
     stopTimer,
     setIsAddTaskOpen,
     setIsAddActivityOpen,
@@ -40,7 +43,8 @@ export const Navbar: React.FC = () => {
   const displayName = profile?.fullName || user?.username || 'dark';
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-line bg-surface/95 px-4 backdrop-blur-sm sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-20 border-b border-line bg-surface/95 pt-[env(safe-area-inset-top)] backdrop-blur-sm">
+      <div className="flex min-h-14 items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6 lg:px-8">
       {/* Left: Mobile menu toggle + Search Bar */}
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <IconButton
@@ -93,23 +97,37 @@ export const Navbar: React.FC = () => {
 
       {/* Right: Active timer + Actions + User avatar */}
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-        {/* Active Timer Pill if running */}
+        {/* Active Timer Pill if running or paused */}
         {activeTimer && (
           <div
             role="timer"
-            aria-label={`Timer running: ${activeTimer.title}`}
-            className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 py-1 pl-2.5 pr-1"
+            aria-label={`Timer ${isTimerPaused ? 'paused' : 'running'}: ${activeTimer.title}`}
+            className={cn(
+              'flex items-center gap-1.5 rounded-xl border py-1 pl-2.5 pr-1 sm:gap-2',
+              isTimerPaused
+                ? 'border-amber-200 bg-amber-50'
+                : 'border-rose-200 bg-rose-50'
+            )}
           >
             <span aria-hidden="true" className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-500 opacity-60" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-600" />
+              {!isTimerPaused && (
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-500 opacity-60" />
+              )}
+              <span className={cn('relative inline-flex h-2 w-2 rounded-full', isTimerPaused ? 'bg-amber-500' : 'bg-rose-600')} />
             </span>
-            <span className="hidden max-w-[9rem] truncate text-xs font-medium text-rose-950 sm:inline">
+            <span className={cn('hidden max-w-[9rem] truncate text-xs font-medium sm:inline', isTimerPaused ? 'text-amber-950' : 'text-rose-950')}>
               {activeTimer.title}
             </span>
-            <span className="font-mono text-xs font-semibold tabular-nums text-rose-800">
+            <span className={cn('font-mono text-xs font-semibold tabular-nums', isTimerPaused ? 'text-amber-800' : 'text-rose-800')}>
               {formatSeconds(elapsedSeconds)}
             </span>
+            <IconButton
+              label={isTimerPaused ? 'Resume timer' : 'Pause timer'}
+              size="sm"
+              variant="ghost"
+              icon={isTimerPaused ? <Play aria-hidden="true" className="h-3 w-3 fill-current" /> : <Pause aria-hidden="true" className="h-3 w-3" />}
+              onClick={() => (isTimerPaused ? resumeTimer() : pauseTimer())}
+            />
             <IconButton
               label="Stop timer and save time"
               size="sm"
@@ -126,7 +144,7 @@ export const Navbar: React.FC = () => {
           aria-label={unreadNotificationCount > 0 ? `${unreadNotificationCount} unread notifications` : 'Notifications'}
           onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
           className={cn(
-            "relative flex h-8 w-8 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink",
+            "relative flex h-10 w-10 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink pointer-coarse:h-11 pointer-coarse:w-11 sm:h-8 sm:w-8",
             isNotificationsOpen && "bg-surface-sunken text-ink"
           )}
         >
@@ -196,6 +214,7 @@ export const Navbar: React.FC = () => {
             </span>
           </div>
         </button>
+      </div>
       </div>
     </header>
   );

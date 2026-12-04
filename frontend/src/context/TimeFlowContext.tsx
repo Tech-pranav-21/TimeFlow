@@ -3,6 +3,16 @@ import type { Category, UserProfile, UserSettings, ActiveTimer, TimeRecord } fro
 import { api } from '../api.js';
 import { useAuth } from './AuthContext.js';
 import { applyTheme, storedTheme } from '../lib/userPreferences.js';
+import {
+  type TimerPauseState,
+  clearTimerPauseState,
+  computeElapsedSeconds,
+  createInitialPauseState,
+  loadTimerPauseState,
+  pauseTimerState,
+  resumeTimerState,
+  saveTimerPauseState,
+} from '../lib/timerState.js';
 
 export type NavTab =
   | 'dashboard'
@@ -38,6 +48,7 @@ interface TimeFlowContextType {
   timeFormat: UserSettings['timeFormat'];
   activeTimer: ActiveTimer | null;
   elapsedSeconds: number;
+  isTimerPaused: boolean;
   startTimer: (payload: {
     title: string;
     taskId?: string;
@@ -45,6 +56,8 @@ interface TimeFlowContextType {
     categoryId?: string;
     plannedMinutes: number;
   }) => Promise<void>;
+  pauseTimer: () => void;
+  resumeTimer: () => void;
   stopTimer: (notes?: string) => Promise<TimeRecord | null>;
   refreshTimer: () => Promise<void>;
   isAddActivityOpen: boolean;
@@ -80,6 +93,7 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
   const [settingsStatus, setSettingsStatus] = useState<SettingsStatus>('idle');
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [activeTimer, setActiveTimer] = useState<ActiveTimer | null>(null);
+  const [pauseState, setPauseState] = useState<TimerPauseState | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const appTimezone = settings?.appTimezone ?? null;
   const timeFormat = settings?.timeFormat ?? '24h';
@@ -204,11 +218,18 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
   const refreshTimer = useCallback(async () => {
     if (!user) {
       setActiveTimer(null);
+      setPauseState(null);
       return;
     }
     try {
       const { active } = await api.getActiveTimer();
       setActiveTimer(active);
+      if (active) {
+        setPauseState(loadTimerPauseState(active.id, window.localStorage));
+      } else {
+        setPauseState(null);
+        clearTimerPauseState(window.localStorage);
+      }
     } catch (e: any) {
       console.error('Failed to load active timer:', e);
     }
@@ -230,12 +251,13 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       setSettingsStatus('idle');
       setSettingsError(null);
       setActiveTimer(null);
+      setPauseState(null);
       setElapsedSeconds(0);
       setUnreadNotificationCount(0);
     }
   }, [user, refreshCategories, refreshProfile, refreshSettings, refreshTimer, refreshUnreadNotificationCount]);
 
-  // Live timer tick
+  // Live timer tick & background/foreground reconciliation
   useEffect(() => {
     if (!activeTimer) {
       setElapsedSeconds(0);
@@ -243,16 +265,34 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
     }
 
     const calcElapsed = () => {
-      const start = new Date(activeTimer.startTime).getTime();
-      const now = Date.now();
-      const diffSec = Math.max(0, Math.floor((now - start) / 1000));
-      setElapsedSeconds(diffSec);
+      setElapsedSeconds(computeElapsedSeconds(activeTimer, pauseState, Date.now()));
     };
 
     calcElapsed();
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        calcElapsed();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', calcElapsed);
+
+    if (pauseState?.isPaused) {
+      return () => {
+        document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+        window.removeEventListener('focus', calcElapsed);
+      };
+    }
+
     const interval = setInterval(calcElapsed, 1000);
-    return () => clearInterval(interval);
-  }, [activeTimer]);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', calcElapsed);
+    };
+  }, [activeTimer, pauseState]);
 
   const startTimer = async (payload: {
     title: string;
@@ -263,7 +303,10 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
   }) => {
     try {
       const active = await api.startTimer(payload);
+      const initialPause = createInitialPauseState(active.id);
       setActiveTimer(active);
+      setPauseState(initialPause);
+      saveTimerPauseState(initialPause, window.localStorage);
       showToast(`Started tracking: "${payload.title}"`, 'success');
     } catch (e: any) {
       showToast(e.message || 'Failed to start timer', 'error');
@@ -271,10 +314,38 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const pauseTimer = useCallback(() => {
+    if (!activeTimer) return;
+    setPauseState(prev => {
+      const current = prev && prev.timerId === activeTimer.id ? prev : createInitialPauseState(activeTimer.id);
+      if (current.isPaused) return current;
+      const next = pauseTimerState(current, Date.now());
+      saveTimerPauseState(next, window.localStorage);
+      setElapsedSeconds(computeElapsedSeconds(activeTimer, next, Date.now()));
+      return next;
+    });
+    showToast('Timer paused', 'info');
+  }, [activeTimer, showToast]);
+
+  const resumeTimer = useCallback(() => {
+    if (!activeTimer) return;
+    setPauseState(prev => {
+      const current = prev && prev.timerId === activeTimer.id ? prev : createInitialPauseState(activeTimer.id);
+      if (!current.isPaused) return current;
+      const next = resumeTimerState(current, Date.now());
+      saveTimerPauseState(next, window.localStorage);
+      setElapsedSeconds(computeElapsedSeconds(activeTimer, next, Date.now()));
+      return next;
+    });
+    showToast('Timer resumed', 'success');
+  }, [activeTimer, showToast]);
+
   const stopTimer = async (notes?: string): Promise<TimeRecord | null> => {
     try {
       const record = await api.stopTimer(notes);
       setActiveTimer(null);
+      setPauseState(null);
+      clearTimerPauseState(window.localStorage);
       setElapsedSeconds(0);
       showToast(`Logged ${record.actualMinutes}m for "${record.title}"`, 'success');
       window.dispatchEvent(new CustomEvent('timeflow_record_updated'));
@@ -303,7 +374,10 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
         timeFormat,
         activeTimer,
         elapsedSeconds,
+        isTimerPaused: Boolean(pauseState?.isPaused),
         startTimer,
+        pauseTimer,
+        resumeTimer,
         stopTimer,
         refreshTimer,
         isAddActivityOpen,
