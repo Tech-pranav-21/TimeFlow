@@ -29,6 +29,15 @@ public class HolidayEntryStatus {
     @Column(nullable = false, length = 20)
     public String status = "pending";
 
+    @Column(name = "started_at")
+    public Instant startedAt;
+
+    @Column(name = "completed_at")
+    public Instant completedAt;
+
+    @Column(name = "execution_timing", length = 20)
+    public String executionTiming;
+
     @Column(name = "updated_at", nullable = false)
     public Instant updatedAt = Instant.now();
 

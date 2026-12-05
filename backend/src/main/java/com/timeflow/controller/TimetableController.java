@@ -4,6 +4,7 @@ import com.timeflow.entity.*;
 import com.timeflow.repository.*;
 import com.timeflow.security.OwnedReferences;
 import com.timeflow.timetable.AvailableSlotsService;
+import com.timeflow.timetable.ScheduleExecutionService;
 import jakarta.transaction.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,6 +34,9 @@ public class TimetableController extends ApiSupport {
     final RoadmapTopicRepository topics;
     final AvailableSlotsService availableSlotsService;
     final ZoneId zone;
+
+    @Autowired(required = false)
+    ScheduleExecutionService scheduleExecutionService;
 
     @Autowired
     public TimetableController(
@@ -420,6 +424,51 @@ public class TimetableController extends ApiSupport {
         return entry(e);
     }
 
+    @PostMapping("/entry/{entryId}/start")
+    public Map<String, Object> startEntry(
+            @AuthenticationPrincipal AppUser u,
+            @PathVariable UUID entryId) {
+        AppUser user = me(u);
+        ScheduleExecutionService svc = scheduleExecutionService != null
+                ? scheduleExecutionService
+                : new ScheduleExecutionService(entryRepo, holidays, holidayEntries, holidayEntryStatuses, overrides, zone.getId());
+        TimetableEntry updated = svc.startEntry(user, entryId, Instant.now());
+        return entry(updated);
+    }
+
+    @PostMapping("/holiday-entry/{entryId}/start")
+    public Map<String, Object> startHolidayEntry(
+            @AuthenticationPrincipal AppUser u,
+            @PathVariable UUID entryId,
+            @RequestBody Map<String, Object> r) {
+        AppUser user = me(u);
+        LocalDate date = LocalDate.parse(req(r, "date"));
+        ScheduleExecutionService svc = scheduleExecutionService != null
+                ? scheduleExecutionService
+                : new ScheduleExecutionService(entryRepo, holidays, holidayEntries, holidayEntryStatuses, overrides, zone.getId());
+        HolidayEntryStatus hes = svc.startHolidayEntry(user, entryId, date, Instant.now());
+        return m(
+                "id", id(hes.id),
+                "holidayEntryId", id(entryId),
+                "date", hes.date.toString(),
+                "status", hes.status,
+                "startedAt", iso(hes.startedAt),
+                "completedAt", iso(hes.completedAt),
+                "executionTiming", hes.executionTiming,
+                "updatedAt", iso(hes.updatedAt)
+        );
+    }
+
+    @PostMapping("/reconcile")
+    public Map<String, Object> reconcile(@AuthenticationPrincipal AppUser u) {
+        AppUser user = me(u);
+        ScheduleExecutionService svc = scheduleExecutionService != null
+                ? scheduleExecutionService
+                : new ScheduleExecutionService(entryRepo, holidays, holidayEntries, holidayEntryStatuses, overrides, zone.getId());
+        int updated = svc.reconcileUserSchedule(user, Instant.now());
+        return m("updatedCount", updated);
+    }
+
     @PostMapping("/commitment-group")
     public Map<String, Object> createCommitmentGroup(
             @AuthenticationPrincipal AppUser u,
@@ -618,6 +667,9 @@ public class TimetableController extends ApiSupport {
                         "holidayEntryId", id(s.holidayEntry.id),
                         "date", s.date.toString(),
                         "status", s.status,
+                        "startedAt", iso(s.startedAt),
+                        "completedAt", iso(s.completedAt),
+                        "executionTiming", s.executionTiming,
                         "updatedAt", iso(s.updatedAt)
                 ))
                 .toList();
@@ -871,6 +923,9 @@ public class TimetableController extends ApiSupport {
                 "isOverride", e.isOverride,
                 "scheduleType", e.scheduleType,
                 "status", e.status,
+                "startedAt", iso(e.startedAt),
+                "completedAt", iso(e.completedAt),
+                "executionTiming", e.executionTiming,
                 "patternItemId", id(e.patternItemId),
                 "commitmentGroupId", id(e.commitmentGroupId),
                 "taskId", id(e.taskId),

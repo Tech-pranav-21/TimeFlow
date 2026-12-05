@@ -128,4 +128,28 @@ class AnalyticsCalculatorTest {
         assertEquals(1, sevenScheduled.activeDays());
         assertEquals(7, sevenScheduled.evaluatedDays());
     }
+
+    @Test
+    void scheduleStreakFollows80PercentRuleZeroDaySkipFutureIgnoreAndTodayInProgress() {
+        LocalDate today = LocalDate.of(2026, 9, 15);
+        var res = AnalyticsCalculator.computeScheduleStreak(List.of(
+                // 2 days ago: 5/5 = 100% -> streak 1
+                new AnalyticsCalculator.DayScheduleStreakInput(today.minusDays(4), 5, 5, false),
+                // 3 days ago: 3/4 = 75% (< 80%) -> resets streak to 0
+                new AnalyticsCalculator.DayScheduleStreakInput(today.minusDays(3), 4, 3, false),
+                // 2 days ago: 4/5 = 80% (exact 80%) -> streak 1
+                new AnalyticsCalculator.DayScheduleStreakInput(today.minusDays(2), 5, 4, false),
+                // yesterday: 0 eligible personal activities -> does not break streak
+                new AnalyticsCalculator.DayScheduleStreakInput(today.minusDays(1), 0, 0, false),
+                // today: still in progress (1/3 so far, pending remaining) -> does not prematurely break streak
+                new AnalyticsCalculator.DayScheduleStreakInput(today, 3, 1, true),
+                // future date: must be ignored
+                new AnalyticsCalculator.DayScheduleStreakInput(today.plusDays(1), 1, 0, false)
+        ), today);
+
+        assertEquals(1, res.currentStreak());
+        assertEquals(1, res.longestStreak());
+        assertEquals(2, res.totalSuccessfulDays());
+        assertEquals(33, res.todayCompletionPercentage());
+    }
 }

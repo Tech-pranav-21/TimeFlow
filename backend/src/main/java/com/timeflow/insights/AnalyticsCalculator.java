@@ -114,6 +114,92 @@ public final class AnalyticsCalculator {
         return new ConsistencyResult(score, activeDays, evaluatedDays);
     }
 
+    public record DayScheduleStreakInput(
+            LocalDate date,
+            int totalPersonal,
+            int completedPersonal,
+            boolean hasRemainingInProgressOrPending
+    ) {
+        public boolean hasEligibleActivities() {
+            return totalPersonal > 0;
+        }
+
+        public int completionPercentage() {
+            return totalPersonal <= 0 ? 0 : (int) Math.round((completedPersonal * 100.0) / totalPersonal);
+        }
+
+        public boolean isSuccessful() {
+            return totalPersonal > 0 && (completedPersonal * 100 >= totalPersonal * 80);
+        }
+    }
+
+    public record ScheduleStreakResult(
+            int currentStreak,
+            int longestStreak,
+            int totalSuccessfulDays,
+            int todayCompletionPercentage,
+            int todayTotalPersonal,
+            int todayCompletedPersonal
+    ) {}
+
+    /**
+     * Computes Schedule Streak from chronological per-day Personal Activity counts.
+     * - Successful day: completedPersonal / totalPersonal >= 80%.
+     * - Days with 0 eligible Personal Activities do not break the streak.
+     * - Future dates (> today) are ignored.
+     * - Today in progress (not yet finalized) does not prematurely break the streak.
+     */
+    public static ScheduleStreakResult computeScheduleStreak(
+            List<DayScheduleStreakInput> daysAscending,
+            LocalDate today) {
+        if (daysAscending == null || daysAscending.isEmpty()) {
+            return new ScheduleStreakResult(0, 0, 0, 0, 0, 0);
+        }
+        int longest = 0;
+        int running = 0;
+        int totalSuccessful = 0;
+        int todayPct = 0;
+        int todayTotal = 0;
+        int todayCompleted = 0;
+
+        List<DayScheduleStreakInput> eligiblePastAndToday = daysAscending.stream()
+                .filter(d -> d.date() != null && !d.date().isAfter(today))
+                .sorted(Comparator.comparing(DayScheduleStreakInput::date))
+                .toList();
+
+        for (DayScheduleStreakInput d : eligiblePastAndToday) {
+            if (d.date().equals(today)) {
+                todayTotal = d.totalPersonal();
+                todayCompleted = d.completedPersonal();
+                todayPct = d.completionPercentage();
+            }
+            if (!d.hasEligibleActivities()) {
+                continue;
+            }
+            if (d.isSuccessful()) {
+                totalSuccessful++;
+                running++;
+                if (running > longest) {
+                    longest = running;
+                }
+            } else if (d.date().equals(today) && d.hasRemainingInProgressOrPending()) {
+                // Today is still in progress: do not prematurely break the streak
+                continue;
+            } else {
+                running = 0;
+            }
+        }
+
+        return new ScheduleStreakResult(
+                running,
+                longest,
+                totalSuccessful,
+                todayPct,
+                todayTotal,
+                todayCompleted
+        );
+    }
+
     /** Highest actual minutes; ties go to the earlier date. Null when nothing was tracked. */
     public static DayActual mostProductiveDay(List<DayActual> days) {
         return days.stream()

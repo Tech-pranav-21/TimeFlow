@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildSourceBreakdown } from './AnalyticsView.js';
+import { getExecutionControlState } from '../timetable/ScheduleStatusControls.js';
 import { api } from '../../api.js';
 import type { TimeBySource } from '../../types.js';
 
@@ -124,4 +125,38 @@ test('api.getAnalytics forwards referenceDate for today, week, and month and pre
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('getExecutionControlState enforces Start timing, On Time / Delayed, and finalized states', () => {
+  const base = {
+    scheduleType: 'personal' as const,
+    status: 'pending' as const,
+    entryDate: '2026-09-15',
+    startTime: '09:00',
+    endTime: '10:00',
+    todayStr: '2026-09-15',
+  };
+
+  assert.equal(getExecutionControlState({ ...base, nowHhMm: '08:59' }).canStart, false);
+  assert.equal(getExecutionControlState({ ...base, nowHhMm: '08:59' }).phase, 'before_start');
+
+  assert.equal(getExecutionControlState({ ...base, nowHhMm: '09:00' }).canStart, true);
+  assert.equal(getExecutionControlState({ ...base, nowHhMm: '09:00' }).phase, 'ready_to_start');
+
+  assert.equal(
+    getExecutionControlState({ ...base, nowHhMm: '09:15', startedAt: '2026-09-15T03:30:00Z', executionTiming: 'on_time' }).phase,
+    'in_progress_on_time'
+  );
+  assert.equal(
+    getExecutionControlState({ ...base, nowHhMm: '09:20', startedAt: '2026-09-15T03:40:00Z', executionTiming: 'delayed', status: 'delayed' }).phase,
+    'in_progress_delayed'
+  );
+  assert.equal(
+    getExecutionControlState({ ...base, nowHhMm: '10:05', status: 'done' }).phase,
+    'done'
+  );
+  assert.equal(
+    getExecutionControlState({ ...base, nowHhMm: '10:05' }).phase,
+    'not_done'
+  );
 });

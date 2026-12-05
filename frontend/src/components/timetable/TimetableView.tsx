@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Lock, Unlock, Plus, Palmtree, ChevronLeft, ChevronRight, Copy, Trash2, Check, Sparkles, CalendarDays, Play, Edit3, CheckSquare, GraduationCap, Milestone } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
-import { appTodayStr, dayOfWeekOf, monthStrOf, addDaysToDateStr } from '../../lib/appDate.js';
+import { appCurrentHhMm, appTodayStr, dayOfWeekOf, monthStrOf, addDaysToDateStr } from '../../lib/appDate.js';
 import { formatTimeOfDay } from '../../lib/userPreferences.js';
 import { buildTimetableDayItems, computeDurationMinutes } from '../../lib/timetableTasks.js';
 import {
@@ -27,10 +27,11 @@ import type {
 import { AddActivityModal } from '../modals/AddActivityModal.js';
 import { AddTaskModal } from '../modals/AddTaskModal.js';
 import { MonthRolloverModal } from '../modals/MonthRolloverModal.js';
+import { ScheduleLinkedActivityModal } from '../modals/ScheduleLinkedActivityModal.js';
 import { MonthlyCalendarView } from './MonthlyCalendarView.js';
 import { DateScheduleModal } from './DateScheduleModal.js';
 import { WeeklyPatternView } from './WeeklyPatternView.js';
-import { ScheduleStatusControls, ScheduleTypeBadge } from './ScheduleStatusControls.js';
+import { ScheduleExecutionControls, ScheduleTypeBadge } from './ScheduleStatusControls.js';
 import { CommitmentGroupModal } from './CommitmentGroupModal.js';
 import {
   Alert,
@@ -101,6 +102,7 @@ export const TimetableView: React.FC = () => {
   const [holidayOverrides, setHolidayOverrides] = useState<HolidayOverride[]>([]);
   const [holidayStatuses, setHolidayStatuses] = useState<HolidayEntryStatus[]>([]);
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
+  const [nowHhMm, setNowHhMm] = useState<string>(() => appCurrentHhMm(appTimezone));
   const [commitmentGroupModal, setCommitmentGroupModal] = useState<{
     isOpen: boolean;
     date: string;
@@ -113,6 +115,7 @@ export const TimetableView: React.FC = () => {
   const [tomorrowHolidayOverride, setTomorrowHolidayOverride] = useState<HolidayOverride | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [linkedActivityEntry, setLinkedActivityEntry] = useState<TimetableEntry | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const confirm = useConfirm();
@@ -308,6 +311,98 @@ export const TimetableView: React.FC = () => {
       );
     } catch (e: any) {
       showToast(e.message || 'Failed to update holiday schedule', 'error');
+    }
+  };
+
+  useEffect(() => {
+    setNowHhMm(appCurrentHhMm(appTimezone));
+    api.reconcileSchedule()
+      .then(res => {
+        if (res.updatedCount > 0) {
+          if (mode === 'normal') {
+            loadNormalTimetable(selectedMonth);
+            loadHolidayStatuses(selectedMonth);
+          } else {
+            loadHolidaySchedule();
+          }
+        }
+      })
+      .catch(() => {});
+
+    const interval = window.setInterval(() => {
+      setNowHhMm(appCurrentHhMm(appTimezone));
+      api.reconcileSchedule()
+        .then(res => {
+          if (res.updatedCount > 0) {
+            if (mode === 'normal') {
+              loadNormalTimetable(selectedMonth);
+              loadHolidayStatuses(selectedMonth);
+            } else {
+              loadHolidaySchedule();
+            }
+          }
+        })
+        .catch(() => {});
+    }, 30000);
+    return () => window.clearInterval(interval);
+  }, [appTimezone, mode, selectedMonth, loadNormalTimetable, loadHolidayStatuses, loadHolidaySchedule]);
+
+  const handleStartEntry = async (entry: TimetableEntry, dateStr?: string) => {
+    if (!canUpdateActivityStatus(entry.scheduleType)) {
+      showToast('Only personal activities can be started', 'error');
+      return;
+    }
+    setStatusUpdatingId(entry.id);
+    try {
+      if (entry.isHolidayEntry) {
+        const targetDate = dateStr || entry.date || todayDateStr;
+        const updated = await api.startHolidayEntry(entry.id, targetDate);
+        setHolidayStatuses(prev => {
+          const filtered = prev.filter(
+            s => !(s.holidayEntryId === entry.id && s.date === targetDate)
+          );
+          return [
+            ...filtered,
+            {
+              id: `${entry.id}-${targetDate}`,
+              holidayEntryId: updated.holidayEntryId,
+              date: updated.date,
+              status: updated.status,
+              startedAt: updated.startedAt,
+              completedAt: updated.completedAt,
+              executionTiming: updated.executionTiming,
+              updatedAt: updated.updatedAt,
+            },
+          ];
+        });
+        showToast(
+          updated.executionTiming === 'delayed'
+            ? `Started "${entry.title}" (Delayed)`
+            : `Started "${entry.title}" (On Time)`,
+          'success'
+        );
+      } else {
+        const updated = normalizeTimetableEntry(await api.startTimetableEntry(entry.id));
+        setTimetable(prev =>
+          prev
+            ? {
+                ...prev,
+                entries: prev.entries.map(e => (e.id === entry.id ? { ...e, ...updated } : e)),
+              }
+            : prev
+        );
+        showToast(
+          updated.executionTiming === 'delayed'
+            ? `Started "${entry.title}" (Delayed)`
+            : `Started "${entry.title}" (On Time)`,
+          'success'
+        );
+      }
+      window.dispatchEvent(new CustomEvent('timeflow_timetable_updated'));
+    } catch (e: any) {
+      showToast(e.message || 'Failed to start activity', 'error');
+    } finally {
+      setStatusUpdatingId(null);
     }
   };
 
@@ -756,7 +851,17 @@ export const TimetableView: React.FC = () => {
                                         {formatTimeOfDay(entry.startTime, timeFormat)} – {formatTimeOfDay(entry.endTime, timeFormat)}
                                       </span>
                                       <div className="flex items-center gap-0.5">
-                                        {!entry.isHolidayEntry && isPersonal && (
+                                        {!entry.isHolidayEntry && entry.scheduleType !== 'break' && (
+                                          <IconButton
+                                            label={`Start linked activity during ${entry.title}`}
+                                            size="sm"
+                                            disabled={timerBusy}
+                                            variant="ghost"
+                                            icon={<Plus aria-hidden="true" className="h-3.5 w-3.5" />}
+                                            onClick={() => setLinkedActivityEntry(entry)}
+                                          />
+                                        )}
+                                    {!entry.isHolidayEntry && isPersonal && (
                                           <IconButton
                                             label={`Track ${entry.title}`}
                                             size="sm"
@@ -799,12 +904,18 @@ export const TimetableView: React.FC = () => {
                                     </div>
                                     {entry.description && <p className="line-clamp-2 break-words text-xs text-ink-muted">{entry.description}</p>}
                                     {isPersonal && (
-                                      <ScheduleStatusControls
-                                        compact
+                                      <ScheduleExecutionControls
                                         scheduleType={entry.scheduleType}
                                         status={entry.status}
+                                        startedAt={entry.startedAt}
+                                        executionTiming={entry.executionTiming}
+                                        entryDate={entry.date || dateForDay}
+                                        startTime={entry.startTime}
+                                        endTime={entry.endTime}
+                                        todayStr={todayDateStr}
+                                        nowHhMm={nowHhMm}
                                         busy={statusUpdatingId === entry.id}
-                                        onChangeStatus={nextStatus => handleUpdateEntryStatus(entry, nextStatus, dateForDay)}
+                                        onStart={() => handleStartEntry(entry, dateForDay)}
                                       />
                                     )}
                                     {(entry.taskId || entry.learningAreaTitle || entry.roadmapTopicTitle) && (
@@ -1077,6 +1188,18 @@ export const TimetableView: React.FC = () => {
 
                                   <div className="flex shrink-0 flex-wrap items-center gap-2">
                                     {cat && <CategoryChip name={cat.name} color={cat.color} className="max-sm:hidden" />}
+                                    {!entry.isHolidayEntry && entry.scheduleType !== 'break' && (
+                                      <Button
+                                        size="sm"
+                                        variant="subtle"
+                                        disabled={timerBusy}
+                                        leadingIcon={<Plus aria-hidden="true" className="h-3.5 w-3.5" />}
+                                        onClick={() => setLinkedActivityEntry(entry)}
+                                        className="min-h-11 sm:min-h-0"
+                                      >
+                                        Work on…
+                                      </Button>
+                                    )}
                                     {!entry.isHolidayEntry && isPersonal && (
                                       <Button
                                         size="sm"
@@ -1140,11 +1263,18 @@ export const TimetableView: React.FC = () => {
                                 </div>
 
                                 {isPersonal && (
-                                  <ScheduleStatusControls
+                                  <ScheduleExecutionControls
                                     scheduleType={entry.scheduleType}
                                     status={entry.status}
+                                    startedAt={entry.startedAt}
+                                    executionTiming={entry.executionTiming}
+                                    entryDate={entry.date || dayDate}
+                                    startTime={entry.startTime}
+                                    endTime={entry.endTime}
+                                    todayStr={todayDateStr}
+                                    nowHhMm={nowHhMm}
                                     busy={statusUpdatingId === entry.id}
-                                    onChangeStatus={nextStatus => handleUpdateEntryStatus(entry, nextStatus, dayDate)}
+                                    onStart={() => handleStartEntry(entry, dayDate)}
                                   />
                                 )}
                               </li>
@@ -1419,6 +1549,16 @@ export const TimetableView: React.FC = () => {
         isOpen={!!editingTask}
         onClose={() => setEditingTask(null)}
         editingTask={editingTask}
+      />
+      <ScheduleLinkedActivityModal
+        isOpen={Boolean(linkedActivityEntry)}
+        entry={linkedActivityEntry}
+        tasks={tasks}
+        timerBusy={timerBusy}
+        onClose={() => setLinkedActivityEntry(null)}
+        onStartActivityTimer={async payload => {
+          await startTimer(payload);
+        }}
       />
     </div>
   );

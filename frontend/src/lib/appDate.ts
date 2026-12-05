@@ -115,3 +115,27 @@ export function appLiveTimeStr(
   }
 }
 
+/** Current "HH:mm" (24-hour) string in `timezone`. */
+export function appCurrentHhMm(
+  timezone?: string | null,
+  date: Date = new Date()
+): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const fallback = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (!timezone) return fallback;
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(date);
+    const h = parts.find(p => p.type === 'hour')?.value;
+    const m = parts.find(p => p.type === 'minute')?.value;
+    if (h && m) return `${h === '24' ? '00' : h}:${m}`;
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+

@@ -113,6 +113,9 @@ export interface TimetableEntry {
   isHolidayEntry?: boolean;
   scheduleType?: ScheduleType;
   status?: PersonalActivityStatus;
+  startedAt?: string;
+  completedAt?: string;
+  executionTiming?: 'on_time' | 'delayed';
   patternItemId?: string;
   commitmentGroupId?: string;
   taskId?: string;
@@ -175,6 +178,9 @@ export interface HolidayEntryStatus {
   holidayEntryId: string;
   date: string; // "YYYY-MM-DD"
   status: PersonalActivityStatus;
+  startedAt?: string;
+  completedAt?: string;
+  executionTiming?: 'on_time' | 'delayed';
   updatedAt: string;
 }
 
@@ -182,6 +188,9 @@ export interface UpdateHolidayEntryStatusResponse {
   holidayEntryId: string;
   date: string; // "YYYY-MM-DD"
   status: PersonalActivityStatus;
+  startedAt?: string;
+  completedAt?: string;
+  executionTiming?: 'on_time' | 'delayed';
   updatedAt: string;
 }
 
@@ -514,6 +523,7 @@ export interface DashboardData {
       isProductive: boolean;
     }[];
   };
+  scheduleStreak?: ScheduleStreakStats;
 }
 
 export type TimeSourceKey = 'learning' | 'roadmap' | 'task' | 'timetable' | 'general';
@@ -548,6 +558,60 @@ export interface ConsistencyStats {
   description: string;
 }
 
+export interface ScheduleLinkedWorkActivity {
+  timeRecordId: string;
+  title: string;
+  sourceType: 'task' | 'roadmap' | 'learning';
+  minutes: number;
+  hours: number;
+  status?: string | null;
+  date?: string | null;
+}
+
+export interface ScheduleLinkedWorkGroup {
+  timetableEntryId: string;
+  scheduleTitle: string;
+  scheduleDate?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  totalMinutes: number;
+  totalHours: number;
+  activities: ScheduleLinkedWorkActivity[];
+}
+
+export interface ScheduleLinkedWorkStats {
+  totalMinutes: number;
+  totalHours: number;
+  sessionCount: number;
+  byType: {
+    task: { minutes: number; hours: number; count: number };
+    roadmap: { minutes: number; hours: number; count: number };
+    learning: { minutes: number; hours: number; count: number };
+  };
+  bySchedule: ScheduleLinkedWorkGroup[];
+}
+
+export interface ScheduleStreakDay {
+  date: string;
+  dayName: string;
+  totalPersonal: number;
+  completedPersonal: number;
+  completionPercentage: number;
+  hasEligibleActivities: boolean;
+  isSuccessful: boolean;
+}
+
+export interface ScheduleStreakStats {
+  currentStreak: number;
+  longestStreak: number;
+  totalSuccessfulDays: number;
+  todayCompletionPercentage: number;
+  todayTotalPersonal: number;
+  todayCompletedPersonal: number;
+  thresholdPercentage: number;
+  weeklyHistory: ScheduleStreakDay[];
+}
+
 export interface DailyAnalytics {
   date: string;
   timeSpentMinutes: number;
@@ -561,6 +625,8 @@ export interface DailyAnalytics {
   consistency?: ConsistencyStats;
   schedulePerformance?: SchedulePerformanceStats;
   taskPerformance?: TaskPerformanceStats;
+  scheduleLinkedWork?: ScheduleLinkedWorkStats;
+  scheduleStreak?: ScheduleStreakStats;
   categoryDistribution: {
     name: string;
     color: string;
@@ -584,6 +650,8 @@ export interface WeeklyAnalytics {
   consistency?: ConsistencyStats;
   schedulePerformance?: SchedulePerformanceStats;
   taskPerformance?: TaskPerformanceStats;
+  scheduleLinkedWork?: ScheduleLinkedWorkStats;
+  scheduleStreak?: ScheduleStreakStats;
   mostProductiveDay?: string;
   categoryDistribution: {
     name: string;
@@ -639,6 +707,8 @@ export interface MonthlyAnalytics {
   consistency?: ConsistencyStats;
   schedulePerformance?: SchedulePerformanceStats;
   taskPerformance?: TaskPerformanceStats;
+  scheduleLinkedWork?: ScheduleLinkedWorkStats;
+  scheduleStreak?: ScheduleStreakStats;
   scheduleFollowingPerformance: number;
 }
 
@@ -675,6 +745,8 @@ export interface ProductivityAnalytics {
   schedulePerformance: SchedulePerformanceStats;
   taskPerformance: TaskPerformanceStats;
   consistency: ConsistencyStats;
+  scheduleLinkedWork: ScheduleLinkedWorkStats;
+  scheduleStreak: ScheduleStreakStats;
   dailyComparison: {
     dayName: string;
     date: string;

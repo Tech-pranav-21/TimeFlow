@@ -12,6 +12,7 @@ import {
   BarChart3,
   Check,
   ChevronRight,
+  Flame,
 } from 'lucide-react';
 import {
   BarChart,
@@ -25,11 +26,12 @@ import { api } from '../../api.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { formatTimeOfDay, formatTimeRange } from '../../lib/userPreferences.js';
+import { appCurrentHhMm, appTodayStr } from '../../lib/appDate.js';
 import { canUpdateActivityStatus, normalizeTimetableEntry } from '../../lib/dailySchedule.js';
 import type { DashboardData, PersonalActivityStatus, Task, TimetableEntry } from '../../types.js';
 import { MonthRolloverModal } from '../modals/MonthRolloverModal.js';
 import { HolidayPromptModal } from '../modals/HolidayPromptModal.js';
-import { ScheduleStatusControls, ScheduleTypeBadge } from '../timetable/ScheduleStatusControls.js';
+import { ScheduleExecutionControls, ScheduleTypeBadge } from '../timetable/ScheduleStatusControls.js';
 import {
   Badge,
   Button,
@@ -224,6 +226,7 @@ export const DashboardView: React.FC = () => {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
+  const [nowHhMm, setNowHhMm] = useState<string>(() => appCurrentHhMm(appTimezone));
 
   // Modals for prompt transitions
   const [showRolloverModal, setShowRolloverModal] = useState(false);
@@ -289,6 +292,88 @@ export const DashboardView: React.FC = () => {
       categoryId: task.categoryId,
       plannedMinutes: task.estimatedTimeMinutes || 30,
     });
+  };
+
+  useEffect(() => {
+    setNowHhMm(appCurrentHhMm(appTimezone));
+    api.reconcileSchedule()
+      .then(res => {
+        if (res.updatedCount > 0) {
+          loadDashboard();
+        }
+      })
+      .catch(() => {});
+
+    const interval = window.setInterval(() => {
+      setNowHhMm(appCurrentHhMm(appTimezone));
+      api.reconcileSchedule()
+        .then(res => {
+          if (res.updatedCount > 0) {
+            loadDashboard();
+          }
+        })
+        .catch(() => {});
+    }, 30000);
+    return () => window.clearInterval(interval);
+  }, [appTimezone, loadDashboard]);
+
+  const handleStartTodaySchedule = async (item: TimetableEntry) => {
+    if (!data || !canUpdateActivityStatus(item.scheduleType)) {
+      return;
+    }
+    setStatusUpdatingId(item.id);
+    try {
+      if (item.isHolidayEntry || data.isHolidayToday) {
+        const updated = await api.startHolidayEntry(item.id, data.currentDate);
+        setData(prev =>
+          prev
+            ? {
+                ...prev,
+                todaySchedule: prev.todaySchedule.map(e =>
+                  e.id === item.id
+                    ? {
+                        ...e,
+                        status: updated.status,
+                        startedAt: updated.startedAt,
+                        completedAt: updated.completedAt,
+                        executionTiming: updated.executionTiming,
+                      }
+                    : e
+                ),
+              }
+            : prev
+        );
+        showToast(
+          updated.executionTiming === 'delayed'
+            ? `Started "${item.title}" (Delayed)`
+            : `Started "${item.title}" (On Time)`,
+          'success'
+        );
+      } else {
+        const updated = normalizeTimetableEntry(await api.startTimetableEntry(item.id));
+        setData(prev =>
+          prev
+            ? {
+                ...prev,
+                todaySchedule: prev.todaySchedule.map(e =>
+                  e.id === item.id ? { ...e, ...updated } : e
+                ),
+              }
+            : prev
+        );
+        showToast(
+          updated.executionTiming === 'delayed'
+            ? `Started "${item.title}" (Delayed)`
+            : `Started "${item.title}" (On Time)`,
+          'success'
+        );
+      }
+      window.dispatchEvent(new CustomEvent('timeflow_timetable_updated'));
+    } catch (e: any) {
+      showToast(e.message || 'Failed to start activity', 'error');
+    } finally {
+      setStatusUpdatingId(null);
+    }
   };
 
   const handleUpdateTodayScheduleStatus = async (
@@ -523,6 +608,54 @@ export const DashboardView: React.FC = () => {
         </Card>
       </div>
 
+      {/* Compact Schedule Streak Card */}
+      {data.scheduleStreak && (
+        <button
+          type="button"
+          onClick={() => setActiveTab('analytics')}
+          className="w-full text-left rounded-xl border border-line bg-surface p-3.5 shadow-card transition-all hover:border-brand-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 sm:p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span
+                aria-hidden="true"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-300"
+              >
+                <Flame className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-ink-muted">Schedule streak</p>
+                <p className="mt-0.5 text-lg font-bold tracking-tight tabular-nums text-ink">
+                  {data.scheduleStreak.currentStreak}{' '}
+                  {data.scheduleStreak.currentStreak === 1 ? 'Day' : 'Days'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs sm:gap-6">
+              <div>
+                <span className="text-ink-muted">Longest</span>
+                <p className="font-semibold tabular-nums text-ink">
+                  {data.scheduleStreak.longestStreak}{' '}
+                  {data.scheduleStreak.longestStreak === 1 ? 'day' : 'days'}
+                </p>
+              </div>
+              <div>
+                <span className="text-ink-muted">Today&apos;s schedule</span>
+                <p className="font-semibold tabular-nums text-ink">
+                  {data.scheduleStreak.todayTotalPersonal > 0
+                    ? `${data.scheduleStreak.todayCompletionPercentage}% (${data.scheduleStreak.todayCompletedPersonal}/${data.scheduleStreak.todayTotalPersonal})`
+                    : 'No personal blocks'}
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1 font-semibold text-brand-700">
+                Details <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </span>
+            </div>
+          </div>
+        </button>
+      )}
+
       {/* Middle Row: Current focus & Today's schedule */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Left: Current Focus Card */}
@@ -685,12 +818,18 @@ export const DashboardView: React.FC = () => {
                       </div>
                       {isPersonal && (
                         <div className="pl-0 sm:pl-[4.625rem]">
-                          <ScheduleStatusControls
-                            compact
+                          <ScheduleExecutionControls
                             scheduleType={item.scheduleType}
                             status={item.status}
+                            startedAt={item.startedAt}
+                            executionTiming={item.executionTiming}
+                            entryDate={item.date || data.currentDate || appTodayStr(appTimezone)}
+                            startTime={item.startTime}
+                            endTime={item.endTime}
+                            todayStr={data.currentDate || appTodayStr(appTimezone)}
+                            nowHhMm={nowHhMm}
                             busy={statusUpdatingId === item.id}
-                            onChangeStatus={nextStatus => handleUpdateTodayScheduleStatus(item, nextStatus)}
+                            onStart={() => handleStartTodaySchedule(item)}
                           />
                         </div>
                       )}

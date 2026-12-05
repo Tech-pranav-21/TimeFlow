@@ -437,6 +437,92 @@ class InsightsAnalyticsTest {
         assertEquals(22, sum);
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void scheduleLinkedTaskRoadmapAndLearningWorkIsAttributedWithoutDoubleCounting() {
+        AppUser u = user(userB);
+        LocalDate d = LocalDate.of(2026, 9, 15);
+
+        TimetableMonth tm = new TimetableMonth(u, "2026-09");
+        TimetableEntry college = new TimetableEntry(tm, d, "College", "09:00", "17:00", null, null, false);
+        college.id = UUID.randomUUID();
+        college.scheduleType = "fixed";
+        tm.entries.add(college);
+
+        Task dsaTask = new Task();
+        dsaTask.id = UUID.randomUUID();
+        dsaTask.title = "DSA Practice";
+        dsaTask.status = "pending";
+
+        LearningArea reactArea = new LearningArea();
+        reactArea.id = UUID.randomUUID();
+        reactArea.title = "React Learning";
+        reactArea.status = "active";
+
+        TimeRecord taskRec = rec(35);
+        taskRec.id = UUID.randomUUID();
+        taskRec.title = "DSA Practice";
+        taskRec.timetableEntryId = college.id;
+        taskRec.taskId = dsaTask.id;
+        taskRec.date = d;
+
+        TimeRecord learningRec = rec(25);
+        learningRec.id = UUID.randomUUID();
+        learningRec.title = "React Learning";
+        learningRec.timetableEntryId = college.id;
+        learningRec.learningAreaId = reactArea.id;
+        learningRec.date = d;
+
+        when(months.findByUserId(userB)).thenReturn(List.of(tm));
+        when(tasks.findByUserIdOrderByDateAscTimeAsc(userB)).thenReturn(List.of(dsaTask));
+        when(learningAreas.findByUserIdOrderByCreatedAtDesc(userB)).thenReturn(List.of(reactArea));
+        when(records.findByUserIdAndDateBetween(eq(userB), eq(d), eq(d))).thenReturn(List.of(taskRec, learningRec));
+
+        Map<String, Object> daily = insights.daily(u, "2026-09-15");
+        // Total tracked time is 35 + 25 = 60 (never double counted)
+        assertEquals(60, daily.get("actualMinutes"));
+
+        Map<String, Object> slw = (Map<String, Object>) daily.get("scheduleLinkedWork");
+        assertEquals(60, slw.get("totalMinutes"));
+        assertEquals(2, slw.get("sessionCount"));
+        List<Map<String, Object>> bySched = (List<Map<String, Object>>) slw.get("bySchedule");
+        assertEquals(1, bySched.size());
+        assertEquals("College", bySched.get(0).get("scheduleTitle"));
+        assertEquals(60, bySched.get(0).get("totalMinutes"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void scheduleStreakEndpointExcludesFixedAndBreaksAndCountsConsecutiveDays() {
+        AppUser u = user(userB);
+        LocalDate today = LocalDate.of(2026, 9, 15);
+        LocalDate yesterday = LocalDate.of(2026, 9, 14);
+
+        TimetableMonth tm = new TimetableMonth(u, "2026-09");
+        TimetableEntry y1 = new TimetableEntry(tm, yesterday, "Study", "09:00", "10:00", null, null, false);
+        y1.scheduleType = "personal";
+        y1.status = "done";
+        TimetableEntry yFixed = new TimetableEntry(tm, yesterday, "College", "10:00", "16:00", null, null, false);
+        yFixed.scheduleType = "fixed";
+        yFixed.status = "pending";
+
+        TimetableEntry t1 = new TimetableEntry(tm, today, "Study", "09:00", "10:00", null, null, false);
+        t1.scheduleType = "personal";
+        t1.status = "done";
+        TimetableEntry tBreak = new TimetableEntry(tm, today, "Lunch", "12:00", "13:00", null, null, false);
+        tBreak.scheduleType = "break";
+        tBreak.status = "pending";
+
+        tm.entries.addAll(List.of(y1, yFixed, t1, tBreak));
+        when(months.findByUserId(userB)).thenReturn(List.of(tm));
+
+        Map<String, Object> streak = insights.scheduleStreak(u, "2026-09-15");
+        assertEquals(2, streak.get("currentStreak"));
+        assertEquals(2, streak.get("longestStreak"));
+        assertEquals(2, streak.get("totalSuccessfulDays"));
+        assertEquals(100, streak.get("todayCompletionPercentage"));
+    }
+
     static TimeRecord rec(int minutes) {
         TimeRecord r = new TimeRecord();
         r.actualMinutes = minutes;

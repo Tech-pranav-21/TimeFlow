@@ -22,6 +22,9 @@ import {
   Layers,
   ListChecks,
   AlertCircle,
+  CalendarRange,
+  Check,
+  Award,
 } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
@@ -97,6 +100,7 @@ export const AnalyticsView: React.FC = () => {
   const loadAnalytics = useCallback(async (tf: Timeframe, refDate: string) => {
     setLoading(true);
     try {
+      await api.reconcileSchedule().catch(() => {});
       const res = await api.getAnalytics(tf, refDate);
       setData(res);
     } catch {
@@ -128,6 +132,17 @@ export const AnalyticsView: React.FC = () => {
     }));
   }, [data]);
 
+  const scheduleRingData = useMemo(() => {
+    if (!data) return [];
+    const sp = data.schedulePerformance;
+    return [
+      { name: 'Completed', value: sp.completedActivities, color: '#059669' },
+      { name: 'Delayed', value: sp.delayedActivities, color: '#d97706' },
+      { name: 'Not Done', value: sp.notDoneActivities, color: '#e11d48' },
+      { name: 'Pending', value: sp.pendingActivities, color: '#94a3b8' },
+    ].filter(x => x.value > 0);
+  }, [data]);
+
   const pieDataCategory = useMemo(() => {
     return (data?.categoryDistribution || []).map(c => ({
       name: c.categoryName,
@@ -151,7 +166,7 @@ export const AnalyticsView: React.FC = () => {
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Productivity analytics</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Schedule performance, task completion, and Global Timer tracking kept clearly separate.
+            Schedule performance, schedule-linked work, task completion, and Global Timer tracking.
           </p>
         </div>
         <div className="w-full sm:w-auto sm:shrink-0">
@@ -178,8 +193,8 @@ export const AnalyticsView: React.FC = () => {
         />
       ) : (
         <>
-          {/* 1. Schedule Performance */}
-          <Card as="section" aria-labelledby="schedule-performance-title" className="min-w-0 space-y-4">
+          {/* 1. Schedule Performance + Completion Ring */}
+          <Card as="section" aria-labelledby="schedule-performance-title" className="min-w-0 space-y-5">
             <SectionHeading
               id="schedule-performance-title"
               icon={<CalendarCheck2 />}
@@ -192,65 +207,264 @@ export const AnalyticsView: React.FC = () => {
                 No personal activities scheduled in this period yet.
               </p>
             ) : (
-              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5">
-                  <dt className="text-xs font-semibold text-ink-muted">Total personal</dt>
-                  <dd className="mt-1 text-2xl font-bold tabular-nums text-ink">
-                    {data.schedulePerformance.totalPersonalActivities}
-                  </dd>
-                  <p className="mt-0.5 text-xs text-ink-muted">
-                    {data.schedulePerformance.plannedPersonalHours.toFixed(1)}h planned
-                  </p>
-                </div>
-
-                <div className="min-w-0 rounded-card border border-line bg-emerald-50/50 p-3.5">
-                  <dt className="text-xs font-semibold text-emerald-700">Completed</dt>
-                  <dd className="mt-1 text-2xl font-bold tabular-nums text-emerald-800">
-                    {data.schedulePerformance.completedActivities}
-                  </dd>
-                  <p className="mt-0.5 text-xs text-emerald-700">
-                    {data.schedulePerformance.completionPercentage}% done
-                  </p>
-                </div>
-
-                <div className="min-w-0 rounded-card border border-line bg-amber-50/50 p-3.5">
-                  <dt className="text-xs font-semibold text-amber-700">Delayed</dt>
-                  <dd className="mt-1 text-2xl font-bold tabular-nums text-amber-800">
-                    {data.schedulePerformance.delayedActivities}
-                  </dd>
-                  <p className="mt-0.5 text-xs text-amber-700">50% adherence credit</p>
-                </div>
-
-                <div className="min-w-0 rounded-card border border-line bg-rose-50/50 p-3.5">
-                  <dt className="text-xs font-semibold text-rose-700">Not done</dt>
-                  <dd className="mt-1 text-2xl font-bold tabular-nums text-rose-800">
-                    {data.schedulePerformance.notDoneActivities}
-                  </dd>
-                  <p className="mt-0.5 text-xs text-rose-700">Missed</p>
-                </div>
-
-                <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5">
-                  <dt className="text-xs font-semibold text-ink-muted">Pending</dt>
-                  <dd className="mt-1 text-2xl font-bold tabular-nums text-ink">
-                    {data.schedulePerformance.pendingActivities}
-                  </dd>
-                  <p className="mt-0.5 text-xs text-ink-muted">Remaining</p>
-                </div>
-
-                <div className="min-w-0 rounded-card border border-line bg-brand-50/40 p-3.5">
-                  <dt className="text-xs font-semibold text-brand-700">Adherence</dt>
-                  <dd className="mt-1 text-2xl font-bold tabular-nums text-brand-800">
-                    {data.schedulePerformance.adherencePercentage}%
-                  </dd>
-                  <div className="mt-1.5">
-                    <ProgressBar
-                      value={data.schedulePerformance.adherencePercentage}
-                      label="Schedule adherence"
-                      tone={data.schedulePerformance.adherencePercentage >= 75 ? 'success' : 'brand'}
-                    />
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-center">
+                {/* Completion Ring */}
+                <div className="flex flex-col items-center justify-center rounded-card border border-line bg-surface-sunken/30 p-4 lg:col-span-4">
+                  <div className="relative h-44 w-44" aria-hidden="true">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart accessibilityLayer={false}>
+                        <Pie
+                          rootTabIndex={-1}
+                          data={scheduleRingData}
+                          innerRadius={52}
+                          outerRadius={72}
+                          paddingAngle={3}
+                          dataKey="value"
+                          isAnimationActive={!reducedMotion}
+                        >
+                          {scheduleRingData.map((entry, idx) => (
+                            <Cell key={`ring-${idx}`} fill={entry.color} />
+                          ))}
+                        </Pie>
+                        <Tooltip contentStyle={TOOLTIP_STYLE} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                      <span className="text-2xl font-bold tabular-nums text-ink">
+                        {data.schedulePerformance.adherencePercentage}%
+                      </span>
+                      <span className="text-[11px] font-medium text-ink-muted">Adherence</span>
+                    </div>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center justify-center gap-3 text-xs text-ink-muted">
+                    {scheduleRingData.map(item => (
+                      <span key={item.name} className="inline-flex items-center gap-1">
+                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: item.color }} />
+                        {item.name}: {item.value}
+                      </span>
+                    ))}
                   </div>
                 </div>
-              </dl>
+
+                {/* 6 Metric Cards */}
+                <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:col-span-8">
+                  <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5">
+                    <dt className="text-xs font-semibold text-ink-muted">Total personal</dt>
+                    <dd className="mt-1 text-2xl font-bold tabular-nums text-ink">
+                      {data.schedulePerformance.totalPersonalActivities}
+                    </dd>
+                    <p className="mt-0.5 text-xs text-ink-muted">
+                      {data.schedulePerformance.plannedPersonalHours.toFixed(1)}h planned
+                    </p>
+                  </div>
+
+                  <div className="min-w-0 rounded-card border border-line bg-emerald-50/50 p-3.5">
+                    <dt className="text-xs font-semibold text-emerald-700">Completed</dt>
+                    <dd className="mt-1 text-2xl font-bold tabular-nums text-emerald-800">
+                      {data.schedulePerformance.completedActivities}
+                    </dd>
+                    <p className="mt-0.5 text-xs text-emerald-700">
+                      {data.schedulePerformance.completionPercentage}% done
+                    </p>
+                  </div>
+
+                  <div className="min-w-0 rounded-card border border-line bg-amber-50/50 p-3.5">
+                    <dt className="text-xs font-semibold text-amber-700">Delayed</dt>
+                    <dd className="mt-1 text-2xl font-bold tabular-nums text-amber-800">
+                      {data.schedulePerformance.delayedActivities}
+                    </dd>
+                    <p className="mt-0.5 text-xs text-amber-700">50% adherence credit</p>
+                  </div>
+
+                  <div className="min-w-0 rounded-card border border-line bg-rose-50/50 p-3.5">
+                    <dt className="text-xs font-semibold text-rose-700">Not done</dt>
+                    <dd className="mt-1 text-2xl font-bold tabular-nums text-rose-800">
+                      {data.schedulePerformance.notDoneActivities}
+                    </dd>
+                    <p className="mt-0.5 text-xs text-rose-700">Missed</p>
+                  </div>
+
+                  <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5">
+                    <dt className="text-xs font-semibold text-ink-muted">Pending</dt>
+                    <dd className="mt-1 text-2xl font-bold tabular-nums text-ink">
+                      {data.schedulePerformance.pendingActivities}
+                    </dd>
+                    <p className="mt-0.5 text-xs text-ink-muted">Remaining</p>
+                  </div>
+
+                  <div className="min-w-0 rounded-card border border-line bg-brand-50/40 p-3.5">
+                    <dt className="text-xs font-semibold text-brand-700">Adherence</dt>
+                    <dd className="mt-1 text-2xl font-bold tabular-nums text-brand-800">
+                      {data.schedulePerformance.adherencePercentage}%
+                    </dd>
+                    <div className="mt-1.5">
+                      <ProgressBar
+                        value={data.schedulePerformance.adherencePercentage}
+                        label="Schedule adherence"
+                        tone={data.schedulePerformance.adherencePercentage >= 75 ? 'success' : 'brand'}
+                      />
+                    </div>
+                  </div>
+                </dl>
+              </div>
+            )}
+          </Card>
+
+          {/* 1b. Schedule Streak Section */}
+          <Card as="section" aria-labelledby="schedule-streak-title" className="min-w-0 space-y-4">
+            <SectionHeading
+              id="schedule-streak-title"
+              icon={<Flame />}
+              title="Schedule streak"
+              description={`A successful day completes at least ${data.scheduleStreak.thresholdPercentage}% of eligible Personal Activities (days with none do not break your streak).`}
+            />
+
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="flex items-center gap-3 rounded-card border border-line bg-rose-50/40 p-3.5">
+                <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
+                  <Flame className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <dt className="text-xs font-semibold text-rose-700">Current streak</dt>
+                  <dd className="text-2xl font-bold tabular-nums text-rose-900">
+                    {data.scheduleStreak.currentStreak} {data.scheduleStreak.currentStreak === 1 ? 'day' : 'days'}
+                  </dd>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 rounded-card border border-line bg-amber-50/40 p-3.5">
+                <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-600">
+                  <Award className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <dt className="text-xs font-semibold text-amber-700">Longest streak</dt>
+                  <dd className="text-2xl font-bold tabular-nums text-amber-900">
+                    {data.scheduleStreak.longestStreak} {data.scheduleStreak.longestStreak === 1 ? 'day' : 'days'}
+                  </dd>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 rounded-card border border-line bg-emerald-50/40 p-3.5">
+                <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-600">
+                  <CheckCircle2 className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <dt className="text-xs font-semibold text-emerald-700">Successful days</dt>
+                  <dd className="text-2xl font-bold tabular-nums text-emerald-900">
+                    {data.scheduleStreak.totalSuccessfulDays}
+                  </dd>
+                </div>
+              </div>
+            </dl>
+
+            {data.scheduleStreak.weeklyHistory.length > 0 && (
+              <div className="grid grid-cols-7 gap-1.5 sm:gap-2" aria-label="Last 7 days schedule streak">
+                {data.scheduleStreak.weeklyHistory.map(day => (
+                  <div
+                    key={day.date}
+                    title={`${day.date}: ${day.hasEligibleActivities ? `${day.completedPersonal}/${day.totalPersonal} (${day.completionPercentage}%)` : 'No personal activities'}`}
+                    className={
+                      day.isSuccessful
+                        ? 'flex flex-col items-center justify-center rounded-card border border-emerald-300 bg-emerald-50/70 p-2 text-center'
+                        : day.hasEligibleActivities
+                        ? 'flex flex-col items-center justify-center rounded-card border border-line bg-surface-sunken/50 p-2 text-center'
+                        : 'flex flex-col items-center justify-center rounded-card border border-dashed border-line bg-surface p-2 text-center opacity-75'
+                    }
+                  >
+                    <span className="text-[11px] font-semibold text-ink-muted">{day.dayName}</span>
+                    <span className="mt-1 flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold">
+                      {day.isSuccessful ? (
+                        <Check className="h-4 w-4 text-emerald-700" aria-label="Successful" />
+                      ) : day.hasEligibleActivities ? (
+                        <span className="tabular-nums text-ink">{day.completionPercentage}%</span>
+                      ) : (
+                        <span className="text-ink-subtle">—</span>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          {/* 1c. Work Performed Within Schedule */}
+          <Card as="section" aria-labelledby="schedule-linked-work-title" className="min-w-0 space-y-4">
+            <SectionHeading
+              id="schedule-linked-work-title"
+              icon={<CalendarRange />}
+              title="Work performed within schedule"
+              description="Tasks, Roadmap topics, and Learning activities tracked via Global Timer inside scheduled blocks (already included in Total Tracked Time)."
+            />
+
+            {data.scheduleLinkedWork.sessionCount === 0 ? (
+              <p className="rounded-control bg-surface-sunken px-4 py-6 text-center text-sm text-ink-muted">
+                No Task, Roadmap, or Learning timer sessions linked to a Schedule block in this period yet.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5">
+                    <dt className="text-xs font-semibold text-ink-muted">Total linked work</dt>
+                    <dd className="mt-1 text-xl font-bold tabular-nums text-ink">
+                      {Math.floor(data.scheduleLinkedWork.totalMinutes / 60)}h {data.scheduleLinkedWork.totalMinutes % 60}m
+                    </dd>
+                    <p className="mt-0.5 text-xs text-ink-muted">{data.scheduleLinkedWork.sessionCount} sessions</p>
+                  </div>
+                  <div className="min-w-0 rounded-card border border-line bg-blue-50/40 p-3.5">
+                    <dt className="text-xs font-semibold text-blue-700">Tasks</dt>
+                    <dd className="mt-1 text-xl font-bold tabular-nums text-blue-900">
+                      {data.scheduleLinkedWork.byType.task.minutes}m
+                    </dd>
+                    <p className="mt-0.5 text-xs text-blue-700">{data.scheduleLinkedWork.byType.task.count} sessions</p>
+                  </div>
+                  <div className="min-w-0 rounded-card border border-line bg-violet-50/40 p-3.5">
+                    <dt className="text-xs font-semibold text-violet-700">Roadmap</dt>
+                    <dd className="mt-1 text-xl font-bold tabular-nums text-violet-900">
+                      {data.scheduleLinkedWork.byType.roadmap.minutes}m
+                    </dd>
+                    <p className="mt-0.5 text-xs text-violet-700">{data.scheduleLinkedWork.byType.roadmap.count} sessions</p>
+                  </div>
+                  <div className="min-w-0 rounded-card border border-line bg-cyan-50/40 p-3.5">
+                    <dt className="text-xs font-semibold text-cyan-700">Learning</dt>
+                    <dd className="mt-1 text-xl font-bold tabular-nums text-cyan-900">
+                      {data.scheduleLinkedWork.byType.learning.minutes}m
+                    </dd>
+                    <p className="mt-0.5 text-xs text-cyan-700">{data.scheduleLinkedWork.byType.learning.count} sessions</p>
+                  </div>
+                </dl>
+
+                <div className="space-y-3">
+                  {data.scheduleLinkedWork.bySchedule.map(group => (
+                    <div key={group.timetableEntryId} className="rounded-card border border-line bg-surface p-3.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-sm text-ink truncate">{group.scheduleTitle}</p>
+                          <p className="text-xs text-ink-muted">
+                            {group.scheduleDate || ''}
+                            {group.startTime && group.endTime ? ` · ${group.startTime} – ${group.endTime}` : ''}
+                          </p>
+                        </div>
+                        <Badge tone="brand">{group.totalMinutes}m total</Badge>
+                      </div>
+                      <ul className="divide-y divide-line/60 border-t border-line pt-2 text-xs">
+                        {group.activities.map(act => (
+                          <li key={act.timeRecordId} className="flex items-center justify-between gap-2 py-1.5">
+                            <span className="flex min-w-0 items-center gap-2">
+                              <Badge tone={act.sourceType === 'learning' ? 'info' : act.sourceType === 'roadmap' ? 'brand' : 'neutral'}>
+                                {act.sourceType}
+                              </Badge>
+                              <span className="truncate font-medium text-ink">{act.title}</span>
+                            </span>
+                            <span className="shrink-0 font-semibold tabular-nums text-ink-soft">
+                              {act.minutes}m
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
           </Card>
 

@@ -212,6 +212,8 @@ function assembleAnalytics(
     consistency?: ProductivityAnalytics['consistency'];
     schedulePerformance?: ProductivityAnalytics['schedulePerformance'];
     taskPerformance?: ProductivityAnalytics['taskPerformance'];
+    scheduleLinkedWork?: ProductivityAnalytics['scheduleLinkedWork'];
+    scheduleStreak?: ProductivityAnalytics['scheduleStreak'];
     dailyComparison: ProductivityAnalytics['dailyComparison'];
     categories: { name: string; color: string; minutes: number }[];
     timeBySource?: ProductivityAnalytics['timeBySource'];
@@ -247,6 +249,29 @@ function assembleAnalytics(
     activeDays: 0,
     evaluatedDays: 0,
     description: 'Average daily schedule adherence and task completion across active days in this period.',
+  };
+
+  const scheduleLinkedWork: ProductivityAnalytics['scheduleLinkedWork'] = src.scheduleLinkedWork ?? {
+    totalMinutes: 0,
+    totalHours: 0,
+    sessionCount: 0,
+    byType: {
+      task: { minutes: 0, hours: 0, count: 0 },
+      roadmap: { minutes: 0, hours: 0, count: 0 },
+      learning: { minutes: 0, hours: 0, count: 0 },
+    },
+    bySchedule: [],
+  };
+
+  const scheduleStreak: ProductivityAnalytics['scheduleStreak'] = src.scheduleStreak ?? {
+    currentStreak: 0,
+    longestStreak: 0,
+    totalSuccessfulDays: 0,
+    todayCompletionPercentage: 0,
+    todayTotalPersonal: 0,
+    todayCompletedPersonal: 0,
+    thresholdPercentage: 80,
+    weeklyHistory: [],
   };
 
   const insights: string[] = [];
@@ -286,6 +311,17 @@ function assembleAnalytics(
     if (src.mostProductiveDay) {
       insights.push(`Most tracked day: ${src.mostProductiveDay}.`);
     }
+    if (scheduleLinkedWork.sessionCount > 0 && scheduleLinkedWork.bySchedule.length > 0) {
+      const topSched = scheduleLinkedWork.bySchedule[0];
+      insights.push(
+        `You logged ${scheduleLinkedWork.totalMinutes}m across ${scheduleLinkedWork.sessionCount} ${scheduleLinkedWork.sessionCount === 1 ? 'activity' : 'activities'} inside scheduled blocks (e.g., ${topSched.scheduleTitle}).`
+      );
+    }
+    if (scheduleStreak.currentStreak > 0) {
+      insights.push(
+        `Schedule streak: ${scheduleStreak.currentStreak} ${scheduleStreak.currentStreak === 1 ? 'day' : 'days'} (longest ${scheduleStreak.longestStreak} ${scheduleStreak.longestStreak === 1 ? 'day' : 'days'}).`
+      );
+    }
     insights.push(`Consistency is ${consistency.score}% (${consistency.description.replace(/\.$/, '')}).`);
   }
 
@@ -304,6 +340,8 @@ function assembleAnalytics(
     schedulePerformance,
     taskPerformance,
     consistency,
+    scheduleLinkedWork,
+    scheduleStreak,
     dailyComparison: src.dailyComparison,
     categoryDistribution: src.categories.map(c => ({
       categoryName: c.name,
@@ -478,6 +516,31 @@ export const api = {
     return fetchApi<TimetableEntry>(`/timetable/entry/${encodeURIComponent(entryId)}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
+    });
+  },
+
+  async startTimetableEntry(entryId: string): Promise<TimetableEntry> {
+    return fetchApi<TimetableEntry>(`/timetable/entry/${encodeURIComponent(entryId)}/start`, {
+      method: 'POST',
+    });
+  },
+
+  async startHolidayEntry(
+    entryId: string,
+    date: string
+  ): Promise<UpdateHolidayEntryStatusResponse> {
+    return fetchApi<UpdateHolidayEntryStatusResponse>(
+      `/timetable/holiday-entry/${encodeURIComponent(entryId)}/start`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ date }),
+      }
+    );
+  },
+
+  async reconcileSchedule(): Promise<{ updatedCount: number }> {
+    return fetchApi<{ updatedCount: number }>('/timetable/reconcile', {
+      method: 'POST',
     });
   },
 
@@ -960,6 +1023,8 @@ export const api = {
         consistency: weekly.consistency,
         schedulePerformance: weekly.schedulePerformance,
         taskPerformance: weekly.taskPerformance,
+        scheduleLinkedWork: weekly.scheduleLinkedWork,
+        scheduleStreak: weekly.scheduleStreak,
         dailyComparison: weekly.dailyData.map(d => ({
           dayName: d.day,
           date: d.date,
@@ -985,6 +1050,8 @@ export const api = {
         consistency: monthly.consistency,
         schedulePerformance: monthly.schedulePerformance,
         taskPerformance: monthly.taskPerformance,
+        scheduleLinkedWork: monthly.scheduleLinkedWork,
+        scheduleStreak: monthly.scheduleStreak,
         dailyComparison: monthly.trendDays.map(d => ({
           dayName: d.date.slice(8),
           date: d.date,
@@ -1015,6 +1082,8 @@ export const api = {
       consistency: daily.consistency,
       schedulePerformance: daily.schedulePerformance,
       taskPerformance: daily.taskPerformance,
+      scheduleLinkedWork: daily.scheduleLinkedWork,
+      scheduleStreak: daily.scheduleStreak,
       dailyComparison: [{
         dayName: weekday,
         date: daily.date,

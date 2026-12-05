@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Clock, AlertCircle, XCircle } from 'lucide-react';
+import { Check, Clock, AlertCircle, XCircle, Play } from 'lucide-react';
 import {
   canUpdateActivityStatus,
   normalizePersonalActivityStatus,
@@ -122,6 +122,173 @@ export const ScheduleStatusControls: React.FC<ScheduleStatusControlsProps> = ({
           </button>
         );
       })}
+    </div>
+  );
+};
+
+export type ExecutionPhase =
+  | 'before_start'
+  | 'ready_to_start'
+  | 'in_progress_on_time'
+  | 'in_progress_delayed'
+  | 'done'
+  | 'not_done';
+
+export interface ExecutionControlState {
+  phase: ExecutionPhase;
+  canStart: boolean;
+  startDisabledReason?: string;
+}
+
+export function getExecutionControlState(params: {
+  scheduleType?: ScheduleType;
+  status?: PersonalActivityStatus;
+  startedAt?: string;
+  executionTiming?: 'on_time' | 'delayed';
+  entryDate: string;
+  startTime: string;
+  endTime: string;
+  todayStr: string;
+  nowHhMm: string;
+}): ExecutionControlState {
+  if (!canUpdateActivityStatus(params.scheduleType)) {
+    return { phase: 'before_start', canStart: false };
+  }
+  const status = normalizePersonalActivityStatus(params.status, params.scheduleType);
+  if (status === 'done') {
+    return { phase: 'done', canStart: false };
+  }
+  if (status === 'not_done') {
+    return { phase: 'not_done', canStart: false };
+  }
+  if (params.startedAt) {
+    return {
+      phase: params.executionTiming === 'delayed' || status === 'delayed'
+        ? 'in_progress_delayed'
+        : 'in_progress_on_time',
+      canStart: false,
+    };
+  }
+  if (params.entryDate > params.todayStr) {
+    return {
+      phase: 'before_start',
+      canStart: false,
+      startDisabledReason: `Available on ${params.entryDate} at ${params.startTime}`,
+    };
+  }
+  if (params.entryDate < params.todayStr) {
+    return { phase: 'not_done', canStart: false };
+  }
+  if (params.nowHhMm < params.startTime) {
+    return {
+      phase: 'before_start',
+      canStart: false,
+      startDisabledReason: `Starts at ${params.startTime}`,
+    };
+  }
+  if (params.nowHhMm >= params.endTime) {
+    return { phase: 'not_done', canStart: false };
+  }
+  return { phase: 'ready_to_start', canStart: true };
+}
+
+interface ScheduleExecutionControlsProps {
+  scheduleType?: ScheduleType;
+  status?: PersonalActivityStatus;
+  startedAt?: string;
+  executionTiming?: 'on_time' | 'delayed';
+  entryDate: string;
+  startTime: string;
+  endTime: string;
+  todayStr: string;
+  nowHhMm: string;
+  busy?: boolean;
+  onStart: () => void;
+}
+
+export const ScheduleExecutionControls: React.FC<ScheduleExecutionControlsProps> = ({
+  scheduleType,
+  status,
+  startedAt,
+  executionTiming,
+  entryDate,
+  startTime,
+  endTime,
+  todayStr,
+  nowHhMm,
+  busy = false,
+  onStart,
+}) => {
+  if (!canUpdateActivityStatus(scheduleType)) {
+    return null;
+  }
+
+  const state = getExecutionControlState({
+    scheduleType,
+    status,
+    startedAt,
+    executionTiming,
+    entryDate,
+    startTime,
+    endTime,
+    todayStr,
+    nowHhMm,
+  });
+
+  if (state.phase === 'done') {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge tone="success">
+          Done{executionTiming === 'delayed' ? ' (Delayed start)' : executionTiming === 'on_time' ? ' (On Time)' : ''}
+        </Badge>
+      </div>
+    );
+  }
+
+  if (state.phase === 'not_done') {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge tone="danger">Not Done</Badge>
+      </div>
+    );
+  }
+
+  if (state.phase === 'in_progress_on_time' || state.phase === 'in_progress_delayed') {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge tone={state.phase === 'in_progress_delayed' ? 'warning' : 'brand'}>
+          {state.phase === 'in_progress_delayed' ? 'Started · Delayed' : 'Started · On Time'}
+        </Badge>
+        <span className="text-[11px] text-ink-muted">Auto-completes at {endTime}</span>
+      </div>
+    );
+  }
+
+  const isAfterStart = entryDate === todayStr && nowHhMm > startTime && nowHhMm < endTime;
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge tone="neutral">Pending</Badge>
+      <button
+        type="button"
+        disabled={busy || !state.canStart}
+        title={state.startDisabledReason}
+        aria-label={state.startDisabledReason ? `Start (${state.startDisabledReason})` : 'Start activity'}
+        onClick={onStart}
+        className={cn(
+          'inline-flex items-center justify-center gap-1.5 rounded-control border font-semibold transition-colors',
+          'min-h-11 px-3 text-xs sm:min-h-8 sm:px-2.5',
+          state.canStart
+            ? isAfterStart
+              ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+              : 'border-brand-300 bg-brand-50 text-brand-700 hover:bg-brand-100'
+            : 'border-line bg-surface-sunken/60 text-ink-subtle cursor-not-allowed opacity-70',
+          busy && 'cursor-not-allowed opacity-60'
+        )}
+      >
+        <Play aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+        <span>{isAfterStart ? 'Start (Delayed)' : 'Start'}</span>
+      </button>
     </div>
   );
 };
