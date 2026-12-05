@@ -35,7 +35,7 @@ app:
     expiry-minutes: ${JWT_EXPIRY_MINUTES:2880}
   otp:
     # HMAC-SHA256 secret for OTP storage. May deliberately reuse the required JWT secret.
-    secret: ${TIMEFLOW_OTP_SECRET:${TIMEFLOW_JWT_SECRET:${JWT_SECRET:}}}
+    secret: ${TIMEFLOW_OTP_SECRET:${TIMEFLOW_JWT_SECRET:${JWT_SECRET:${app.jwt.secret:}}}}
     expiry-minutes: ${OTP_EXPIRY_MINUTES:10}
     cooldown-seconds: ${OTP_COOLDOWN_SECONDS:60}
     max-attempts: ${OTP_MAX_ATTEMPTS:5}
