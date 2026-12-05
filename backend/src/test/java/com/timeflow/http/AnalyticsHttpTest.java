@@ -64,6 +64,8 @@ class AnalyticsHttpTest {
     DesignatedHolidayDateRepository designatedHolidayDates;
     @MockBean
     HolidayEntryStatusRepository holidayEntryStatuses;
+    @MockBean
+    LearningAreaRepository learningAreas;
 
     AppUser user;
     UUID otherUserId;

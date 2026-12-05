@@ -11,21 +11,21 @@ import {
   Cell,
 } from 'recharts';
 import {
-  BarChart3,
   CheckCircle2,
   Clock,
   Flame,
   Lightbulb,
-  PieChart as PieIcon,
-  Sparkles,
   Trophy,
   Zap,
   TrendingUp,
-  Calendar,
+  CalendarCheck2,
   Layers,
+  ListChecks,
+  AlertCircle,
 } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
+import { appTodayStr } from '../../lib/appDate.js';
 import type { ProductivityAnalytics, TimeBySource, TimeSourceKey } from '../../types.js';
 import {
   Badge,
@@ -73,7 +73,6 @@ const TIMEFRAME_LABEL: Record<Timeframe, string> = {
   month: 'This month',
 };
 
-// Chart colours meeting WCAG 1.4.11 (3:1 contrast against surface)
 const PLANNED_FILL = '#78879d';
 const ACTUAL_FILL = '#4a54d8';
 const AXIS_TEXT = '#64748b';
@@ -87,18 +86,20 @@ const TOOLTIP_STYLE = {
 } as const;
 
 export const AnalyticsView: React.FC = () => {
-  const { showToast } = useTimeFlow();
+  const { showToast, appTimezone } = useTimeFlow();
   const [timeframe, setTimeframe] = useState<Timeframe>('week');
   const [data, setData] = useState<ProductivityAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const reducedMotion = usePrefersReducedMotion();
 
-  const loadAnalytics = useCallback(async (tf: Timeframe) => {
+  const todayStr = useMemo(() => appTodayStr(appTimezone), [appTimezone]);
+
+  const loadAnalytics = useCallback(async (tf: Timeframe, refDate: string) => {
     setLoading(true);
     try {
-      const res = await api.getAnalytics(tf);
+      const res = await api.getAnalytics(tf, refDate);
       setData(res);
-    } catch (e: any) {
+    } catch {
       showToast('Failed to compute productivity analytics', 'error');
     } finally {
       setLoading(false);
@@ -106,13 +107,16 @@ export const AnalyticsView: React.FC = () => {
   }, [showToast]);
 
   useEffect(() => {
-    loadAnalytics(timeframe);
-  }, [timeframe, loadAnalytics]);
+    loadAnalytics(timeframe, todayStr);
+  }, [timeframe, todayStr, loadAnalytics]);
 
   const plannedHoursNum = data ? data.summary.totalPlannedMinutes / 60 : 0;
   const actualHoursNum = data ? data.summary.totalActualMinutes / 60 : 0;
   const plannedHours = plannedHoursNum.toFixed(1);
   const actualHours = actualHoursNum.toFixed(1);
+  const totalActualMins = data?.summary.totalActualMinutes ?? 0;
+  const actualH = Math.floor(totalActualMins / 60);
+  const actualM = totalActualMins % 60;
 
   const chartDataWeekly = useMemo(() => {
     return (data?.dailyComparison || []).map(d => ({
@@ -128,6 +132,7 @@ export const AnalyticsView: React.FC = () => {
     return (data?.categoryDistribution || []).map(c => ({
       name: c.categoryName,
       value: Number((c.minutes / 60).toFixed(1)),
+      minutes: c.minutes,
       color: c.color,
       percentage: c.percentage,
     }));
@@ -141,17 +146,20 @@ export const AnalyticsView: React.FC = () => {
   const hasDailyData = chartDataWeekly.length > 0 && !chartDataWeekly.every(d => d.Planned === 0 && d.Actual === 0);
 
   return (
-    <div className="space-y-6 pb-12">
+    <div className="min-w-0 space-y-6 pb-12 overflow-x-hidden">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Productivity analytics</h1>
-          <p className="mt-1 text-sm text-ink-muted">Real data from your completed tasks and logged time records.</p>
+          <p className="mt-1 text-sm text-ink-muted">
+            Schedule performance, task completion, and Global Timer tracking kept clearly separate.
+          </p>
         </div>
-        <div className="self-start sm:self-center">
+        <div className="w-full sm:w-auto sm:shrink-0">
           <SegmentedControl<Timeframe>
             label="Timeframe"
             value={timeframe}
             onChange={setTimeframe}
+            className="w-full sm:w-auto"
             options={(['today', 'week', 'month'] as const).map(tf => ({
               value: tf,
               label: TIMEFRAME_LABEL[tf],
@@ -166,73 +174,357 @@ export const AnalyticsView: React.FC = () => {
         <ErrorState
           title="We couldn't compute your analytics"
           description="Check your connection and try again."
-          onRetry={() => loadAnalytics(timeframe)}
+          onRetry={() => loadAnalytics(timeframe, todayStr)}
         />
       ) : (
         <>
-          {/* Top Key Metrics Cards — 4 compact stats matching reference */}
-          <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            {/* Task Completion */}
-            <Card className="flex items-center gap-4 p-4 rounded-2xl">
-              <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
-                <CheckCircle2 className="h-6 w-6" />
-              </span>
-              <div className="min-w-0">
-                <dt className="text-xs font-semibold text-ink-muted">Task completion</dt>
-                <dd className="mt-0.5 text-2xl font-bold tabular-nums text-ink">{data.summary.taskCompletionRate}%</dd>
-                <div className="mt-1">
-                  <ProgressBar value={data.summary.taskCompletionRate} label="Task completion" tone={data.summary.taskCompletionRate >= 75 ? 'success' : 'brand'} />
+          {/* 1. Schedule Performance */}
+          <Card as="section" aria-labelledby="schedule-performance-title" className="min-w-0 space-y-4">
+            <SectionHeading
+              id="schedule-performance-title"
+              icon={<CalendarCheck2 />}
+              title="Schedule performance"
+              description="Personal activities only (Fixed Commitments and Breaks excluded). Holiday dates use date-specific statuses."
+            />
+
+            {data.schedulePerformance.totalPersonalActivities === 0 ? (
+              <p className="rounded-control bg-surface-sunken px-4 py-6 text-center text-sm text-ink-muted">
+                No personal activities scheduled in this period yet.
+              </p>
+            ) : (
+              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5">
+                  <dt className="text-xs font-semibold text-ink-muted">Total personal</dt>
+                  <dd className="mt-1 text-2xl font-bold tabular-nums text-ink">
+                    {data.schedulePerformance.totalPersonalActivities}
+                  </dd>
+                  <p className="mt-0.5 text-xs text-ink-muted">
+                    {data.schedulePerformance.plannedPersonalHours.toFixed(1)}h planned
+                  </p>
                 </div>
-              </div>
-            </Card>
 
-            {/* Planned vs Actual */}
-            <Card className="flex items-center gap-4 p-4 rounded-2xl">
-              <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
-                <TrendingUp className="h-6 w-6" />
-              </span>
-              <div className="min-w-0">
-                <dt className="text-xs font-semibold text-ink-muted">Planned vs actual</dt>
-                <dd className="mt-0.5 text-2xl font-bold tabular-nums text-ink">{data.summary.plannedVsActualRatio}%</dd>
-                <p className="mt-0.5 text-xs font-medium text-blue-600">{plannedHours}h / {actualHours}h</p>
-              </div>
-            </Card>
+                <div className="min-w-0 rounded-card border border-line bg-emerald-50/50 p-3.5">
+                  <dt className="text-xs font-semibold text-emerald-700">Completed</dt>
+                  <dd className="mt-1 text-2xl font-bold tabular-nums text-emerald-800">
+                    {data.schedulePerformance.completedActivities}
+                  </dd>
+                  <p className="mt-0.5 text-xs text-emerald-700">
+                    {data.schedulePerformance.completionPercentage}% done
+                  </p>
+                </div>
 
-            {/* Most Productive */}
-            <Card className="flex items-center gap-4 p-4 rounded-2xl">
-              <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-50 text-amber-600">
-                <Trophy className="h-6 w-6" />
-              </span>
-              <div className="min-w-0">
-                <dt className="text-xs font-semibold text-ink-muted">Most productive</dt>
-                <dd className="mt-0.5 text-xl font-bold text-ink truncate">{data.summary.mostProductiveDay || 'None yet'}</dd>
-                <p className="mt-0.5 text-xs font-medium text-amber-600">Best day</p>
-              </div>
-            </Card>
+                <div className="min-w-0 rounded-card border border-line bg-amber-50/50 p-3.5">
+                  <dt className="text-xs font-semibold text-amber-700">Delayed</dt>
+                  <dd className="mt-1 text-2xl font-bold tabular-nums text-amber-800">
+                    {data.schedulePerformance.delayedActivities}
+                  </dd>
+                  <p className="mt-0.5 text-xs text-amber-700">50% adherence credit</p>
+                </div>
 
-            {/* Consistency */}
-            <Card className="flex items-center gap-4 p-4 rounded-2xl">
-              <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
-                <Flame className="h-6 w-6" />
-              </span>
-              <div className="min-w-0">
-                <dt className="text-xs font-semibold text-ink-muted">Consistency</dt>
-                <dd className="mt-0.5 text-2xl font-bold tabular-nums text-ink">{data.summary.consistencyScore}%</dd>
-                <p className="mt-0.5 text-xs font-medium text-rose-600">{data.summary.consistencyScore >= 70 ? 'High consistency' : 'Moderate'}</p>
-              </div>
-            </Card>
-          </dl>
+                <div className="min-w-0 rounded-card border border-line bg-rose-50/50 p-3.5">
+                  <dt className="text-xs font-semibold text-rose-700">Not done</dt>
+                  <dd className="mt-1 text-2xl font-bold tabular-nums text-rose-800">
+                    {data.schedulePerformance.notDoneActivities}
+                  </dd>
+                  <p className="mt-0.5 text-xs text-rose-700">Missed</p>
+                </div>
 
-          {/* Main Visual Charts Section */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+                <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5">
+                  <dt className="text-xs font-semibold text-ink-muted">Pending</dt>
+                  <dd className="mt-1 text-2xl font-bold tabular-nums text-ink">
+                    {data.schedulePerformance.pendingActivities}
+                  </dd>
+                  <p className="mt-0.5 text-xs text-ink-muted">Remaining</p>
+                </div>
+
+                <div className="min-w-0 rounded-card border border-line bg-brand-50/40 p-3.5">
+                  <dt className="text-xs font-semibold text-brand-700">Adherence</dt>
+                  <dd className="mt-1 text-2xl font-bold tabular-nums text-brand-800">
+                    {data.schedulePerformance.adherencePercentage}%
+                  </dd>
+                  <div className="mt-1.5">
+                    <ProgressBar
+                      value={data.schedulePerformance.adherencePercentage}
+                      label="Schedule adherence"
+                      tone={data.schedulePerformance.adherencePercentage >= 75 ? 'success' : 'brand'}
+                    />
+                  </div>
+                </div>
+              </dl>
+            )}
+          </Card>
+
+          {/* 2. Task Performance */}
+          <Card as="section" aria-labelledby="task-performance-title" className="min-w-0 space-y-4">
+            <SectionHeading
+              id="task-performance-title"
+              icon={<ListChecks />}
+              title="Task performance"
+              description="Completed, pending, and overdue tasks for the selected period."
+            />
+
+            <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5">
+                <dt className="flex items-center gap-1.5 text-xs font-semibold text-ink-muted">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <span>Completion rate</span>
+                </dt>
+                <dd className="mt-1 text-2xl font-bold tabular-nums text-ink">
+                  {data.taskPerformance.completionPercentage}%
+                </dd>
+                <div className="mt-1.5">
+                  <ProgressBar
+                    value={data.taskPerformance.completionPercentage}
+                    label="Task completion"
+                    tone={data.taskPerformance.completionPercentage >= 75 ? 'success' : 'brand'}
+                  />
+                </div>
+                <p className="mt-1 text-xs text-ink-muted">
+                  {data.taskPerformance.completedTasks}/{data.taskPerformance.totalTasks} tasks
+                </p>
+              </div>
+
+              <div className="min-w-0 rounded-card border border-line bg-emerald-50/40 p-3.5">
+                <dt className="text-xs font-semibold text-emerald-700">Completed tasks</dt>
+                <dd className="mt-1 text-2xl font-bold tabular-nums text-emerald-800">
+                  {data.taskPerformance.completedTasks}
+                </dd>
+                <p className="mt-0.5 text-xs text-emerald-700">Finished in period</p>
+              </div>
+
+              <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5">
+                <dt className="text-xs font-semibold text-ink-muted">Pending tasks</dt>
+                <dd className="mt-1 text-2xl font-bold tabular-nums text-ink">
+                  {data.taskPerformance.pendingTasks}
+                </dd>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  {data.taskPerformance.inProgressTasks > 0
+                    ? `${data.taskPerformance.inProgressTasks} in progress`
+                    : 'Not yet completed'}
+                </p>
+              </div>
+
+              <div
+                className={
+                  data.taskPerformance.overdueTasks > 0
+                    ? 'min-w-0 rounded-card border border-rose-200 bg-rose-50/50 p-3.5'
+                    : 'min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5'
+                }
+              >
+                <dt className="flex items-center gap-1.5 text-xs font-semibold text-rose-700">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>Overdue tasks</span>
+                </dt>
+                <dd className="mt-1 text-2xl font-bold tabular-nums text-rose-800">
+                  {data.taskPerformance.overdueTasks}
+                </dd>
+                <p className="mt-0.5 text-xs text-rose-700">Past due date</p>
+              </div>
+            </dl>
+          </Card>
+
+          {/* 3. Actual Time Tracking */}
+          <section aria-labelledby="actual-tracking-title" className="min-w-0 space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Card className="flex items-center gap-4 p-4 rounded-2xl min-w-0">
+                <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
+                  <Clock className="h-6 w-6" />
+                </span>
+                <div className="min-w-0">
+                  <h2 id="actual-tracking-title" className="text-xs font-semibold text-ink-muted">
+                    Total tracked time (Global Timer)
+                  </h2>
+                  <p className="mt-0.5 text-2xl font-bold tabular-nums text-ink">
+                    {actualH}h {actualM}m
+                  </p>
+                  <p className="mt-0.5 text-xs text-ink-muted">{actualHours}h from recorded sessions only</p>
+                </div>
+              </Card>
+
+              <Card className="flex items-center gap-4 p-4 rounded-2xl min-w-0">
+                <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-50 text-amber-600">
+                  <Trophy className="h-6 w-6" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-ink-muted">Most tracked day</p>
+                  <p className="mt-0.5 text-xl font-bold text-ink truncate">
+                    {data.summary.mostProductiveDay || 'None yet'}
+                  </p>
+                  <p className="mt-0.5 text-xs font-medium text-amber-600">Highest Global Timer day</p>
+                </div>
+              </Card>
+            </div>
+
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+              {/* Category Allocation */}
+              <Card as="section" aria-labelledby="category-chart-title" className="flex min-w-0 flex-col">
+                <SectionHeading
+                  id="category-chart-title"
+                  title="Time by category"
+                  description="Attributed from timer, linked task, timetable entry, or learning area."
+                />
+
+                {pieDataCategory.length === 0 ? (
+                  <p className="mt-4 flex flex-1 items-center justify-center rounded-control bg-surface-sunken p-6 text-center text-sm text-ink-muted">
+                    No actual time logged by category yet.
+                  </p>
+                ) : (
+                  <>
+                    <div className="mt-4 h-52 w-full min-w-0 overflow-hidden" aria-hidden="true">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart accessibilityLayer={false}>
+                          <Pie
+                            rootTabIndex={-1}
+                            data={pieDataCategory}
+                            innerRadius={45}
+                            outerRadius={72}
+                            paddingAngle={3}
+                            dataKey="value"
+                            isAnimationActive={!reducedMotion}
+                          >
+                            {pieDataCategory.map((entry, index) => (
+                              <Cell key={`cell-${index}`} fill={entry.color} />
+                            ))}
+                          </Pie>
+                          <Tooltip contentStyle={TOOLTIP_STYLE} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+
+                    <ul
+                      tabIndex={0}
+                      aria-label="Category breakdown"
+                      className="mt-3 max-h-48 space-y-2.5 overflow-y-auto border-t border-line pt-3"
+                    >
+                      {pieDataCategory.map((c, i) => (
+                        <li key={i} className="space-y-1 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-1.5 font-medium text-ink-soft">
+                              <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: c.color }} />
+                              <span className="truncate">{c.name}</span>
+                            </span>
+                            <span className="shrink-0 font-semibold tabular-nums text-ink">
+                              {c.value}h <span className="text-ink-muted">({c.percentage}%)</span>
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-sunken">
+                            <div
+                              className="h-full rounded-full transition-all duration-300"
+                              style={{ width: `${Math.min(c.percentage, 100)}%`, backgroundColor: c.color }}
+                            />
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </Card>
+
+              {/* Time by Activity Source */}
+              <Card as="section" aria-labelledby="source-breakdown-title" className="min-w-0 space-y-4 lg:col-span-2">
+                <SectionHeading
+                  id="source-breakdown-title"
+                  icon={<Layers />}
+                  title="Time by activity source"
+                  description="Each tracked session is attributed once (Learning > Roadmap > Task > Timetable > General) and reconciles to total tracked time."
+                />
+
+                {sourceBreakdown.length === 0 ? (
+                  <p className="rounded-control bg-surface-sunken px-4 py-6 text-center text-sm text-ink-muted">
+                    No tracked time recorded in this period yet.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+                    {sourceBreakdown.map(src => (
+                      <div key={src.key} className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5 space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="flex min-w-0 items-center gap-1.5 font-semibold text-ink">
+                            <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: src.color }} />
+                            <span className="truncate">{src.label}</span>
+                          </span>
+                          <span className="shrink-0 tabular-nums font-semibold text-ink-soft">{src.percentage}%</span>
+                        </div>
+                        <p className="text-lg font-bold tabular-nums text-ink">
+                          {Math.floor(src.minutes / 60)}h {src.minutes % 60}m
+                        </p>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-sunken">
+                          <div
+                            className="h-full rounded-full transition-all duration-300"
+                            style={{ width: `${Math.min(src.percentage, 100)}%`, backgroundColor: src.color }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            </div>
+          </section>
+
+          {/* 4. Productivity Comparison */}
+          <section aria-labelledby="productivity-comparison-title" className="min-w-0 space-y-6">
+            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <Card className="flex items-center gap-4 p-4 rounded-2xl min-w-0">
+                <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-slate-700">
+                  <Clock className="h-6 w-6" />
+                </span>
+                <div className="min-w-0">
+                  <dt className="text-xs font-semibold text-ink-muted">Planned schedule time</dt>
+                  <dd className="mt-0.5 text-2xl font-bold tabular-nums text-ink">{plannedHours}h</dd>
+                  <p className="mt-0.5 text-xs text-ink-muted">From timetable occurrences</p>
+                </div>
+              </Card>
+
+              <Card className="flex items-center gap-4 p-4 rounded-2xl min-w-0">
+                <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
+                  <CalendarCheck2 className="h-6 w-6" />
+                </span>
+                <div className="min-w-0">
+                  <dt className="text-xs font-semibold text-ink-muted">Completed activities</dt>
+                  <dd className="mt-0.5 text-2xl font-bold tabular-nums text-ink">
+                    {data.schedulePerformance.completionPercentage}%
+                  </dd>
+                  <p className="mt-0.5 text-xs text-emerald-700">
+                    {data.schedulePerformance.completedActivities}/{data.schedulePerformance.totalPersonalActivities} personal
+                  </p>
+                </div>
+              </Card>
+
+              <Card className="flex items-center gap-4 p-4 rounded-2xl min-w-0">
+                <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
+                  <TrendingUp className="h-6 w-6" />
+                </span>
+                <div className="min-w-0">
+                  <dt className="text-xs font-semibold text-ink-muted">Actual vs planned time</dt>
+                  <dd className="mt-0.5 text-2xl font-bold tabular-nums text-ink">{data.summary.plannedVsActualRatio}%</dd>
+                  <p className="mt-0.5 text-xs font-medium text-blue-600">{actualHours}h / {plannedHours}h</p>
+                </div>
+              </Card>
+
+              <Card className="flex items-center gap-4 p-4 rounded-2xl min-w-0">
+                <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
+                  <Flame className="h-6 w-6" />
+                </span>
+                <div className="min-w-0">
+                  <dt className="text-xs font-semibold text-ink-muted">Consistency</dt>
+                  <dd className="mt-0.5 text-2xl font-bold tabular-nums text-ink">{data.consistency.score}%</dd>
+                  <p className="mt-0.5 text-xs text-rose-700" title={data.consistency.description}>
+                    {data.consistency.evaluatedDays > 0
+                      ? `${data.consistency.activeDays}/${data.consistency.evaluatedDays} active days`
+                      : 'Schedule & task adherence'}
+                  </p>
+                </div>
+              </Card>
+            </dl>
+
             {/* Daily Bar Chart */}
-            <Card as="section" aria-labelledby="daily-chart-title" className="lg:col-span-2">
+            <Card as="section" aria-labelledby="productivity-comparison-title" className="min-w-0">
               <SectionHeading
-                id="daily-chart-title"
+                id="productivity-comparison-title"
                 title="Daily time: planned vs actual (hours)"
-                description="Scheduled timetable hours compared with actual timer-tracked hours."
+                description="Scheduled timetable hours compared with actual Global Timer hours."
                 actions={
-                  <ul className="flex items-center gap-4 text-xs font-medium text-ink-soft" aria-label="Chart legend">
+                  <ul className="flex flex-wrap items-center gap-4 text-xs font-medium text-ink-soft" aria-label="Chart legend">
                     <li className="flex items-center gap-1.5">
                       <span aria-hidden="true" className="h-3 w-3 rounded-sm" style={{ backgroundColor: PLANNED_FILL }} />
                       Planned
@@ -247,18 +539,17 @@ export const AnalyticsView: React.FC = () => {
 
               {hasDailyData ? (
                 <>
-                  <div className="mt-5 h-72 w-full" aria-hidden="true">
+                  <div className="mt-5 h-64 sm:h-72 w-full min-w-0 overflow-hidden" aria-hidden="true">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart accessibilityLayer={false} data={chartDataWeekly} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
-                        <XAxis dataKey="name" stroke={AXIS_TEXT} tick={{ fill: AXIS_TEXT }} fontSize={12} tickLine={false} />
-                        <YAxis stroke={AXIS_TEXT} tick={{ fill: AXIS_TEXT }} fontSize={12} tickLine={false} />
+                      <BarChart accessibilityLayer={false} data={chartDataWeekly} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>
+                        <XAxis dataKey="name" stroke={AXIS_TEXT} tick={{ fill: AXIS_TEXT }} fontSize={11} tickLine={false} />
+                        <YAxis stroke={AXIS_TEXT} tick={{ fill: AXIS_TEXT }} fontSize={11} tickLine={false} />
                         <Tooltip contentStyle={TOOLTIP_STYLE} cursor={{ fill: 'rgb(15 23 42 / 0.06)' }} />
                         <Bar dataKey="Planned" fill={PLANNED_FILL} radius={[4, 4, 0, 0]} isAnimationActive={!reducedMotion} />
                         <Bar dataKey="Actual" fill={ACTUAL_FILL} radius={[4, 4, 0, 0]} isAnimationActive={!reducedMotion} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
-                  {/* Accessible tabular alternative */}
                   <table className="sr-only">
                     <caption>Planned and actual hours per day</caption>
                     <thead>
@@ -281,7 +572,7 @@ export const AnalyticsView: React.FC = () => {
                 </>
               ) : (
                 <EmptyState
-                  className="mt-4 h-72 justify-center"
+                  className="mt-4 h-64 justify-center"
                   icon={<Clock />}
                   title="No hours recorded"
                   description="No planned or actual hours were recorded in this timeframe."
@@ -289,197 +580,91 @@ export const AnalyticsView: React.FC = () => {
               )}
             </Card>
 
-            {/* Category Donut & Breakdown */}
-            <Card as="section" aria-labelledby="category-chart-title" className="flex flex-col">
+            {/* Daily Breakdown Table */}
+            {chartDataWeekly.length > 0 && (
+              <Card as="section" aria-labelledby="schedule-table-title" className="min-w-0 space-y-4">
+                <SectionHeading
+                  id="schedule-table-title"
+                  title="Daily breakdown & timer adherence"
+                  description="Day-by-day comparison of scheduled hours vs Global Timer tracked hours."
+                />
+
+                <div className="max-w-full overflow-x-auto rounded-control border border-line">
+                  <table className="w-full min-w-[520px] text-left text-sm">
+                    <thead className="border-b border-line bg-surface-sunken/60 text-xs font-semibold text-ink-muted">
+                      <tr>
+                        <th scope="col" className="px-3 py-3 sm:px-4">Day</th>
+                        <th scope="col" className="px-3 py-3 sm:px-4">Date</th>
+                        <th scope="col" className="px-3 py-3 sm:px-4 tabular-nums">Planned</th>
+                        <th scope="col" className="px-3 py-3 sm:px-4 tabular-nums">Tracked</th>
+                        <th scope="col" className="px-3 py-3 sm:px-4 tabular-nums">Difference</th>
+                        <th scope="col" className="px-3 py-3 sm:px-4">Timer status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line bg-surface">
+                      {chartDataWeekly.map((row, idx) => {
+                        const diff = Number((row.Actual - row.Planned).toFixed(1));
+                        return (
+                          <tr key={idx} className="hover:bg-surface-sunken/40 transition-colors">
+                            <td className="px-3 py-3 sm:px-4 font-semibold text-ink">{row.name}</td>
+                            <td className="px-3 py-3 sm:px-4 text-xs text-ink-muted tabular-nums">{row.date || '—'}</td>
+                            <td className="px-3 py-3 sm:px-4 font-medium tabular-nums text-ink-soft">{row.Planned}h</td>
+                            <td className="px-3 py-3 sm:px-4 font-semibold tabular-nums text-brand-700">{row.Actual}h</td>
+                            <td className="px-3 py-3 sm:px-4 tabular-nums">
+                              {diff > 0 ? (
+                                <span className="font-semibold text-emerald-700">+{diff}h</span>
+                              ) : diff < 0 ? (
+                                <span className="font-medium text-amber-700">{diff}h</span>
+                              ) : (
+                                <span className="text-ink-muted">0.0h</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-3 sm:px-4">
+                              {row.isProductive ? (
+                                <Badge tone="success">Tracked</Badge>
+                              ) : (
+                                <Badge tone="neutral">No timer</Badge>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            )}
+
+            {/* Productivity Insights */}
+            <Card as="section" aria-labelledby="insights-title" className="min-w-0">
               <SectionHeading
-                id="category-chart-title"
-                title="Category allocation"
-                description="Where your actual time is invested."
+                id="insights-title"
+                icon={<Lightbulb />}
+                title="Data-driven productivity insights"
+                description={data.consistency.description}
               />
 
-              {pieDataCategory.length === 0 ? (
-                <p className="mt-4 flex flex-1 items-center justify-center rounded-control bg-surface-sunken p-6 text-center text-sm text-ink-muted">
-                  No actual time logged by category yet.
+              {data.insights.length === 0 ? (
+                <p className="mt-4 rounded-control bg-surface-sunken px-4 py-6 text-center text-sm text-ink-muted">
+                  No insights yet. Schedule activities, complete tasks, or track time to see them.
                 </p>
               ) : (
-                <>
-                  <div className="mt-4 h-52 w-full" aria-hidden="true">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart accessibilityLayer={false}>
-                        <Pie
-                          rootTabIndex={-1}
-                          data={pieDataCategory}
-                          innerRadius={48}
-                          outerRadius={75}
-                          paddingAngle={3}
-                          dataKey="value"
-                          isAnimationActive={!reducedMotion}
-                        >
-                          {pieDataCategory.map((entry, index) => (
-                            <Cell key={`cell-${index}`} fill={entry.color} />
-                          ))}
-                        </Pie>
-                        <Tooltip contentStyle={TOOLTIP_STYLE} />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </div>
-
-                  {/* Detailed category list with mini progress indicators */}
-                  <ul
-                    tabIndex={0}
-                    aria-label="Category breakdown"
-                    className="mt-3 max-h-48 space-y-2.5 overflow-y-auto border-t border-line pt-3"
-                  >
-                    {pieDataCategory.map((c, i) => (
-                      <li key={i} className="space-y-1 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="flex min-w-0 items-center gap-1.5 font-medium text-ink-soft">
-                            <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: c.color }} />
-                            <span className="truncate">{c.name}</span>
-                          </span>
-                          <span className="shrink-0 font-semibold tabular-nums text-ink">
-                            {c.value}h <span className="text-ink-muted">({c.percentage}%)</span>
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-sunken">
-                          <div
-                            className="h-full rounded-full transition-all duration-300"
-                            style={{ width: `${Math.min(c.percentage, 100)}%`, backgroundColor: c.color }}
-                          />
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </>
+                <ul className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                  {data.insights.map((insight, idx) => (
+                    <li
+                      key={idx}
+                      className="flex items-start gap-3 rounded-card border border-line bg-surface-sunken/40 p-4 transition-all hover:bg-surface hover:shadow-card"
+                    >
+                      <span aria-hidden="true" className="mt-0.5 shrink-0 rounded-control bg-brand-50 p-2 text-brand-700">
+                        <Zap className="h-4 w-4" />
+                      </span>
+                      <p className="min-w-0 text-sm leading-relaxed text-ink-soft">{insight}</p>
+                    </li>
+                  ))}
+                </ul>
               )}
             </Card>
-          </div>
-
-          {/* Time by Activity Source (mutually exclusive) */}
-          <Card as="section" aria-labelledby="source-breakdown-title" className="space-y-4">
-            <SectionHeading
-              id="source-breakdown-title"
-              icon={<Layers />}
-              title="Time by activity source"
-              description="Each tracked session is attributed once (Learning > Roadmap > Task > Timetable > General) and reconciles to total tracked time."
-            />
-
-            {sourceBreakdown.length === 0 ? (
-              <p className="rounded-control bg-surface-sunken px-4 py-6 text-center text-sm text-ink-muted">
-                No tracked time recorded in this period yet.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                {sourceBreakdown.map(src => (
-                  <div key={src.key} className="rounded-card border border-line bg-surface-sunken/40 p-3.5 space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="flex items-center gap-1.5 font-semibold text-ink">
-                        <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: src.color }} />
-                        {src.label}
-                      </span>
-                      <span className="tabular-nums font-semibold text-ink-soft">{src.percentage}%</span>
-                    </div>
-                    <p className="text-lg font-bold tabular-nums text-ink">
-                      {Math.floor(src.minutes / 60)}h {src.minutes % 60}m
-                    </p>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-sunken">
-                      <div
-                        className="h-full rounded-full transition-all duration-300"
-                        style={{ width: `${Math.min(src.percentage, 100)}%`, backgroundColor: src.color }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
-
-          {/* Daily Schedule Adherence Table / Grid */}
-          {chartDataWeekly.length > 0 && (
-            <Card as="section" aria-labelledby="schedule-table-title" className="space-y-4">
-              <SectionHeading
-                id="schedule-table-title"
-                title="Daily breakdown & adherence"
-                description="Day-by-day comparison of scheduled commitments vs real tracked productivity."
-              />
-
-              <div className="overflow-x-auto rounded-control border border-line">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-line bg-surface-sunken/60 text-xs font-semibold text-ink-muted">
-                    <tr>
-                      <th scope="col" className="px-4 py-3">Day</th>
-                      <th scope="col" className="px-4 py-3">Date</th>
-                      <th scope="col" className="px-4 py-3 tabular-nums">Planned hours</th>
-                      <th scope="col" className="px-4 py-3 tabular-nums">Actual tracked</th>
-                      <th scope="col" className="px-4 py-3 tabular-nums">Difference</th>
-                      <th scope="col" className="px-4 py-3">Productivity status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line bg-surface">
-                    {chartDataWeekly.map((row, idx) => {
-                      const diff = Number((row.Actual - row.Planned).toFixed(1));
-                      return (
-                        <tr key={idx} className="hover:bg-surface-sunken/40 transition-colors">
-                          <td className="px-4 py-3 font-semibold text-ink">{row.name}</td>
-                          <td className="px-4 py-3 text-xs text-ink-muted tabular-nums">{row.date || '—'}</td>
-                          <td className="px-4 py-3 font-medium tabular-nums text-ink-soft">{row.Planned}h</td>
-                          <td className="px-4 py-3 font-semibold tabular-nums text-brand-700">{row.Actual}h</td>
-                          <td className="px-4 py-3 tabular-nums">
-                            {diff > 0 ? (
-                              <span className="font-semibold text-emerald-700">+{diff}h</span>
-                            ) : diff < 0 ? (
-                              <span className="font-medium text-amber-700">{diff}h</span>
-                            ) : (
-                              <span className="text-ink-muted">0.0h</span>
-                            )}
-                          </td>
-                          <td className="px-4 py-3">
-                            {row.isProductive ? (
-                              <Badge tone="success">Productive</Badge>
-                            ) : row.Actual > 0 ? (
-                              <Badge tone="brand">Active</Badge>
-                            ) : (
-                              <Badge tone="neutral">No activity</Badge>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-          )}
-
-          {/* Productivity Insights */}
-          <Card as="section" aria-labelledby="insights-title">
-            <SectionHeading
-              id="insights-title"
-              icon={<Lightbulb />}
-              title="Data-driven productivity insights"
-              description="Recommendations generated strictly from your real schedule adherence and completion numbers."
-            />
-
-            {data.insights.length === 0 ? (
-              <p className="mt-4 rounded-control bg-surface-sunken px-4 py-6 text-center text-sm text-ink-muted">
-                No insights yet. Log some time and complete a few tasks to see them.
-              </p>
-            ) : (
-              <ul className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {data.insights.map((insight, idx) => (
-                  <li
-                    key={idx}
-                    className="flex items-start gap-3 rounded-card border border-line bg-surface-sunken/40 p-4 transition-all hover:bg-surface hover:shadow-card"
-                  >
-                    <span aria-hidden="true" className="mt-0.5 shrink-0 rounded-control bg-brand-50 p-2 text-brand-700">
-                      <Zap className="h-4 w-4" />
-                    </span>
-                    <p className="text-sm leading-relaxed text-ink-soft">{insight}</p>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
+          </section>
         </>
       )}
     </div>

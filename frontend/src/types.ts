@@ -520,6 +520,34 @@ export type TimeSourceKey = 'learning' | 'roadmap' | 'task' | 'timetable' | 'gen
 
 export type TimeBySource = Record<TimeSourceKey, { minutes: number; hours: number }>;
 
+export interface SchedulePerformanceStats {
+  totalPersonalActivities: number;
+  completedActivities: number;
+  delayedActivities: number;
+  notDoneActivities: number;
+  pendingActivities: number;
+  adherencePercentage: number;
+  completionPercentage: number;
+  plannedPersonalMinutes: number;
+  plannedPersonalHours: number;
+}
+
+export interface TaskPerformanceStats {
+  totalTasks: number;
+  completedTasks: number;
+  pendingTasks: number;
+  inProgressTasks: number;
+  overdueTasks: number;
+  completionPercentage: number;
+}
+
+export interface ConsistencyStats {
+  score: number;
+  activeDays: number;
+  evaluatedDays: number;
+  description: string;
+}
+
 export interface DailyAnalytics {
   date: string;
   timeSpentMinutes: number;
@@ -530,6 +558,9 @@ export interface DailyAnalytics {
   actualMinutes: number;
   mostProductiveDay?: string;
   consistencyScore: number;
+  consistency?: ConsistencyStats;
+  schedulePerformance?: SchedulePerformanceStats;
+  taskPerformance?: TaskPerformanceStats;
   categoryDistribution: {
     name: string;
     color: string;
@@ -550,6 +581,9 @@ export interface WeeklyAnalytics {
   scheduleCompletionRate: number;
   productiveDaysCount: number;
   consistencyScore: number;
+  consistency?: ConsistencyStats;
+  schedulePerformance?: SchedulePerformanceStats;
+  taskPerformance?: TaskPerformanceStats;
   mostProductiveDay?: string;
   categoryDistribution: {
     name: string;
@@ -602,6 +636,9 @@ export interface MonthlyAnalytics {
   plannedHours: number;
   actualHours: number;
   consistencyScore: number;
+  consistency?: ConsistencyStats;
+  schedulePerformance?: SchedulePerformanceStats;
+  taskPerformance?: TaskPerformanceStats;
   scheduleFollowingPerformance: number;
 }
 
@@ -635,6 +672,9 @@ export interface ProductivityAnalytics {
     mostProductiveDay?: string;
     consistencyScore: number;
   };
+  schedulePerformance: SchedulePerformanceStats;
+  taskPerformance: TaskPerformanceStats;
+  consistency: ConsistencyStats;
   dailyComparison: {
     dayName: string;
     date: string;

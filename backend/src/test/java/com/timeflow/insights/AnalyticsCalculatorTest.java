@@ -89,4 +89,43 @@ class AnalyticsCalculatorTest {
     void noFakeTuesdayWhenThereIsNoData() {
         assertNull(AnalyticsCalculator.mostProductiveDay(List.of()));
     }
+
+    @Test
+    void scheduleAdherenceWeightsDoneAndDelayedAndHandlesZeroTotal() {
+        assertEquals(0, AnalyticsCalculator.scheduleAdherencePercentage(0, 0, 0));
+        // 5 personal activities: 3 done, 1 delayed, 1 not done -> (3 + 0.5) / 5 = 70%
+        assertEquals(70, AnalyticsCalculator.scheduleAdherencePercentage(3, 1, 5));
+        assertEquals(100, AnalyticsCalculator.scheduleAdherencePercentage(3, 0, 3));
+    }
+
+    @Test
+    void meaningfulConsistencyReflectsScheduleAndTaskAdherenceWithoutRequiringTimer() {
+        // Critical example: 3h planned, all completed, 0 tracked time -> 100% consistency
+        var crit = AnalyticsCalculator.meaningfulConsistency(List.of(
+                new AnalyticsCalculator.DayConsistencyInput(LocalDate.of(2026, 9, 15), 2, 2, 0, 0, 0, 0)
+        ));
+        assertEquals(100, crit.score());
+        assertEquals(1, crit.activeDays());
+        assertEquals(1, crit.evaluatedDays());
+
+        // 1 active day + 6 unscheduled days -> 100% on active days (not 14%)
+        var oneOfSevenUnscheduled = AnalyticsCalculator.meaningfulConsistency(List.of(
+                new AnalyticsCalculator.DayConsistencyInput(LocalDate.of(2026, 9, 15), 1, 1, 0, 1, 1, 0)
+        ));
+        assertEquals(100, oneOfSevenUnscheduled.score());
+
+        // 7 scheduled days, only 1 completed -> 14%
+        var sevenScheduled = AnalyticsCalculator.meaningfulConsistency(List.of(
+                new AnalyticsCalculator.DayConsistencyInput(LocalDate.of(2026, 9, 9), 1, 1, 0, 0, 0, 0),
+                new AnalyticsCalculator.DayConsistencyInput(LocalDate.of(2026, 9, 10), 1, 0, 0, 0, 0, 0),
+                new AnalyticsCalculator.DayConsistencyInput(LocalDate.of(2026, 9, 11), 1, 0, 0, 0, 0, 0),
+                new AnalyticsCalculator.DayConsistencyInput(LocalDate.of(2026, 9, 12), 1, 0, 0, 0, 0, 0),
+                new AnalyticsCalculator.DayConsistencyInput(LocalDate.of(2026, 9, 13), 1, 0, 0, 0, 0, 0),
+                new AnalyticsCalculator.DayConsistencyInput(LocalDate.of(2026, 9, 14), 1, 0, 0, 0, 0, 0),
+                new AnalyticsCalculator.DayConsistencyInput(LocalDate.of(2026, 9, 15), 1, 0, 0, 0, 0, 0)
+        ));
+        assertEquals(14, sevenScheduled.score());
+        assertEquals(1, sevenScheduled.activeDays());
+        assertEquals(7, sevenScheduled.evaluatedDays());
+    }
 }

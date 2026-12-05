@@ -209,6 +209,9 @@ function assembleAnalytics(
     totalActualMinutes: number;
     mostProductiveDay?: string;
     consistencyScore: number;
+    consistency?: ProductivityAnalytics['consistency'];
+    schedulePerformance?: ProductivityAnalytics['schedulePerformance'];
+    taskPerformance?: ProductivityAnalytics['taskPerformance'];
     dailyComparison: ProductivityAnalytics['dailyComparison'];
     categories: { name: string; color: string; minutes: number }[];
     timeBySource?: ProductivityAnalytics['timeBySource'];
@@ -217,23 +220,73 @@ function assembleAnalytics(
   const completionRate = src.totalTasks > 0 ? Math.round((src.completedTasks / src.totalTasks) * 100) : 0;
   const ratio = src.totalPlannedMinutes > 0 ? Math.round((src.totalActualMinutes / src.totalPlannedMinutes) * 100) : 0;
   const catTotal = src.categories.reduce((acc, c) => acc + c.minutes, 0);
+
+  const schedulePerformance: ProductivityAnalytics['schedulePerformance'] = src.schedulePerformance ?? {
+    totalPersonalActivities: 0,
+    completedActivities: 0,
+    delayedActivities: 0,
+    notDoneActivities: 0,
+    pendingActivities: 0,
+    adherencePercentage: 0,
+    completionPercentage: 0,
+    plannedPersonalMinutes: 0,
+    plannedPersonalHours: 0,
+  };
+
+  const taskPerformance: ProductivityAnalytics['taskPerformance'] = src.taskPerformance ?? {
+    totalTasks: src.totalTasks,
+    completedTasks: src.completedTasks,
+    pendingTasks: Math.max(0, src.totalTasks - src.completedTasks),
+    inProgressTasks: 0,
+    overdueTasks: 0,
+    completionPercentage: completionRate,
+  };
+
+  const consistency: ProductivityAnalytics['consistency'] = src.consistency ?? {
+    score: src.consistencyScore,
+    activeDays: 0,
+    evaluatedDays: 0,
+    description: 'Average daily schedule adherence and task completion across active days in this period.',
+  };
+
   const insights: string[] = [];
-  const empty = src.totalPlannedMinutes === 0 && src.totalActualMinutes === 0 && src.totalTasks === 0;
+  const empty =
+    src.totalPlannedMinutes === 0 &&
+    src.totalActualMinutes === 0 &&
+    src.totalTasks === 0 &&
+    schedulePerformance.totalPersonalActivities === 0;
+
   if (empty) {
-    insights.push('No tasks or time records in this period yet.');
+    insights.push('No scheduled activities, tasks, or time records in this period yet.');
   } else {
-    if (src.totalPlannedMinutes > 0 && ratio < 60) {
-      insights.push(`You planned ${(src.totalPlannedMinutes / 60).toFixed(1)}h but tracked ${(src.totalActualMinutes / 60).toFixed(1)}h (${ratio}%).`);
-    } else if (src.totalPlannedMinutes > 0 && ratio >= 80) {
-      insights.push(`You tracked ${(src.totalActualMinutes / 60).toFixed(1)}h against ${(src.totalPlannedMinutes / 60).toFixed(1)}h planned (${ratio}%).`);
+    if (schedulePerformance.totalPersonalActivities > 0) {
+      insights.push(
+        `Schedule adherence is ${schedulePerformance.adherencePercentage}% (${schedulePerformance.completedActivities} done, ${schedulePerformance.delayedActivities} delayed, ${schedulePerformance.notDoneActivities} not done out of ${schedulePerformance.totalPersonalActivities} personal activities).`
+      );
     }
-    if (src.totalTasks > 0) {
-      insights.push(`Task completion is ${completionRate}% (${src.completedTasks}/${src.totalTasks}) this ${timeframe}.`);
+    if (src.totalPlannedMinutes > 0 && src.totalActualMinutes === 0 && schedulePerformance.completedActivities > 0) {
+      insights.push(
+        `You completed ${schedulePerformance.completedActivities} scheduled ${schedulePerformance.completedActivities === 1 ? 'activity' : 'activities'} (${(src.totalPlannedMinutes / 60).toFixed(1)}h planned) without starting the Global Timer (0.0h tracked).`
+      );
+    } else if (src.totalPlannedMinutes > 0) {
+      insights.push(
+        `You tracked ${(src.totalActualMinutes / 60).toFixed(1)}h via Global Timer against ${(src.totalPlannedMinutes / 60).toFixed(1)}h planned (${ratio}%).`
+      );
+    }
+    if (taskPerformance.totalTasks > 0) {
+      insights.push(
+        `Task completion is ${taskPerformance.completionPercentage}% (${taskPerformance.completedTasks}/${taskPerformance.totalTasks}) this ${timeframe}.`
+      );
+    }
+    if (taskPerformance.overdueTasks > 0) {
+      insights.push(
+        `You have ${taskPerformance.overdueTasks} overdue ${taskPerformance.overdueTasks === 1 ? 'task' : 'tasks'} needing attention.`
+      );
     }
     if (src.mostProductiveDay) {
-      insights.push(`Most productive day: ${src.mostProductiveDay}.`);
+      insights.push(`Most tracked day: ${src.mostProductiveDay}.`);
     }
-    insights.push(`Consistency score is ${src.consistencyScore}% of days with logged time.`);
+    insights.push(`Consistency is ${consistency.score}% (${consistency.description.replace(/\.$/, '')}).`);
   }
 
   return {
@@ -246,8 +299,11 @@ function assembleAnalytics(
       totalActualMinutes: src.totalActualMinutes,
       plannedVsActualRatio: ratio,
       mostProductiveDay: src.mostProductiveDay,
-      consistencyScore: src.consistencyScore,
+      consistencyScore: consistency.score,
     },
+    schedulePerformance,
+    taskPerformance,
+    consistency,
     dailyComparison: src.dailyComparison,
     categoryDistribution: src.categories.map(c => ({
       categoryName: c.name,
@@ -891,9 +947,9 @@ export const api = {
     return fetchApi<DashboardData>(`/dashboard${q}`);
   },
 
-  async getAnalytics(timeframe: 'today' | 'week' | 'month'): Promise<ProductivityAnalytics> {
+  async getAnalytics(timeframe: 'today' | 'week' | 'month', referenceDate?: string): Promise<ProductivityAnalytics> {
     if (timeframe === 'week') {
-      const weekly = await this.getWeeklyAnalytics();
+      const weekly = await this.getWeeklyAnalytics(referenceDate);
       return assembleAnalytics(timeframe, {
         completedTasks: weekly.tasksCompleted,
         totalTasks: weekly.totalTasks,
@@ -901,6 +957,9 @@ export const api = {
         totalActualMinutes: weekly.actualMinutes,
         mostProductiveDay: weekly.mostProductiveDay,
         consistencyScore: weekly.consistencyScore,
+        consistency: weekly.consistency,
+        schedulePerformance: weekly.schedulePerformance,
+        taskPerformance: weekly.taskPerformance,
         dailyComparison: weekly.dailyData.map(d => ({
           dayName: d.day,
           date: d.date,
@@ -914,7 +973,8 @@ export const api = {
     }
 
     if (timeframe === 'month') {
-      const monthly = await this.getMonthlyAnalytics();
+      const monthStr = referenceDate ? referenceDate.slice(0, 7) : undefined;
+      const monthly = await this.getMonthlyAnalytics(monthStr);
       return assembleAnalytics(timeframe, {
         completedTasks: monthly.completedTasks,
         totalTasks: monthly.totalTasks,
@@ -922,6 +982,9 @@ export const api = {
         totalActualMinutes: monthly.actualMinutes,
         mostProductiveDay: monthly.mostProductiveDay,
         consistencyScore: monthly.consistencyScore,
+        consistency: monthly.consistency,
+        schedulePerformance: monthly.schedulePerformance,
+        taskPerformance: monthly.taskPerformance,
         dailyComparison: monthly.trendDays.map(d => ({
           dayName: d.date.slice(8),
           date: d.date,
@@ -938,7 +1001,7 @@ export const api = {
       });
     }
 
-    const daily = await this.getDailyAnalytics();
+    const daily = await this.getDailyAnalytics(referenceDate);
     const weekday = daily.date
       ? new Date(daily.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })
       : daily.date;
@@ -949,6 +1012,9 @@ export const api = {
       totalActualMinutes: daily.actualMinutes,
       mostProductiveDay: daily.mostProductiveDay,
       consistencyScore: daily.consistencyScore,
+      consistency: daily.consistency,
+      schedulePerformance: daily.schedulePerformance,
+      taskPerformance: daily.taskPerformance,
       dailyComparison: [{
         dayName: weekday,
         date: daily.date,
