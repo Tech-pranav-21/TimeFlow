@@ -145,4 +145,30 @@ class AnalyticsHttpTest {
                 .andExpect(jsonPath("$.plannedMinutes").value(120))
                 .andExpect(jsonPath("$.actualMinutes").value(45));
     }
+
+    @Test
+    void rangeAnalyticsRequiresAuthRejectsInvalidRangeAndScopesToAuthenticatedUser() throws Exception {
+        mvc.perform(get("/api/analytics/range?startDate=2026-09-01&endDate=2026-09-03"))
+                .andExpect(status().isUnauthorized());
+
+        mvc.perform(get("/api/analytics/range?startDate=2026-09-05&endDate=2026-09-01")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+
+        TimeRecord rec = new TimeRecord();
+        rec.date = LocalDate.of(2026, 9, 2);
+        rec.actualMinutes = 75;
+        when(records.findByUserIdAndDateBetween(eq(user.id), eq(LocalDate.of(2026, 9, 1)), eq(LocalDate.of(2026, 9, 3))))
+                .thenReturn(List.of(rec));
+
+        mvc.perform(get("/api/analytics/range?startDate=2026-09-01&endDate=2026-09-03")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.startDate").value("2026-09-01"))
+                .andExpect(jsonPath("$.endDate").value("2026-09-03"))
+                .andExpect(jsonPath("$.dayCount").value(3))
+                .andExpect(jsonPath("$.actualMinutes").value(75));
+
+        verify(records, never()).findByUserIdAndDateBetween(eq(otherUserId), any(), any());
+    }
 }

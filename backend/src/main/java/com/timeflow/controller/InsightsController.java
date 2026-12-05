@@ -100,7 +100,7 @@ public class InsightsController extends ApiSupport {
                 .orElse(false);
 
         List<Map<String, Object>> todaySchedule = getScheduleForDate(user, d);
-        int completed = (int) today.stream().filter(t -> "completed".equals(t.status)).count();
+        TaskSummary todayTaskStats = computeTaskSummary(user, d, d, d);
         int planned = getEffectivePlannedMinutes(user, d);
         int actual = rec.stream().mapToInt(x -> x.actualMinutes).sum();
 
@@ -182,9 +182,11 @@ public class InsightsController extends ApiSupport {
                 "holidayPromptNeededForTomorrow", holidayPrompt,
                 "monthRolloverPromptNeeded", monthRolloverPrompt,
                 "todayTasks", today.stream().map(this::task).toList(),
-                "completedTasksCount", completed,
-                "totalTasksCount", today.size(),
-                "completionPercentage", AnalyticsCalculator.completionPercentage(completed, today.size()),
+                "completedTasksCount", todayTaskStats.completedTasks(),
+                "totalTasksCount", todayTaskStats.totalTasks(),
+                "tasksDueTodayCount", today.size(),
+                "overdueTasksCount", todayTaskStats.overdueTasks(),
+                "completionPercentage", todayTaskStats.completionPercentage(),
                 "plannedTimeMinutes", planned,
                 "actualTimeMinutes", actual,
                 "plannedVsActualRatio", AnalyticsCalculator.plannedVsActualRatio(actual, planned),
@@ -230,6 +232,9 @@ public class InsightsController extends ApiSupport {
         Map<String, Optional<TimetableMonth>> monthCache = new HashMap<>();
         HolidaySchedule holidaySchedule = holidays.findByUserId(user.id).orElse(null);
         DayScheduleStats sched = computeScheduleForDay(user, d, monthCache, holidaySchedule);
+        Map<String, Object> plannedTimeDiagnostics = computePlannedTimeDiagnostics(
+                user, d, d, monthCache, holidaySchedule, null, null
+        );
 
         int actual = rs.stream().mapToInt(x -> x.actualMinutes).sum();
         int planned = sched.plannedMinutes();
@@ -262,11 +267,14 @@ public class InsightsController extends ApiSupport {
                         sched.delayed(),
                         sched.notDone(),
                         sched.pending(),
+                        sched.onTimeCompleted(),
+                        sched.delayedStarts(),
                         sched.plannedPersonalMinutes()
                 ),
                 "taskPerformance", taskPerformanceMap(taskStats),
                 "scheduleLinkedWork", scheduleLinkedWorkMap(user, rs),
                 "scheduleStreak", computeUserScheduleStreak(user, d),
+                "plannedTimeDiagnostics", plannedTimeDiagnostics,
                 "categoryDistribution", categoryMinutes(user, rs),
                 "timeBySource", timeBySource(user, rs)
         );
@@ -287,15 +295,21 @@ public class InsightsController extends ApiSupport {
         TaskSummary taskStats = computeTaskSummary(user, start, end, end);
         Map<String, Optional<TimetableMonth>> monthCache = new HashMap<>();
         HolidaySchedule holidaySchedule = holidays.findByUserId(user.id).orElse(null);
+        Map<LocalDate, Boolean> preloadedOverrides = preloadHolidayOverrides(user, start, end);
+        Map<LocalDate, Map<UUID, HolidayEntryStatus>> preloadedStatuses =
+                preloadHolidayStatuses(user, start, end, preloadedOverrides, holidaySchedule);
 
         List<Map<String, Object>> days = new ArrayList<>();
         List<DayActual> actualByDay = new ArrayList<>();
         List<DayConsistencyInput> consistencyInputs = new ArrayList<>();
         int plan = 0, act = 0;
         int totalPersonal = 0, schedCompleted = 0, schedDelayed = 0, schedNotDone = 0, schedPending = 0, plannedPersonalMins = 0;
+        int schedOnTimeCompleted = 0, schedDelayedStarts = 0;
 
         for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
-            DayScheduleStats sched = computeScheduleForDay(user, d, monthCache, holidaySchedule);
+            DayScheduleStats sched = computeScheduleForDay(
+                    user, d, monthCache, holidaySchedule, preloadedOverrides, preloadedStatuses
+            );
             int p = sched.plannedMinutes();
             int a = recMinsByDay.getOrDefault(d, 0);
             int td = taskStats.completedByDay().getOrDefault(d, 0);
@@ -308,6 +322,8 @@ public class InsightsController extends ApiSupport {
             schedDelayed += sched.delayed();
             schedNotDone += sched.notDone();
             schedPending += sched.pending();
+            schedOnTimeCompleted += sched.onTimeCompleted();
+            schedDelayedStarts += sched.delayedStarts();
             plannedPersonalMins += sched.plannedPersonalMinutes();
 
             actualByDay.add(new DayActual(d, a));
@@ -331,6 +347,18 @@ public class InsightsController extends ApiSupport {
         long productiveDays = days.stream().filter(x -> Boolean.TRUE.equals(x.get("isProductive"))).count();
         ConsistencyResult consistency = AnalyticsCalculator.meaningfulConsistency(consistencyInputs);
 
+        LocalDate prevEnd = start.minusDays(1);
+        LocalDate prevStart = prevEnd.minusDays(6);
+        int currAdherencePct = AnalyticsCalculator.scheduleAdherencePercentage(schedCompleted, schedDelayed, totalPersonal);
+        Map<String, Object> periodComparison = buildPeriodComparison(
+                user, "week", start, end, prevStart, prevEnd, prevEnd,
+                totalPersonal, currAdherencePct, act, taskStats.totalTasks(), taskStats.completionPercentage(),
+                monthCache, holidaySchedule
+        );
+        Map<String, Object> plannedTimeDiagnostics = computePlannedTimeDiagnostics(
+                user, start, end, monthCache, holidaySchedule, preloadedOverrides, preloadedStatuses
+        );
+
         return m(
                 "weekLabel", start + " to " + end,
                 "totalHours", AnalyticsCalculator.hours(act),
@@ -345,11 +373,14 @@ public class InsightsController extends ApiSupport {
                 "consistencyScore", consistency.score(),
                 "consistency", consistencyMap(consistency),
                 "schedulePerformance", schedulePerformanceMap(
-                        totalPersonal, schedCompleted, schedDelayed, schedNotDone, schedPending, plannedPersonalMins
+                        totalPersonal, schedCompleted, schedDelayed, schedNotDone, schedPending,
+                        schedOnTimeCompleted, schedDelayedStarts, plannedPersonalMins
                 ),
                 "taskPerformance", taskPerformanceMap(taskStats),
                 "scheduleLinkedWork", scheduleLinkedWorkMap(user, weekRecs),
                 "scheduleStreak", computeUserScheduleStreak(user, end),
+                "periodComparison", periodComparison,
+                "plannedTimeDiagnostics", plannedTimeDiagnostics,
                 "mostProductiveDay", best == null ? null : best.fullDayName(),
                 "categoryDistribution", categoryMinutes(user, weekRecs),
                 "timeBySource", timeBySource(user, weekRecs),
@@ -375,10 +406,14 @@ public class InsightsController extends ApiSupport {
         TaskSummary taskStats = computeTaskSummary(user, start, end, referenceToday);
         Map<String, Optional<TimetableMonth>> monthCache = new HashMap<>();
         HolidaySchedule holidaySchedule = holidays.findByUserId(user.id).orElse(null);
+        Map<LocalDate, Boolean> preloadedOverrides = preloadHolidayOverrides(user, start, end);
+        Map<LocalDate, Map<UUID, HolidayEntryStatus>> preloadedStatuses =
+                preloadHolidayStatuses(user, start, end, preloadedOverrides, holidaySchedule);
 
         int actual = rs.stream().mapToInt(x -> x.actualMinutes).sum();
         int planned = 0;
         int totalPersonal = 0, schedCompleted = 0, schedDelayed = 0, schedNotDone = 0, schedPending = 0, plannedPersonalMins = 0;
+        int schedOnTimeCompleted = 0, schedDelayedStarts = 0;
 
         List<Map<String, Object>> trend = new ArrayList<>();
         List<DayActual> actualByDay = new ArrayList<>();
@@ -386,7 +421,9 @@ public class InsightsController extends ApiSupport {
 
         for (int i = 1; i <= ym.lengthOfMonth(); i++) {
             LocalDate d = ym.atDay(i);
-            DayScheduleStats sched = computeScheduleForDay(user, d, monthCache, holidaySchedule);
+            DayScheduleStats sched = computeScheduleForDay(
+                    user, d, monthCache, holidaySchedule, preloadedOverrides, preloadedStatuses
+            );
             int a = recMinsByDay.getOrDefault(d, 0);
             int p = sched.plannedMinutes();
             int td = taskStats.completedByDay().getOrDefault(d, 0);
@@ -398,6 +435,8 @@ public class InsightsController extends ApiSupport {
             schedDelayed += sched.delayed();
             schedNotDone += sched.notDone();
             schedPending += sched.pending();
+            schedOnTimeCompleted += sched.onTimeCompleted();
+            schedDelayedStarts += sched.delayedStarts();
             plannedPersonalMins += sched.plannedPersonalMinutes();
 
             actualByDay.add(new DayActual(d, a));
@@ -423,6 +462,19 @@ public class InsightsController extends ApiSupport {
                 .toList();
         ConsistencyResult consistency = AnalyticsCalculator.meaningfulConsistency(consistencyInputs);
 
+        YearMonth prevYm = ym.minusMonths(1);
+        LocalDate prevStart = prevYm.atDay(1);
+        LocalDate prevEnd = prevYm.atEndOfMonth();
+        int currAdherencePct = AnalyticsCalculator.scheduleAdherencePercentage(schedCompleted, schedDelayed, totalPersonal);
+        Map<String, Object> periodComparison = buildPeriodComparison(
+                user, "month", start, end, prevStart, prevEnd, prevEnd,
+                totalPersonal, currAdherencePct, actual, taskStats.totalTasks(), taskStats.completionPercentage(),
+                monthCache, holidaySchedule
+        );
+        Map<String, Object> plannedTimeDiagnostics = computePlannedTimeDiagnostics(
+                user, start, end, monthCache, holidaySchedule, preloadedOverrides, preloadedStatuses
+        );
+
         return m(
                 "month", ym.toString(),
                 "totalProductiveHours", AnalyticsCalculator.hours(actual),
@@ -446,12 +498,133 @@ public class InsightsController extends ApiSupport {
                 "consistencyScore", consistency.score(),
                 "consistency", consistencyMap(consistency),
                 "schedulePerformance", schedulePerformanceMap(
-                        totalPersonal, schedCompleted, schedDelayed, schedNotDone, schedPending, plannedPersonalMins
+                        totalPersonal, schedCompleted, schedDelayed, schedNotDone, schedPending,
+                        schedOnTimeCompleted, schedDelayedStarts, plannedPersonalMins
                 ),
                 "taskPerformance", taskPerformanceMap(taskStats),
                 "scheduleLinkedWork", scheduleLinkedWorkMap(user, rs),
                 "scheduleStreak", computeUserScheduleStreak(user, referenceToday),
+                "periodComparison", periodComparison,
+                "plannedTimeDiagnostics", plannedTimeDiagnostics,
                 "scheduleFollowingPerformance", AnalyticsCalculator.plannedVsActualRatio(actual, planned)
+        );
+    }
+
+    @GetMapping("/api/analytics/range")
+    public Map<String, Object> range(
+            @AuthenticationPrincipal AppUser u,
+            @RequestParam String startDate,
+            @RequestParam String endDate) {
+        AppUser user = me(u);
+        LocalDate start;
+        LocalDate end;
+        try {
+            start = LocalDate.parse(startDate);
+            end = LocalDate.parse(endDate);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("Invalid startDate or endDate format. Expected YYYY-MM-DD.");
+        }
+        if (start.isAfter(end)) {
+            throw new IllegalArgumentException("Start date must not be after end date.");
+        }
+        LocalDate today = LocalDate.now(zone);
+        if (end.isAfter(today)) {
+            throw new IllegalArgumentException("Future end dates are not supported for analytics.");
+        }
+        long dayCount = ChronoUnit.DAYS.between(start, end) + 1;
+        if (dayCount > 366) {
+            throw new IllegalArgumentException("Date range cannot exceed 366 days.");
+        }
+
+        List<TimeRecord> rs = records.findByUserIdAndDateBetween(user.id, start, end);
+        Map<LocalDate, Integer> recMinsByDay = new HashMap<>();
+        for (TimeRecord r : rs) {
+            recMinsByDay.merge(r.date, r.actualMinutes, Integer::sum);
+        }
+
+        TaskSummary taskStats = computeTaskSummary(user, start, end, end);
+        Map<String, Optional<TimetableMonth>> monthCache = new HashMap<>();
+        HolidaySchedule holidaySchedule = holidays.findByUserId(user.id).orElse(null);
+        Map<LocalDate, Boolean> preloadedOverrides = preloadHolidayOverrides(user, start, end);
+        Map<LocalDate, Map<UUID, HolidayEntryStatus>> preloadedStatuses =
+                preloadHolidayStatuses(user, start, end, preloadedOverrides, holidaySchedule);
+
+        List<Map<String, Object>> days = new ArrayList<>();
+        List<DayActual> actualByDay = new ArrayList<>();
+        List<DayConsistencyInput> consistencyInputs = new ArrayList<>();
+        int plan = 0, act = 0;
+        int totalPersonal = 0, schedCompleted = 0, schedDelayed = 0, schedNotDone = 0, schedPending = 0, plannedPersonalMins = 0;
+        int schedOnTimeCompleted = 0, schedDelayedStarts = 0;
+
+        for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
+            DayScheduleStats sched = computeScheduleForDay(
+                    user, d, monthCache, holidaySchedule, preloadedOverrides, preloadedStatuses
+            );
+            int p = sched.plannedMinutes();
+            int a = recMinsByDay.getOrDefault(d, 0);
+            int td = taskStats.completedByDay().getOrDefault(d, 0);
+            int tt = taskStats.totalByDay().getOrDefault(d, 0);
+
+            plan += p;
+            act += a;
+            totalPersonal += sched.totalPersonal();
+            schedCompleted += sched.completed();
+            schedDelayed += sched.delayed();
+            schedNotDone += sched.notDone();
+            schedPending += sched.pending();
+            schedOnTimeCompleted += sched.onTimeCompleted();
+            schedDelayedStarts += sched.delayedStarts();
+            plannedPersonalMins += sched.plannedPersonalMinutes();
+
+            actualByDay.add(new DayActual(d, a));
+            consistencyInputs.add(new DayConsistencyInput(
+                    d, sched.totalPersonal(), sched.completed(), sched.delayed(), tt, td, a
+            ));
+
+            days.add(m(
+                    "day", d.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.ENGLISH),
+                    "date", d.toString(),
+                    "plannedMinutes", p,
+                    "actualMinutes", a,
+                    "plannedHours", AnalyticsCalculator.hours(p),
+                    "actualHours", AnalyticsCalculator.hours(a),
+                    "tasksDone", td,
+                    "isProductive", AnalyticsCalculator.isProductive(a)
+            ));
+        }
+
+        DayActual best = AnalyticsCalculator.mostProductiveDay(actualByDay);
+        ConsistencyResult consistency = AnalyticsCalculator.meaningfulConsistency(consistencyInputs);
+        Map<String, Object> plannedTimeDiagnostics = computePlannedTimeDiagnostics(
+                user, start, end, monthCache, holidaySchedule, preloadedOverrides, preloadedStatuses
+        );
+
+        return m(
+                "startDate", start.toString(),
+                "endDate", end.toString(),
+                "dayCount", dayCount,
+                "timezone", zone.getId(),
+                "plannedMinutes", plan,
+                "actualMinutes", act,
+                "plannedHours", AnalyticsCalculator.hours(plan),
+                "actualHours", AnalyticsCalculator.hours(act),
+                "tasksCompleted", taskStats.completedTasks(),
+                "totalTasks", taskStats.totalTasks(),
+                "completionPercentage", taskStats.completionPercentage(),
+                "consistencyScore", consistency.score(),
+                "consistency", consistencyMap(consistency),
+                "schedulePerformance", schedulePerformanceMap(
+                        totalPersonal, schedCompleted, schedDelayed, schedNotDone, schedPending,
+                        schedOnTimeCompleted, schedDelayedStarts, plannedPersonalMins
+                ),
+                "taskPerformance", taskPerformanceMap(taskStats),
+                "scheduleLinkedWork", scheduleLinkedWorkMap(user, rs),
+                "scheduleStreak", computeUserScheduleStreak(user, end),
+                "plannedTimeDiagnostics", plannedTimeDiagnostics,
+                "mostProductiveDay", best == null ? null : best.fullDayName(),
+                "categoryDistribution", categoryMinutes(user, rs),
+                "timeBySource", timeBySource(user, rs),
+                "dailyData", days
         );
     }
 
@@ -505,7 +678,9 @@ public class InsightsController extends ApiSupport {
             int completed,
             int delayed,
             int notDone,
-            int pending
+            int pending,
+            int onTimeCompleted,
+            int delayedStarts
     ) {}
 
     private record TaskSummary(
@@ -520,13 +695,22 @@ public class InsightsController extends ApiSupport {
     ) {}
 
     private Map<String, Object> schedulePerformanceMap(
-            int totalPersonal, int completed, int delayed, int notDone, int pending, int plannedPersonalMinutes) {
+            int totalPersonal,
+            int completed,
+            int delayed,
+            int notDone,
+            int pending,
+            int onTimeCompleted,
+            int delayedStarts,
+            int plannedPersonalMinutes) {
         return m(
                 "totalPersonalActivities", totalPersonal,
                 "completedActivities", completed,
                 "delayedActivities", delayed,
                 "notDoneActivities", notDone,
                 "pendingActivities", pending,
+                "onTimeCompletedActivities", onTimeCompleted,
+                "delayedStartActivities", delayedStarts,
                 "adherencePercentage", AnalyticsCalculator.scheduleAdherencePercentage(completed, delayed, totalPersonal),
                 "completionPercentage", AnalyticsCalculator.completionPercentage(completed, totalPersonal),
                 "plannedPersonalMinutes", plannedPersonalMinutes,
@@ -630,42 +814,107 @@ public class InsightsController extends ApiSupport {
         );
     }
 
+    private Map<LocalDate, Boolean> preloadHolidayOverrides(AppUser u, LocalDate start, LocalDate end) {
+        Map<LocalDate, Boolean> map = new HashMap<>();
+        for (HolidayOverride ho : holidayOverrides.findByUserIdAndDateBetween(u.id, start, end)) {
+            if (ho.date != null && ho.useHolidaySchedule) {
+                map.put(ho.date, true);
+            }
+        }
+        return map;
+    }
+
+    private Map<LocalDate, Map<UUID, HolidayEntryStatus>> preloadHolidayStatuses(
+            AppUser u,
+            LocalDate start,
+            LocalDate end,
+            Map<LocalDate, Boolean> overridesMap,
+            HolidaySchedule holidaySchedule) {
+        if (holidayEntryStatuses == null
+                || holidaySchedule == null
+                || holidaySchedule.entries.isEmpty()
+                || !overridesMap.containsValue(true)) {
+            return Map.of();
+        }
+        Map<LocalDate, Map<UUID, HolidayEntryStatus>> byDate = new HashMap<>();
+        for (HolidayEntryStatus s : holidayEntryStatuses.findByUserIdAndDateBetween(u.id, start, end)) {
+            if (s.date != null && s.holidayEntry != null && s.holidayEntry.id != null) {
+                byDate.computeIfAbsent(s.date, k -> new HashMap<>()).put(s.holidayEntry.id, s);
+            }
+        }
+        return byDate;
+    }
+
     private DayScheduleStats computeScheduleForDay(
             AppUser u,
             LocalDate d,
             Map<String, Optional<TimetableMonth>> monthCache,
             HolidaySchedule holidaySchedule) {
-        Optional<HolidayOverride> ho = holidayOverrides.findByUserIdAndDate(u.id, d);
-        if (ho.isPresent() && ho.get().useHolidaySchedule) {
-            if (holidaySchedule != null && !holidaySchedule.entries.isEmpty()) {
-                Map<UUID, String> statusMap = new HashMap<>();
+        return computeScheduleForDay(u, d, monthCache, holidaySchedule, null, null);
+    }
+
+    private DayScheduleStats computeScheduleForDay(
+            AppUser u,
+            LocalDate d,
+            Map<String, Optional<TimetableMonth>> monthCache,
+            HolidaySchedule holidaySchedule,
+            Map<LocalDate, Boolean> preloadedOverrides,
+            Map<LocalDate, Map<UUID, HolidayEntryStatus>> preloadedStatuses) {
+        boolean isHoliday = preloadedOverrides != null
+                ? preloadedOverrides.getOrDefault(d, false)
+                : holidayOverrides.findByUserIdAndDate(u.id, d).map(h -> h.useHolidaySchedule).orElse(false);
+
+        if (isHoliday && holidaySchedule != null && !holidaySchedule.entries.isEmpty()) {
+            Map<UUID, HolidayEntryStatus> statusMap;
+            if (preloadedStatuses != null) {
+                statusMap = preloadedStatuses.getOrDefault(d, Map.of());
+            } else {
+                statusMap = new HashMap<>();
                 if (holidayEntryStatuses != null) {
                     for (HolidayEntryStatus s : holidayEntryStatuses.findByUserIdAndDate(u.id, d)) {
-                        statusMap.put(s.holidayEntry.id, s.status);
-                    }
-                }
-                int planned = 0, plannedPersonal = 0, totalPersonal = 0;
-                int completed = 0, delayed = 0, notDone = 0, pending = 0;
-                for (HolidayScheduleEntry e : holidaySchedule.entries) {
-                    int mins = durationMinutes(e.startTime, e.endTime);
-                    String type = normalizeScheduleType(e.scheduleType);
-                    if (!"break".equals(type)) {
-                        planned += mins;
-                    }
-                    if ("personal".equals(type)) {
-                        plannedPersonal += mins;
-                        totalPersonal++;
-                        String st = normalizeScheduleStatus(statusMap.getOrDefault(e.id, "pending"));
-                        switch (st) {
-                            case "done" -> completed++;
-                            case "delayed" -> delayed++;
-                            case "not_done" -> notDone++;
-                            default -> pending++;
+                        if (s.holidayEntry != null && s.holidayEntry.id != null) {
+                            statusMap.put(s.holidayEntry.id, s);
                         }
                     }
                 }
-                return new DayScheduleStats(planned, plannedPersonal, totalPersonal, completed, delayed, notDone, pending);
             }
+            int planned = 0, plannedPersonal = 0, totalPersonal = 0;
+            int completed = 0, delayed = 0, notDone = 0, pending = 0;
+            int onTimeCompleted = 0, delayedStarts = 0;
+            for (HolidayScheduleEntry e : holidaySchedule.entries) {
+                int mins = durationMinutes(e.startTime, e.endTime);
+                String type = normalizeScheduleType(e.scheduleType);
+                if (!"break".equals(type)) {
+                    planned += mins;
+                }
+                if ("personal".equals(type)) {
+                    plannedPersonal += mins;
+                    totalPersonal++;
+                    HolidayEntryStatus hes = statusMap.get(e.id);
+                    String st = hes == null ? "pending" : normalizeScheduleStatus(hes.status);
+                    String timing = hes == null ? null : normalizeExecutionTiming(hes.executionTiming);
+                    switch (st) {
+                        case "done" -> {
+                            completed++;
+                            if ("on_time".equals(timing)) {
+                                onTimeCompleted++;
+                            } else if ("delayed".equals(timing)) {
+                                delayedStarts++;
+                            }
+                        }
+                        case "delayed" -> {
+                            delayed++;
+                            delayedStarts++;
+                        }
+                        case "not_done" -> notDone++;
+                        default -> pending++;
+                    }
+                }
+            }
+            return new DayScheduleStats(
+                    planned, plannedPersonal, totalPersonal, completed, delayed, notDone, pending,
+                    onTimeCompleted, delayedStarts
+            );
         }
 
         String ymKey = d.toString().substring(0, 7);
@@ -681,6 +930,7 @@ public class InsightsController extends ApiSupport {
 
         int planned = 0, plannedPersonal = 0, totalPersonal = 0;
         int completed = 0, delayed = 0, notDone = 0, pending = 0;
+        int onTimeCompleted = 0, delayedStarts = 0;
         for (TimetableEntry e : dayEntries) {
             int mins = durationMinutes(e.startTime, e.endTime);
             String type = normalizeScheduleType(e.scheduleType);
@@ -691,15 +941,36 @@ public class InsightsController extends ApiSupport {
                 plannedPersonal += mins;
                 totalPersonal++;
                 String st = normalizeScheduleStatus(e.status);
+                String timing = normalizeExecutionTiming(e.executionTiming);
                 switch (st) {
-                    case "done" -> completed++;
-                    case "delayed" -> delayed++;
+                    case "done" -> {
+                        completed++;
+                        if ("on_time".equals(timing)) {
+                            onTimeCompleted++;
+                        } else if ("delayed".equals(timing)) {
+                            delayedStarts++;
+                        }
+                    }
+                    case "delayed" -> {
+                        delayed++;
+                        delayedStarts++;
+                    }
                     case "not_done" -> notDone++;
                     default -> pending++;
                 }
             }
         }
-        return new DayScheduleStats(planned, plannedPersonal, totalPersonal, completed, delayed, notDone, pending);
+        return new DayScheduleStats(
+                planned, plannedPersonal, totalPersonal, completed, delayed, notDone, pending,
+                onTimeCompleted, delayedStarts
+        );
+    }
+
+    private static String normalizeExecutionTiming(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String s = raw.trim().toLowerCase(Locale.ROOT);
+        if ("on_time".equals(s) || "delayed".equals(s)) return s;
+        return null;
     }
 
     private int getEffectivePlannedMinutes(AppUser u, LocalDate d) {
@@ -1290,22 +1561,8 @@ public class InsightsController extends ApiSupport {
                 .toList();
         ScheduleStreakResult streak = AnalyticsCalculator.computeScheduleStreak(sortedInputs, today);
 
-        List<Map<String, Object>> weeklyHistory = new ArrayList<>();
-        LocalDate weekStart = today.minusDays(6);
-        for (LocalDate d = weekStart; !d.isAfter(today); d = d.plusDays(1)) {
-            DayScheduleStreakInput dayInput = inputByDate.getOrDefault(
-                    d, new DayScheduleStreakInput(d, 0, 0, false)
-            );
-            weeklyHistory.add(m(
-                    "date", d.toString(),
-                    "dayName", d.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.ENGLISH),
-                    "totalPersonal", dayInput.totalPersonal(),
-                    "completedPersonal", dayInput.completedPersonal(),
-                    "completionPercentage", dayInput.completionPercentage(),
-                    "hasEligibleActivities", dayInput.hasEligibleActivities(),
-                    "isSuccessful", dayInput.isSuccessful()
-            ));
-        }
+        List<Map<String, Object>> weeklyHistory = streakHistoryList(inputByDate, today.minusDays(6), today, today);
+        List<Map<String, Object>> thirtyDayHistory = streakHistoryList(inputByDate, today.minusDays(29), today, today);
 
         return m(
                 "currentStreak", streak.currentStreak(),
@@ -1315,7 +1572,275 @@ public class InsightsController extends ApiSupport {
                 "todayTotalPersonal", streak.todayTotalPersonal(),
                 "todayCompletedPersonal", streak.todayCompletedPersonal(),
                 "thresholdPercentage", 80,
-                "weeklyHistory", weeklyHistory
+                "weeklyHistory", weeklyHistory,
+                "thirtyDayHistory", thirtyDayHistory
         );
+    }
+
+    private static List<Map<String, Object>> streakHistoryList(
+            Map<LocalDate, DayScheduleStreakInput> inputByDate,
+            LocalDate start,
+            LocalDate end,
+            LocalDate today) {
+        List<Map<String, Object>> history = new ArrayList<>();
+        for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
+            boolean isFuture = d.isAfter(today);
+            DayScheduleStreakInput dayInput = isFuture
+                    ? new DayScheduleStreakInput(d, 0, 0, false)
+                    : inputByDate.getOrDefault(d, new DayScheduleStreakInput(d, 0, 0, false));
+            boolean isTodayInProgress = d.equals(today)
+                    && dayInput.hasEligibleActivities()
+                    && !dayInput.isSuccessful()
+                    && dayInput.hasRemainingInProgressOrPending();
+            history.add(m(
+                    "date", d.toString(),
+                    "dayName", d.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.ENGLISH),
+                    "totalPersonal", dayInput.totalPersonal(),
+                    "completedPersonal", dayInput.completedPersonal(),
+                    "completionPercentage", dayInput.completionPercentage(),
+                    "hasEligibleActivities", dayInput.hasEligibleActivities(),
+                    "isSuccessful", dayInput.isSuccessful(),
+                    "isTodayInProgress", isTodayInProgress,
+                    "isFuture", isFuture
+            ));
+        }
+        return history;
+    }
+
+    private Map<String, Object> buildPeriodComparison(
+            AppUser user,
+            String periodType,
+            LocalDate currStart,
+            LocalDate currEnd,
+            LocalDate prevStart,
+            LocalDate prevEnd,
+            LocalDate prevReferenceToday,
+            int currTotalPersonal,
+            int currAdherencePct,
+            int currActualMinutes,
+            int currTotalTasks,
+            int currTaskCompletionPct,
+            Map<String, Optional<TimetableMonth>> monthCache,
+            HolidaySchedule holidaySchedule) {
+        List<TimeRecord> prevRecs = records.findByUserIdAndDateBetween(user.id, prevStart, prevEnd);
+        int prevActualMinutes = prevRecs.stream().mapToInt(r -> r.actualMinutes).sum();
+        TaskSummary prevTasks = computeTaskSummary(user, prevStart, prevEnd, prevReferenceToday);
+
+        Map<LocalDate, Boolean> prevOverrides = preloadHolidayOverrides(user, prevStart, prevEnd);
+        Map<LocalDate, Map<UUID, HolidayEntryStatus>> prevStatuses =
+                preloadHolidayStatuses(user, prevStart, prevEnd, prevOverrides, holidaySchedule);
+
+        int prevTotalPersonal = 0, prevCompleted = 0, prevDelayed = 0;
+        for (LocalDate d = prevStart; !d.isAfter(prevEnd); d = d.plusDays(1)) {
+            DayScheduleStats sched = computeScheduleForDay(
+                    user, d, monthCache, holidaySchedule, prevOverrides, prevStatuses
+            );
+            prevTotalPersonal += sched.totalPersonal();
+            prevCompleted += sched.completed();
+            prevDelayed += sched.delayed();
+        }
+        int prevAdherencePct = AnalyticsCalculator.scheduleAdherencePercentage(prevCompleted, prevDelayed, prevTotalPersonal);
+
+        double currHours = AnalyticsCalculator.hours(currActualMinutes);
+        double prevHours = AnalyticsCalculator.hours(prevActualMinutes);
+        boolean hasAnyActual = currActualMinutes > 0 || prevActualMinutes > 0;
+
+        return m(
+                "periodType", periodType,
+                "currentPeriod", m("startDate", currStart.toString(), "endDate", currEnd.toString()),
+                "previousPeriod", m("startDate", prevStart.toString(), "endDate", prevEnd.toString()),
+                "scheduleAdherence", comparisonMetricMap(AnalyticsCalculator.compareMetric(
+                        currAdherencePct, prevAdherencePct, currTotalPersonal > 0, prevTotalPersonal > 0, "%"
+                )),
+                "actualTrackedHours", comparisonMetricMap(AnalyticsCalculator.compareMetric(
+                        currHours, prevHours, hasAnyActual, hasAnyActual, "h"
+                )),
+                "taskCompletion", comparisonMetricMap(AnalyticsCalculator.compareMetric(
+                        currTaskCompletionPct, prevTasks.completionPercentage(),
+                        currTotalTasks > 0, prevTasks.totalTasks() > 0, "%"
+                ))
+        );
+    }
+
+    private Map<String, Object> comparisonMetricMap(AnalyticsCalculator.PeriodMetricComparison c) {
+        return m(
+                "current", c.current(),
+                "previous", c.previous(),
+                "absoluteChange", c.absoluteChange(),
+                "percentageChange", c.percentageChange(),
+                "direction", c.direction(),
+                "available", c.available(),
+                "hasCurrentData", c.hasCurrentData(),
+                "hasPreviousData", c.hasPreviousData(),
+                "unit", c.unit()
+        );
+    }
+
+    private static final class DiagnosticBucket {
+        final String key;
+        final String label;
+        final String color;
+        final int order;
+        int activityCount;
+        int plannedMinutes;
+        int missedCount;
+        int missedPlannedMinutes;
+        int delayedStartCount;
+
+        DiagnosticBucket(String key, String label, String color, int order) {
+            this.key = key;
+            this.label = label;
+            this.color = color;
+            this.order = order;
+        }
+
+        void add(int mins, boolean missed, boolean delayedStart) {
+            this.activityCount++;
+            this.plannedMinutes += mins;
+            if (missed) {
+                this.missedCount++;
+                this.missedPlannedMinutes += mins;
+            }
+            if (delayedStart) {
+                this.delayedStartCount++;
+            }
+        }
+    }
+
+    private Map<String, Object> computePlannedTimeDiagnostics(
+            AppUser u,
+            LocalDate start,
+            LocalDate end,
+            Map<String, Optional<TimetableMonth>> monthCache,
+            HolidaySchedule holidaySchedule,
+            Map<LocalDate, Boolean> preloadedOverrides,
+            Map<LocalDate, Map<UUID, HolidayEntryStatus>> preloadedStatuses) {
+        Map<String, DiagnosticBucket> byCategory = new LinkedHashMap<>();
+        Map<String, DiagnosticBucket> byTimeOfDay = new LinkedHashMap<>();
+        int[] totals = new int[5]; // [totalPersonal, totalPlannedMins, missedCount, missedPlannedMins, delayedStartCount]
+
+        for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
+            boolean isHoliday = preloadedOverrides != null
+                    ? preloadedOverrides.getOrDefault(d, false)
+                    : holidayOverrides.findByUserIdAndDate(u.id, d).map(h -> h.useHolidaySchedule).orElse(false);
+
+            if (isHoliday && holidaySchedule != null && !holidaySchedule.entries.isEmpty()) {
+                Map<UUID, HolidayEntryStatus> statusMap;
+                if (preloadedStatuses != null) {
+                    statusMap = preloadedStatuses.getOrDefault(d, Map.of());
+                } else {
+                    statusMap = new HashMap<>();
+                    if (holidayEntryStatuses != null) {
+                        for (HolidayEntryStatus s : holidayEntryStatuses.findByUserIdAndDate(u.id, d)) {
+                            if (s.holidayEntry != null && s.holidayEntry.id != null) {
+                                statusMap.put(s.holidayEntry.id, s);
+                            }
+                        }
+                    }
+                }
+                for (HolidayScheduleEntry e : holidaySchedule.entries) {
+                    if (!"personal".equals(normalizeScheduleType(e.scheduleType))) continue;
+                    HolidayEntryStatus hes = statusMap.get(e.id);
+                    String status = hes == null ? "pending" : normalizeScheduleStatus(hes.status);
+                    String timing = hes == null ? null : normalizeExecutionTiming(hes.executionTiming);
+                    accumulateDiagnosticItem(
+                            totals, byCategory, byTimeOfDay,
+                            e.category, e.startTime, durationMinutes(e.startTime, e.endTime),
+                            status, timing
+                    );
+                }
+                continue;
+            }
+
+            String ymKey = d.toString().substring(0, 7);
+            Optional<TimetableMonth> monthOpt = monthCache.computeIfAbsent(
+                    ymKey, k -> months.findByUserIdAndMonthAndType(u.id, k, "normal")
+            );
+            if (monthOpt.isEmpty()) continue;
+            for (TimetableEntry e : monthOpt.get().entries) {
+                if (!d.equals(e.date)) continue;
+                if (!"personal".equals(normalizeScheduleType(e.scheduleType))) continue;
+                accumulateDiagnosticItem(
+                        totals, byCategory, byTimeOfDay,
+                        e.category, e.startTime, durationMinutes(e.startTime, e.endTime),
+                        normalizeScheduleStatus(e.status), normalizeExecutionTiming(e.executionTiming)
+                );
+            }
+        }
+
+        List<Map<String, Object>> categoryRows = byCategory.values().stream()
+                .sorted(Comparator.<DiagnosticBucket>comparingInt(b -> b.missedPlannedMinutes).reversed()
+                        .thenComparing(Comparator.<DiagnosticBucket>comparingInt(b -> b.delayedStartCount).reversed())
+                        .thenComparing(Comparator.<DiagnosticBucket>comparingInt(b -> b.plannedMinutes).reversed())
+                        .thenComparing(b -> b.label))
+                .map(b -> m(
+                        "key", b.key,
+                        "label", b.label,
+                        "color", b.color,
+                        "activityCount", b.activityCount,
+                        "plannedMinutes", b.plannedMinutes,
+                        "missedCount", b.missedCount,
+                        "missedPlannedMinutes", b.missedPlannedMinutes,
+                        "delayedStartCount", b.delayedStartCount
+                ))
+                .toList();
+
+        List<Map<String, Object>> timeOfDayRows = byTimeOfDay.values().stream()
+                .sorted(Comparator.comparingInt(b -> b.order))
+                .map(b -> m(
+                        "key", b.key,
+                        "label", b.label,
+                        "activityCount", b.activityCount,
+                        "plannedMinutes", b.plannedMinutes,
+                        "missedCount", b.missedCount,
+                        "missedPlannedMinutes", b.missedPlannedMinutes,
+                        "delayedStartCount", b.delayedStartCount
+                ))
+                .toList();
+
+        return m(
+                "totalPersonalActivities", totals[0],
+                "totalPlannedMinutes", totals[1],
+                "missedActivities", totals[2],
+                "missedPlannedMinutes", totals[3],
+                "delayedStartActivities", totals[4],
+                "byCategory", categoryRows,
+                "byTimeOfDay", timeOfDayRows
+        );
+    }
+
+    private static void accumulateDiagnosticItem(
+            int[] totals,
+            Map<String, DiagnosticBucket> byCategory,
+            Map<String, DiagnosticBucket> byTimeOfDay,
+            Category category,
+            String startTime,
+            int mins,
+            String normalizedStatus,
+            String normalizedTiming) {
+        boolean missed = "not_done".equals(normalizedStatus);
+        boolean delayedStart = "delayed".equals(normalizedTiming) || "delayed".equals(normalizedStatus);
+
+        totals[0]++;
+        totals[1] += mins;
+        if (missed) {
+            totals[2]++;
+            totals[3] += mins;
+        }
+        if (delayedStart) {
+            totals[4]++;
+        }
+
+        String catKey = category != null && category.id != null ? category.id.toString() : "uncategorized";
+        String catLabel = category != null && category.name != null && !category.name.isBlank()
+                ? category.name
+                : "Uncategorized";
+        String catColor = category != null && category.color != null ? category.color : "#64748b";
+        byCategory.computeIfAbsent(catKey, k -> new DiagnosticBucket(catKey, catLabel, catColor, 0))
+                .add(mins, missed, delayedStart);
+
+        AnalyticsCalculator.TimeOfDayWindow window = AnalyticsCalculator.timeOfDayWindow(startTime);
+        byTimeOfDay.computeIfAbsent(window.key(), k -> new DiagnosticBucket(window.key(), window.label(), null, window.order()))
+                .add(mins, missed, delayedStart);
     }
 }

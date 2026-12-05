@@ -29,6 +29,7 @@ import type {
   DailyAnalytics,
   WeeklyAnalytics,
   MonthlyAnalytics,
+  RangeAnalytics,
   ProductivityAnalytics,
   LearningItem,
   AvailableTimeSlots,
@@ -201,7 +202,7 @@ export function apiUrl(path: string): string {
 }
 
 function assembleAnalytics(
-  timeframe: 'today' | 'week' | 'month',
+  timeframe: 'today' | 'week' | 'month' | 'custom',
   src: {
     completedTasks: number;
     totalTasks: number;
@@ -214,6 +215,9 @@ function assembleAnalytics(
     taskPerformance?: ProductivityAnalytics['taskPerformance'];
     scheduleLinkedWork?: ProductivityAnalytics['scheduleLinkedWork'];
     scheduleStreak?: ProductivityAnalytics['scheduleStreak'];
+    periodComparison?: ProductivityAnalytics['periodComparison'];
+    plannedTimeDiagnostics?: ProductivityAnalytics['plannedTimeDiagnostics'];
+    range?: ProductivityAnalytics['range'];
     dailyComparison: ProductivityAnalytics['dailyComparison'];
     categories: { name: string; color: string; minutes: number }[];
     timeBySource?: ProductivityAnalytics['timeBySource'];
@@ -229,6 +233,8 @@ function assembleAnalytics(
     delayedActivities: 0,
     notDoneActivities: 0,
     pendingActivities: 0,
+    onTimeCompletedActivities: 0,
+    delayedStartActivities: 0,
     adherencePercentage: 0,
     completionPercentage: 0,
     plannedPersonalMinutes: 0,
@@ -342,6 +348,9 @@ function assembleAnalytics(
     consistency,
     scheduleLinkedWork,
     scheduleStreak,
+    periodComparison: src.periodComparison,
+    plannedTimeDiagnostics: src.plannedTimeDiagnostics,
+    range: src.range,
     dailyComparison: src.dailyComparison,
     categoryDistribution: src.categories.map(c => ({
       categoryName: c.name,
@@ -1010,7 +1019,46 @@ export const api = {
     return fetchApi<DashboardData>(`/dashboard${q}`);
   },
 
-  async getAnalytics(timeframe: 'today' | 'week' | 'month', referenceDate?: string): Promise<ProductivityAnalytics> {
+  async getAnalytics(
+    timeframe: 'today' | 'week' | 'month' | 'custom',
+    referenceDate?: string,
+    customRange?: { startDate: string; endDate: string }
+  ): Promise<ProductivityAnalytics> {
+    if (timeframe === 'custom') {
+      if (!customRange?.startDate || !customRange?.endDate) {
+        throw new Error('Start date and end date are required for custom range analytics.');
+      }
+      const rangeRes = await this.getRangeAnalytics(customRange.startDate, customRange.endDate);
+      return assembleAnalytics('custom', {
+        completedTasks: rangeRes.tasksCompleted,
+        totalTasks: rangeRes.totalTasks,
+        totalPlannedMinutes: rangeRes.plannedMinutes,
+        totalActualMinutes: rangeRes.actualMinutes,
+        mostProductiveDay: rangeRes.mostProductiveDay,
+        consistencyScore: rangeRes.consistencyScore,
+        consistency: rangeRes.consistency,
+        schedulePerformance: rangeRes.schedulePerformance,
+        taskPerformance: rangeRes.taskPerformance,
+        scheduleLinkedWork: rangeRes.scheduleLinkedWork,
+        scheduleStreak: rangeRes.scheduleStreak,
+        plannedTimeDiagnostics: rangeRes.plannedTimeDiagnostics,
+        range: {
+          startDate: rangeRes.startDate,
+          endDate: rangeRes.endDate,
+          dayCount: rangeRes.dayCount,
+        },
+        dailyComparison: rangeRes.dailyData.map(d => ({
+          dayName: d.date.slice(5),
+          date: d.date,
+          plannedMinutes: d.plannedMinutes,
+          actualMinutes: d.actualMinutes,
+          isProductive: d.isProductive,
+        })),
+        categories: rangeRes.categoryDistribution,
+        timeBySource: rangeRes.timeBySource,
+      });
+    }
+
     if (timeframe === 'week') {
       const weekly = await this.getWeeklyAnalytics(referenceDate);
       return assembleAnalytics(timeframe, {
@@ -1025,6 +1073,8 @@ export const api = {
         taskPerformance: weekly.taskPerformance,
         scheduleLinkedWork: weekly.scheduleLinkedWork,
         scheduleStreak: weekly.scheduleStreak,
+        periodComparison: weekly.periodComparison,
+        plannedTimeDiagnostics: weekly.plannedTimeDiagnostics,
         dailyComparison: weekly.dailyData.map(d => ({
           dayName: d.day,
           date: d.date,
@@ -1052,6 +1102,8 @@ export const api = {
         taskPerformance: monthly.taskPerformance,
         scheduleLinkedWork: monthly.scheduleLinkedWork,
         scheduleStreak: monthly.scheduleStreak,
+        periodComparison: monthly.periodComparison,
+        plannedTimeDiagnostics: monthly.plannedTimeDiagnostics,
         dailyComparison: monthly.trendDays.map(d => ({
           dayName: d.date.slice(8),
           date: d.date,
@@ -1084,6 +1136,7 @@ export const api = {
       taskPerformance: daily.taskPerformance,
       scheduleLinkedWork: daily.scheduleLinkedWork,
       scheduleStreak: daily.scheduleStreak,
+      plannedTimeDiagnostics: daily.plannedTimeDiagnostics,
       dailyComparison: [{
         dayName: weekday,
         date: daily.date,
@@ -1109,6 +1162,11 @@ export const api = {
   async getMonthlyAnalytics(month?: string): Promise<MonthlyAnalytics> {
     const q = month ? `?month=${encodeURIComponent(month)}` : '';
     return fetchApi<MonthlyAnalytics>(`/analytics/monthly${q}`);
+  },
+
+  async getRangeAnalytics(startDate: string, endDate: string): Promise<RangeAnalytics> {
+    const q = `?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+    return fetchApi<RangeAnalytics>(`/analytics/range${q}`);
   },
 
   // Data & Danger Zone

@@ -31,6 +31,7 @@ import { canUpdateActivityStatus, normalizeTimetableEntry } from '../../lib/dail
 import type { DashboardData, PersonalActivityStatus, Task, TimetableEntry } from '../../types.js';
 import { MonthRolloverModal } from '../modals/MonthRolloverModal.js';
 import { HolidayPromptModal } from '../modals/HolidayPromptModal.js';
+import { ScheduleLinkedActivityModal } from '../modals/ScheduleLinkedActivityModal.js';
 import { ScheduleExecutionControls, ScheduleTypeBadge } from '../timetable/ScheduleStatusControls.js';
 import {
   Badge,
@@ -231,10 +232,13 @@ export const DashboardView: React.FC = () => {
   // Modals for prompt transitions
   const [showRolloverModal, setShowRolloverModal] = useState(false);
   const [showHolidayModal, setShowHolidayModal] = useState(false);
+  const [linkedActivityEntry, setLinkedActivityEntry] = useState<TimetableEntry | null>(null);
+
+  const dashboardTargetDate = useMemo(() => appTodayStr(appTimezone), [appTimezone]);
 
   const loadDashboard = useCallback(async () => {
     try {
-      const res = await api.getDashboard();
+      const res = await api.getDashboard(dashboardTargetDate);
       setData({
         ...res,
         todaySchedule: (res.todaySchedule || []).map(normalizeTimetableEntry),
@@ -250,7 +254,7 @@ export const DashboardView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [dashboardTargetDate]);
 
   useEffect(() => {
     loadDashboard();
@@ -796,6 +800,18 @@ export const DashboardView: React.FC = () => {
                             {item.category && <CategoryChip name={item.category.name} color={item.category.color} />}
                           </div>
                         </div>
+                        {!item.isHolidayEntry && !data.isHolidayToday && item.scheduleType !== 'break' && (
+                          <Button
+                            size="sm"
+                            variant="subtle"
+                            disabled={timerBusy}
+                            leadingIcon={<Plus aria-hidden="true" className="h-3.5 w-3.5" />}
+                            onClick={() => setLinkedActivityEntry(item)}
+                            className="shrink-0 min-h-11 sm:min-h-0"
+                          >
+                            Work on…
+                          </Button>
+                        )}
                       </div>
                       {isPersonal && (
                         <div className="pl-2">
@@ -998,6 +1014,15 @@ export const DashboardView: React.FC = () => {
           </div>
         </Card>
       </div>
+      <ScheduleLinkedActivityModal
+        isOpen={Boolean(linkedActivityEntry)}
+        entry={linkedActivityEntry}
+        timerBusy={timerBusy}
+        onClose={() => setLinkedActivityEntry(null)}
+        onStartActivityTimer={async payload => {
+          await startTimer(payload);
+        }}
+      />
     </div>
   );
 };

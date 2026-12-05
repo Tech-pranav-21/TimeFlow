@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Palmtree, Sparkles, Plus, Trash2, Edit2, RotateCcw, Calendar as CalendarIcon, Clock, CheckSquare, GraduationCap, Milestone } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
-import { appTodayStr } from '../../lib/appDate.js';
+import { appCurrentHhMm, appTodayStr } from '../../lib/appDate.js';
 import { formatTimeOfDay } from '../../lib/userPreferences.js';
 import { computeTaskEndTime, getScheduledTasksForDate } from '../../lib/timetableTasks.js';
 import {
@@ -26,7 +26,7 @@ import type {
   ScheduleType,
 } from '../../types.js';
 import { Alert, Badge, Button, CategoryChip, Dialog, EmptyState, Field, IconButton, Input, Select, useConfirm } from '../ui/index.js';
-import { ScheduleStatusControls, ScheduleTypeBadge } from './ScheduleStatusControls.js';
+import { ScheduleExecutionControls, ScheduleTypeBadge } from './ScheduleStatusControls.js';
 import { CommitmentGroupModal } from './CommitmentGroupModal.js';
 
 interface Props {
@@ -101,6 +101,16 @@ export const DateScheduleModal: React.FC<Props> = ({
   const [description, setDescription] = useState('');
   const [scheduleType, setScheduleType] = useState<ScheduleType>('personal');
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
+  const [nowHhMm, setNowHhMm] = useState<string>(() => appCurrentHhMm(appTimezone));
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setNowHhMm(appCurrentHhMm(appTimezone));
+    const interval = window.setInterval(() => {
+      setNowHhMm(appCurrentHhMm(appTimezone));
+    }, 30000);
+    return () => window.clearInterval(interval);
+  }, [isOpen, appTimezone]);
   const [commitmentGroupModal, setCommitmentGroupModal] = useState<{
     isOpen: boolean;
     groupId?: string | null;
@@ -336,6 +346,39 @@ export const DateScheduleModal: React.FC<Props> = ({
       showToast(err.message || 'Failed to delete activity', 'error');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleStartEntry = async (entry: TimetableEntry) => {
+    if (!canUpdateActivityStatus(entry.scheduleType)) {
+      showToast('Only personal activities can be started', 'error');
+      return;
+    }
+    setStatusUpdatingId(entry.id);
+    try {
+      if (isHoliday || entry.isHolidayEntry) {
+        const updated = await api.startHolidayEntry(entry.id, date);
+        showToast(
+          updated.executionTiming === 'delayed'
+            ? `Started "${entry.title}" (Delayed)`
+            : `Started "${entry.title}" (On Time)`,
+          'success'
+        );
+      } else {
+        const updated = await api.startTimetableEntry(entry.id);
+        showToast(
+          updated.executionTiming === 'delayed'
+            ? `Started "${entry.title}" (Delayed)`
+            : `Started "${entry.title}" (On Time)`,
+          'success'
+        );
+      }
+      window.dispatchEvent(new CustomEvent('timeflow_timetable_updated'));
+      onUpdated();
+    } catch (err: any) {
+      showToast(err.message || 'Failed to start activity', 'error');
+    } finally {
+      setStatusUpdatingId(null);
     }
   };
 
@@ -752,12 +795,18 @@ export const DateScheduleModal: React.FC<Props> = ({
                     </div>
 
                     {isPersonal && (
-                      <ScheduleStatusControls
-                        compact
+                      <ScheduleExecutionControls
                         scheduleType={normalizedEntry.scheduleType}
                         status={normalizedEntry.status}
+                        startedAt={normalizedEntry.startedAt}
+                        executionTiming={normalizedEntry.executionTiming}
+                        entryDate={normalizedEntry.date || date}
+                        startTime={normalizedEntry.startTime}
+                        endTime={normalizedEntry.endTime}
+                        todayStr={appTodayStr(appTimezone)}
+                        nowHhMm={nowHhMm}
                         busy={statusUpdatingId === entry.id}
-                        onChangeStatus={nextStatus => handleUpdateStatus(normalizedEntry, nextStatus)}
+                        onStart={() => handleStartEntry(normalizedEntry)}
                       />
                     )}
                   </li>

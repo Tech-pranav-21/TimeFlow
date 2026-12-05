@@ -1,0 +1,21 @@
+ .gitignore                                         |   2 [32m+[m[31m-[m
+ .../timeflow/controller/InsightsController.java    | 629 [32m+++++++++++++++++++[m[31m--[m
+ .../com/timeflow/insights/AnalyticsCalculator.java |  61 [32m++[m
+ .../timetable/ScheduleExecutionService.java        |  72 [32m+[m[31m--[m
+ .../timetable/ScheduleReconciliationScheduler.java | 117 [32m++++[m
+ .../timeflow/controller/InsightsAnalyticsTest.java | 480 [32m++++++++++++++++[m
+ .../java/com/timeflow/http/AnalyticsHttpTest.java  |  26 [32m+[m
+ .../timeflow/insights/AnalyticsCalculatorTest.java |  49 [32m++[m
+ .../timetable/ScheduleExecutionServiceTest.java    |  27 [32m+[m
+ .../ScheduleReconciliationSchedulerTest.java       | 277 [32m+++++++++[m
+ frontend/src/api.ts                                |  62 [32m+[m[31m-[m
+ .../src/components/analytics/AnalyticsView.test.ts | 278 [32m++++++++[m[31m-[m
+ .../src/components/analytics/AnalyticsView.tsx     | 483 [32m++++++++++++++[m[31m--[m
+ .../src/components/dashboard/DashboardView.test.ts |  24 [32m+[m
+ .../src/components/dashboard/DashboardView.tsx     |  29 [32m+[m[31m-[m
+ .../modals/ScheduleLinkedActivityModal.tsx         |  17 [32m+[m[31m-[m
+ .../src/components/timetable/DateScheduleModal.tsx |  59 [32m+[m[31m-[m
+ frontend/src/lib/analyticsExport.test.ts           | 243 [32m++++++++[m
+ frontend/src/lib/analyticsExport.ts                | 222 [32m++++++++[m
+ frontend/src/types.ts                              | 101 [32m+++[m[31m-[m
+ 20 files changed, 3121 insertions(+), 137 deletions(-)

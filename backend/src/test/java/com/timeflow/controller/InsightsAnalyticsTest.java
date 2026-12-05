@@ -9,6 +9,7 @@ import com.timeflow.entity.*;
 import com.timeflow.repository.*;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -521,6 +522,485 @@ class InsightsAnalyticsTest {
         assertEquals(2, streak.get("longestStreak"));
         assertEquals(2, streak.get("totalSuccessfulDays"));
         assertEquals(100, streak.get("todayCompletionPercentage"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void weeklyAndMonthlyUseBulkHolidayQueriesWithoutPerDayNPlusOne() {
+        AppUser u = user(userB);
+        LocalDate d1 = LocalDate.of(2026, 9, 14);
+        LocalDate d2 = LocalDate.of(2026, 9, 15);
+
+        HolidaySchedule hs = new HolidaySchedule(u);
+        hs.title = "Holiday Plan";
+        HolidayScheduleEntry he1 = new HolidayScheduleEntry(hs, "Deep Work", "09:00", "10:00", null, null);
+        he1.id = UUID.randomUUID();
+        he1.scheduleType = "personal";
+        hs.entries.add(he1);
+        when(holidays.findByUserId(userB)).thenReturn(Optional.of(hs));
+
+        HolidayOverride ov1 = new HolidayOverride(u, d1, true);
+        ov1.promptAnswered = true;
+        HolidayOverride ov2 = new HolidayOverride(u, d2, true);
+        ov2.promptAnswered = true;
+
+        HolidayEntryStatus st1 = new HolidayEntryStatus(u, he1, d1, "done");
+        st1.executionTiming = "on_time";
+        HolidayEntryStatus st2 = new HolidayEntryStatus(u, he1, d2, "done");
+        st2.executionTiming = "delayed";
+
+        when(overrides.findByUserIdAndDateBetween(eq(userB), any(), any())).thenReturn(List.of(ov1, ov2));
+        when(holidayEntryStatuses.findByUserIdAndDateBetween(eq(userB), any(), any())).thenReturn(List.of(st1, st2));
+
+        Map<String, Object> weekly = insights.weekly(u, "2026-09-15");
+        Map<String, Object> weeklySched = (Map<String, Object>) weekly.get("schedulePerformance");
+        assertEquals(2, weeklySched.get("totalPersonalActivities"));
+        assertEquals(2, weeklySched.get("completedActivities"));
+        assertEquals(1, weeklySched.get("onTimeCompletedActivities"));
+        assertEquals(1, weeklySched.get("delayedStartActivities"));
+
+        Map<String, Object> monthly = insights.monthly(u, "2026-09");
+        Map<String, Object> monthlySched = (Map<String, Object>) monthly.get("schedulePerformance");
+        assertEquals(2, monthlySched.get("totalPersonalActivities"));
+        assertEquals(2, monthlySched.get("completedActivities"));
+        assertEquals(1, monthlySched.get("onTimeCompletedActivities"));
+        assertEquals(1, monthlySched.get("delayedStartActivities"));
+
+        verify(overrides, never()).findByUserIdAndDate(eq(userB), eq(LocalDate.of(2026, 9, 1)));
+        verify(holidayEntryStatuses, never()).findByUserIdAndDate(eq(userB), eq(LocalDate.of(2026, 9, 1)));
+        verify(overrides, times(1)).findByUserIdAndDateBetween(eq(userB), eq(LocalDate.of(2026, 9, 9)), eq(LocalDate.of(2026, 9, 15)));
+        verify(overrides, times(1)).findByUserIdAndDateBetween(eq(userB), eq(LocalDate.of(2026, 9, 1)), eq(LocalDate.of(2026, 9, 30)));
+        verify(holidayEntryStatuses, times(1)).findByUserIdAndDateBetween(eq(userB), eq(LocalDate.of(2026, 9, 9)), eq(LocalDate.of(2026, 9, 15)));
+        verify(holidayEntryStatuses, times(1)).findByUserIdAndDateBetween(eq(userB), eq(LocalDate.of(2026, 9, 1)), eq(LocalDate.of(2026, 9, 30)));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void schedulePerformanceExposesOnTimeCompletedAndDelayedStartMetrics() {
+        AppUser u = user(userB);
+        LocalDate d = LocalDate.of(2026, 9, 15);
+        TimetableMonth tm = new TimetableMonth(u, "2026-09");
+
+        TimetableEntry onTimeDone = new TimetableEntry(tm, d, "OnTime", "09:00", "10:00", null, null, false);
+        onTimeDone.scheduleType = "personal";
+        onTimeDone.status = "done";
+        onTimeDone.executionTiming = "on_time";
+
+        TimetableEntry delayedAutoDone = new TimetableEntry(tm, d, "DelayedDone", "10:00", "11:00", null, null, false);
+        delayedAutoDone.scheduleType = "personal";
+        delayedAutoDone.status = "done";
+        delayedAutoDone.executionTiming = "delayed";
+
+        TimetableEntry activeDelayed = new TimetableEntry(tm, d, "ActiveDelayed", "11:00", "12:00", null, null, false);
+        activeDelayed.scheduleType = "personal";
+        activeDelayed.status = "delayed";
+        activeDelayed.executionTiming = "delayed";
+
+        TimetableEntry pending = new TimetableEntry(tm, d, "Pending", "13:00", "14:00", null, null, false);
+        pending.scheduleType = "personal";
+        pending.status = "pending";
+
+        TimetableEntry notDone = new TimetableEntry(tm, d, "Missed", "14:00", "15:00", null, null, false);
+        notDone.scheduleType = "personal";
+        notDone.status = "not_done";
+
+        tm.entries.addAll(List.of(onTimeDone, delayedAutoDone, activeDelayed, pending, notDone));
+        when(months.findByUserIdAndMonthAndType(userB, "2026-09", "normal")).thenReturn(Optional.of(tm));
+
+        Map<String, Object> daily = insights.daily(u, "2026-09-15");
+        Map<String, Object> sp = (Map<String, Object>) daily.get("schedulePerformance");
+        assertEquals(5, sp.get("totalPersonalActivities"));
+        assertEquals(2, sp.get("completedActivities"));
+        assertEquals(1, sp.get("delayedActivities"));
+        assertEquals(1, sp.get("pendingActivities"));
+        assertEquals(1, sp.get("notDoneActivities"));
+        assertEquals(1, sp.get("onTimeCompletedActivities"));
+        assertEquals(2, sp.get("delayedStartActivities"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void dashboardTaskCountsIncludeOverdueTasksCompletedTodayConsistentWithDaily() {
+        AppUser u = user(userB);
+        LocalDate today = LocalDate.of(2026, 9, 15);
+
+        Task dueTodayPending = new Task();
+        dueTodayPending.id = UUID.randomUUID();
+        dueTodayPending.title = "Today task";
+        dueTodayPending.date = today;
+        dueTodayPending.status = "pending";
+
+        Task overdueCompletedToday = new Task();
+        overdueCompletedToday.id = UUID.randomUUID();
+        overdueCompletedToday.title = "Overdue done today";
+        overdueCompletedToday.date = today.minusDays(2);
+        overdueCompletedToday.status = "completed";
+        overdueCompletedToday.completedAt = Instant.parse("2026-09-15T06:00:00Z");
+
+        Task overdueStillOpen = new Task();
+        overdueStillOpen.id = UUID.randomUUID();
+        overdueStillOpen.title = "Still overdue";
+        overdueStillOpen.date = today.minusDays(1);
+        overdueStillOpen.status = "pending";
+
+        when(tasks.findByUserIdOrderByDateAscTimeAsc(userB))
+                .thenReturn(List.of(dueTodayPending, overdueCompletedToday, overdueStillOpen));
+        when(tasks.findByUserIdAndDateBetween(eq(userB), eq(today), eq(today)))
+                .thenReturn(List.of(dueTodayPending));
+
+        Map<String, Object> dash = insights.dashboard(u, "2026-09-15");
+        Map<String, Object> daily = insights.daily(u, "2026-09-15");
+        Map<String, Object> dailyTasks = (Map<String, Object>) daily.get("taskPerformance");
+
+        assertEquals(dailyTasks.get("completedTasks"), dash.get("completedTasksCount"));
+        assertEquals(dailyTasks.get("totalTasks"), dash.get("totalTasksCount"));
+        assertEquals(dailyTasks.get("completionPercentage"), dash.get("completionPercentage"));
+        assertEquals(1, dash.get("completedTasksCount"));
+        assertEquals(2, dash.get("totalTasksCount"));
+        assertEquals(50, dash.get("completionPercentage"));
+        assertEquals(1, dash.get("tasksDueTodayCount"));
+        assertEquals(1, dash.get("overdueTasksCount"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void weeklyPeriodComparisonComputesWeekOverWeekChangesAndTimezoneTasks() {
+        AppUser u = user(userB);
+        // Current week: 2026-09-09..2026-09-15; Previous week: 2026-09-02..2026-09-08
+        TimetableMonth tm = new TimetableMonth(u, "2026-09");
+        TimetableEntry prevAct = new TimetableEntry(tm, LocalDate.of(2026, 9, 5), "Prev Study", "09:00", "10:00", null, null, false);
+        prevAct.scheduleType = "personal";
+        prevAct.status = "delayed"; // 50% adherence
+        TimetableEntry currAct = new TimetableEntry(tm, LocalDate.of(2026, 9, 12), "Curr Study", "09:00", "10:00", null, null, false);
+        currAct.scheduleType = "personal";
+        currAct.status = "done"; // 100% adherence
+        tm.entries.addAll(List.of(prevAct, currAct));
+        when(months.findByUserIdAndMonthAndType(userB, "2026-09", "normal")).thenReturn(Optional.of(tm));
+
+        TimeRecord prevRec = rec(120); // 2.0h
+        prevRec.date = LocalDate.of(2026, 9, 5);
+        TimeRecord currRec = rec(60);  // 1.0h
+        currRec.date = LocalDate.of(2026, 9, 12);
+        when(records.findByUserIdAndDateBetween(eq(userB), eq(LocalDate.of(2026, 9, 2)), eq(LocalDate.of(2026, 9, 8))))
+                .thenReturn(List.of(prevRec));
+        when(records.findByUserIdAndDateBetween(eq(userB), eq(LocalDate.of(2026, 9, 9)), eq(LocalDate.of(2026, 9, 15))))
+                .thenReturn(List.of(currRec));
+
+        // 2026-09-08T19:00:00Z = 2026-09-09T00:30:00+05:30 -> belongs to current week in Asia/Kolkata
+        Task currTask = new Task();
+        currTask.id = UUID.randomUUID();
+        currTask.date = LocalDate.of(2026, 9, 8);
+        currTask.status = "completed";
+        currTask.completedAt = Instant.parse("2026-09-08T19:00:00Z");
+
+        Task prevTask = new Task();
+        prevTask.id = UUID.randomUUID();
+        prevTask.date = LocalDate.of(2026, 9, 5);
+        prevTask.status = "completed";
+        prevTask.completedAt = Instant.parse("2026-09-05T10:00:00Z");
+
+        when(tasks.findByUserIdOrderByDateAscTimeAsc(userB)).thenReturn(List.of(prevTask, currTask));
+
+        Map<String, Object> weekly = insights.weekly(u, "2026-09-15");
+        Map<String, Object> pc = (Map<String, Object>) weekly.get("periodComparison");
+        assertEquals("week", pc.get("periodType"));
+        assertEquals(m("startDate", "2026-09-09", "endDate", "2026-09-15"), pc.get("currentPeriod"));
+        assertEquals(m("startDate", "2026-09-02", "endDate", "2026-09-08"), pc.get("previousPeriod"));
+
+        Map<String, Object> adh = (Map<String, Object>) pc.get("scheduleAdherence");
+        assertEquals(100.0, adh.get("current"));
+        assertEquals(50.0, adh.get("previous"));
+        assertEquals(50.0, adh.get("absoluteChange"));
+        assertEquals(100.0, adh.get("percentageChange"));
+        assertEquals("up", adh.get("direction"));
+
+        Map<String, Object> hrs = (Map<String, Object>) pc.get("actualTrackedHours");
+        assertEquals(1.0, hrs.get("current"));
+        assertEquals(2.0, hrs.get("previous"));
+        assertEquals(-1.0, hrs.get("absoluteChange"));
+        assertEquals(-50.0, hrs.get("percentageChange"));
+        assertEquals("down", hrs.get("direction"));
+
+        Map<String, Object> tcomp = (Map<String, Object>) pc.get("taskCompletion");
+        assertEquals(100.0, tcomp.get("current"));
+        assertEquals(100.0, tcomp.get("previous"));
+        assertEquals(0.0, tcomp.get("absoluteChange"));
+        assertEquals("neutral", tcomp.get("direction"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void monthlyPeriodComparisonHandlesMonthBoundariesAndZeroOrUnavailablePeriods() {
+        AppUser u = user(userB);
+        // Current month: 2026-09 (30 days); Previous month: 2026-08 (31 days)
+        TimetableMonth aug = new TimetableMonth(u, "2026-08"); // no personal activities
+        TimetableMonth sep = new TimetableMonth(u, "2026-09");
+        TimetableEntry sepAct = new TimetableEntry(sep, LocalDate.of(2026, 9, 10), "Sep Study", "09:00", "10:00", null, null, false);
+        sepAct.scheduleType = "personal";
+        sepAct.status = "done";
+        sep.entries.add(sepAct);
+        when(months.findByUserIdAndMonthAndType(userB, "2026-08", "normal")).thenReturn(Optional.of(aug));
+        when(months.findByUserIdAndMonthAndType(userB, "2026-09", "normal")).thenReturn(Optional.of(sep));
+
+        TimeRecord sepRec = rec(90); // 1.5h, while August has 0 tracked hours
+        sepRec.date = LocalDate.of(2026, 9, 10);
+        when(records.findByUserIdAndDateBetween(eq(userB), eq(LocalDate.of(2026, 8, 1)), eq(LocalDate.of(2026, 8, 31))))
+                .thenReturn(List.of());
+        when(records.findByUserIdAndDateBetween(eq(userB), eq(LocalDate.of(2026, 9, 1)), eq(LocalDate.of(2026, 9, 30))))
+                .thenReturn(List.of(sepRec));
+
+        Map<String, Object> monthly = insights.monthly(u, "2026-09");
+        Map<String, Object> pc = (Map<String, Object>) monthly.get("periodComparison");
+        assertEquals("month", pc.get("periodType"));
+        assertEquals(m("startDate", "2026-09-01", "endDate", "2026-09-30"), pc.get("currentPeriod"));
+        assertEquals(m("startDate", "2026-08-01", "endDate", "2026-08-31"), pc.get("previousPeriod"));
+
+        // Previous period has no personal activities -> scheduleAdherence comparison unavailable
+        Map<String, Object> adh = (Map<String, Object>) pc.get("scheduleAdherence");
+        assertEquals(false, adh.get("available"));
+        assertEquals("unavailable", adh.get("direction"));
+        assertNull(adh.get("percentageChange"));
+
+        // Previous tracked hours is 0 -> absoluteChange is +1.5h, percentageChange is null (no div by zero)
+        Map<String, Object> hrs = (Map<String, Object>) pc.get("actualTrackedHours");
+        assertEquals(true, hrs.get("available"));
+        assertEquals(1.5, hrs.get("absoluteChange"));
+        assertNull(hrs.get("percentageChange"));
+        assertEquals("up", hrs.get("direction"));
+
+        // Both months have 0 tasks -> unavailable
+        Map<String, Object> tcomp = (Map<String, Object>) pc.get("taskCompletion");
+        assertEquals(false, tcomp.get("available"));
+        assertEquals("unavailable", tcomp.get("direction"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void plannedTimeDiagnosticsSeparatesMissedAndDelayedAcrossCategoriesTimeOfDayAndHolidays() {
+        AppUser u = user(userB);
+        LocalDate normalDay = LocalDate.of(2026, 9, 14);
+        LocalDate holidayDay = LocalDate.of(2026, 9, 15);
+
+        Category study = new Category(u, "Study", "#4a54d8", "book");
+        study.id = UUID.randomUUID();
+
+        TimetableMonth tm = new TimetableMonth(u, "2026-09");
+        // 1. Not Done (morning, Study) -> missed = 1, missedPlannedMinutes = 60, delayedStart = 0
+        TimetableEntry missedMorning = new TimetableEntry(tm, normalDay, "Missed Study", "08:00", "09:00", study, null, false);
+        missedMorning.scheduleType = "personal";
+        missedMorning.status = "not_done";
+
+        // 2. Delayed start eventually done (afternoon, Study) -> missed = 0, delayedStart = 1
+        TimetableEntry delayedDone = new TimetableEntry(tm, normalDay, "Late Done", "13:00", "14:30", study, null, false);
+        delayedDone.scheduleType = "personal";
+        delayedDone.status = "done";
+        delayedDone.executionTiming = "delayed";
+
+        // 3. Delayed start still delayed (evening, Uncategorized) -> missed = 0, delayedStart = 1
+        TimetableEntry delayedOpen = new TimetableEntry(tm, normalDay, "Still Delayed", "18:00", "19:00", null, null, false);
+        delayedOpen.scheduleType = "personal";
+        delayedOpen.status = "delayed";
+        delayedOpen.executionTiming = "delayed";
+
+        // 4. On-time done (night, Study) -> neither missed nor delayed
+        TimetableEntry onTimeDone = new TimetableEntry(tm, normalDay, "On Time", "21:30", "22:00", study, null, false);
+        onTimeDone.scheduleType = "personal";
+        onTimeDone.status = "done";
+        onTimeDone.executionTiming = "on_time";
+
+        // 5. Fixed & Break must be excluded
+        TimetableEntry fixed = new TimetableEntry(tm, normalDay, "College", "10:00", "12:00", study, null, false);
+        fixed.scheduleType = "fixed";
+        fixed.status = "not_done";
+        TimetableEntry brk = new TimetableEntry(tm, normalDay, "Break", "12:00", "13:00", null, null, false);
+        brk.scheduleType = "break";
+        brk.status = "not_done";
+
+        tm.entries.addAll(List.of(missedMorning, delayedDone, delayedOpen, onTimeDone, fixed, brk));
+        when(months.findByUserIdAndMonthAndType(userB, "2026-09", "normal")).thenReturn(Optional.of(tm));
+
+        // Holiday override on Sept 15 with 1 Not Done entry (30m)
+        HolidaySchedule hs = new HolidaySchedule(u);
+        HolidayScheduleEntry heMissed = new HolidayScheduleEntry(hs, "Holiday Reading", "09:00", "09:30", study, null);
+        heMissed.id = UUID.randomUUID();
+        heMissed.scheduleType = "personal";
+        HolidayScheduleEntry heFixed = new HolidayScheduleEntry(hs, "Holiday Fixed", "10:00", "11:00", study, null);
+        heFixed.id = UUID.randomUUID();
+        heFixed.scheduleType = "fixed";
+        hs.entries.addAll(List.of(heMissed, heFixed));
+        when(holidays.findByUserId(userB)).thenReturn(Optional.of(hs));
+
+        HolidayOverride ov = new HolidayOverride(u, holidayDay, true);
+        ov.promptAnswered = true;
+        when(overrides.findByUserIdAndDateBetween(eq(userB), any(), any())).thenReturn(List.of(ov));
+        HolidayEntryStatus hesMissed = new HolidayEntryStatus(u, heMissed, holidayDay, "not_done");
+        when(holidayEntryStatuses.findByUserIdAndDateBetween(eq(userB), any(), any())).thenReturn(List.of(hesMissed));
+
+        Map<String, Object> weekly = insights.weekly(u, "2026-09-15");
+        Map<String, Object> diag = (Map<String, Object>) weekly.get("plannedTimeDiagnostics");
+
+        assertEquals(5, diag.get("totalPersonalActivities"));
+        assertEquals(270, diag.get("totalPlannedMinutes")); // 60 + 90 + 60 + 30 + 30
+        assertEquals(2, diag.get("missedActivities"));
+        assertEquals(90, diag.get("missedPlannedMinutes")); // 60 + 30 (delayed starts NOT lost)
+        assertEquals(2, diag.get("delayedStartActivities"));
+
+        List<Map<String, Object>> byCat = (List<Map<String, Object>>) diag.get("byCategory");
+        assertEquals(2, byCat.size());
+        assertEquals("Study", byCat.get(0).get("label"));
+        assertEquals(4, byCat.get(0).get("activityCount"));
+        assertEquals(2, byCat.get(0).get("missedCount"));
+        assertEquals(90, byCat.get(0).get("missedPlannedMinutes"));
+        assertEquals(1, byCat.get(0).get("delayedStartCount"));
+        assertEquals("Uncategorized", byCat.get(1).get("label"));
+        assertEquals(1, byCat.get(1).get("delayedStartCount"));
+
+        List<Map<String, Object>> byTod = (List<Map<String, Object>>) diag.get("byTimeOfDay");
+        assertEquals(List.of("morning", "afternoon", "evening", "night"), byTod.stream().map(x -> x.get("key")).toList());
+        assertEquals(2, byTod.get(0).get("missedCount")); // morning: normalDay + holidayDay
+        assertEquals(1, byTod.get(1).get("delayedStartCount")); // afternoon
+        assertEquals(1, byTod.get(2).get("delayedStartCount")); // evening
+        assertEquals(0, byTod.get(3).get("missedCount")); // night
+        assertEquals(0, byTod.get(3).get("delayedStartCount"));
+
+        // Regression check: schedulePerformance remains consistent
+        Map<String, Object> sp = (Map<String, Object>) weekly.get("schedulePerformance");
+        assertEquals(5, sp.get("totalPersonalActivities"));
+        assertEquals(2, sp.get("completedActivities"));
+        assertEquals(2, sp.get("notDoneActivities"));
+        assertEquals(1, sp.get("delayedActivities"));
+    }
+
+    private static Map<String, Object> m(Object... kv) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        for (int i = 0; i < kv.length; i += 2) {
+            map.put((String) kv[i], kv[i + 1]);
+        }
+        return map;
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void rangeAnalyticsValidatesDatesAndComputesAcrossMonthAndYearBoundaries() {
+        AppUser u = user(userB);
+        // Cross-year range: 2025-12-30 to 2026-01-02 (4 days)
+        LocalDate start = LocalDate.of(2025, 12, 30);
+        LocalDate end = LocalDate.of(2026, 1, 2);
+
+        TimetableMonth dec = new TimetableMonth(u, "2025-12");
+        TimetableEntry e1 = new TimetableEntry(dec, LocalDate.of(2025, 12, 31), "Year End Review", "10:00", "11:00", null, null, false);
+        e1.scheduleType = "personal";
+        e1.status = "done";
+        TimetableEntry outBefore = new TimetableEntry(dec, LocalDate.of(2025, 12, 29), "Outside Before", "10:00", "11:00", null, null, false);
+        outBefore.scheduleType = "personal";
+        outBefore.status = "done";
+        dec.entries.addAll(List.of(e1, outBefore));
+
+        TimetableMonth jan = new TimetableMonth(u, "2026-01");
+        TimetableEntry e2 = new TimetableEntry(jan, LocalDate.of(2026, 1, 1), "New Year Plan", "09:00", "10:30", null, null, false);
+        e2.scheduleType = "personal";
+        e2.status = "not_done";
+        jan.entries.add(e2);
+
+        when(months.findByUserIdAndMonthAndType(userB, "2025-12", "normal")).thenReturn(Optional.of(dec));
+        when(months.findByUserIdAndMonthAndType(userB, "2026-01", "normal")).thenReturn(Optional.of(jan));
+
+        TimeRecord recIn = rec(45);
+        recIn.date = LocalDate.of(2026, 1, 1);
+        when(records.findByUserIdAndDateBetween(eq(userB), eq(start), eq(end))).thenReturn(List.of(recIn));
+
+        Map<String, Object> rangeRes = insights.range(u, "2025-12-30", "2026-01-02");
+        assertEquals("2025-12-30", rangeRes.get("startDate"));
+        assertEquals("2026-01-02", rangeRes.get("endDate"));
+        assertEquals(4L, rangeRes.get("dayCount"));
+        assertEquals("Asia/Kolkata", rangeRes.get("timezone"));
+        assertEquals(150, rangeRes.get("plannedMinutes")); // 60 + 90 (outBefore excluded)
+        assertEquals(45, rangeRes.get("actualMinutes"));
+
+        Map<String, Object> sp = (Map<String, Object>) rangeRes.get("schedulePerformance");
+        assertEquals(2, sp.get("totalPersonalActivities"));
+        assertEquals(1, sp.get("completedActivities"));
+        assertEquals(1, sp.get("notDoneActivities"));
+
+        // Single-day empty range
+        Map<String, Object> emptySingle = insights.range(u, "2025-11-05", "2025-11-05");
+        assertEquals(1L, emptySingle.get("dayCount"));
+        assertEquals(0, emptySingle.get("plannedMinutes"));
+        assertEquals(0, emptySingle.get("actualMinutes"));
+
+        // Validation: start > end, future endDate, malformed date
+        assertThrows(IllegalArgumentException.class, () -> insights.range(u, "2026-01-05", "2026-01-01"));
+        String futureDate = LocalDate.now(ZoneId.of("Asia/Kolkata")).plusDays(2).toString();
+        assertThrows(IllegalArgumentException.class, () -> insights.range(u, "2026-01-01", futureDate));
+        assertThrows(IllegalArgumentException.class, () -> insights.range(u, "not-a-date", "2026-01-01"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void scheduleStreakIncludesThirtyDayHistoryWithInProgressAndThresholdStates() {
+        AppUser u = user(userB);
+        LocalDate today = LocalDate.of(2026, 9, 15);
+        TimetableMonth tm = new TimetableMonth(u, "2026-09");
+
+        // Exact 80% day (4/5 done) on Sept 12
+        LocalDate d80 = LocalDate.of(2026, 9, 12);
+        for (int i = 0; i < 5; i++) {
+            TimetableEntry e = new TimetableEntry(tm, d80, "Act " + i, "08:0" + i, "09:0" + i, null, null, false);
+            e.scheduleType = "personal";
+            e.status = i < 4 ? "done" : "not_done";
+            tm.entries.add(e);
+        }
+
+        // Unsuccessful day (1/2 = 50%) on Sept 13
+        LocalDate dFail = LocalDate.of(2026, 9, 13);
+        TimetableEntry f1 = new TimetableEntry(tm, dFail, "Fail 1", "09:00", "10:00", null, null, false);
+        f1.scheduleType = "personal";
+        f1.status = "done";
+        TimetableEntry f2 = new TimetableEntry(tm, dFail, "Fail 2", "10:00", "11:00", null, null, false);
+        f2.scheduleType = "personal";
+        f2.status = "not_done";
+        tm.entries.addAll(List.of(f1, f2));
+
+        // Sept 14: 0 eligible personal activities (only a Break) -> must NOT break streak
+        TimetableEntry brk = new TimetableEntry(tm, LocalDate.of(2026, 9, 14), "Break", "12:00", "13:00", null, null, false);
+        brk.scheduleType = "break";
+        tm.entries.add(brk);
+
+        // Sept 15 (today): in progress (1/2 done, 1 pending) -> isTodayInProgress = true, does not break streak
+        TimetableEntry t1 = new TimetableEntry(tm, today, "T1", "09:00", "10:00", null, null, false);
+        t1.scheduleType = "personal";
+        t1.status = "done";
+        TimetableEntry t2 = new TimetableEntry(tm, today, "T2", "10:00", "11:00", null, null, false);
+        t2.scheduleType = "personal";
+        t2.status = "pending";
+        tm.entries.addAll(List.of(t1, t2));
+
+        when(months.findByUserId(userB)).thenReturn(List.of(tm));
+
+        Map<String, Object> streak = insights.scheduleStreak(u, "2026-09-15");
+        assertEquals(0, streak.get("currentStreak"));
+        assertEquals(1, streak.get("longestStreak"));
+        assertEquals(1, streak.get("totalSuccessfulDays"));
+
+        List<Map<String, Object>> thirty = (List<Map<String, Object>>) streak.get("thirtyDayHistory");
+        assertEquals(30, thirty.size());
+        assertEquals("2026-08-17", thirty.get(0).get("date"));
+        assertEquals("2026-09-15", thirty.get(29).get("date"));
+
+        Map<String, Object> day80 = thirty.stream().filter(x -> "2026-09-12".equals(x.get("date"))).findFirst().orElseThrow();
+        assertEquals(80, day80.get("completionPercentage"));
+        assertEquals(true, day80.get("isSuccessful"));
+
+        Map<String, Object> dayFail = thirty.stream().filter(x -> "2026-09-13".equals(x.get("date"))).findFirst().orElseThrow();
+        assertEquals(50, dayFail.get("completionPercentage"));
+        assertEquals(false, dayFail.get("isSuccessful"));
+
+        Map<String, Object> dayZero = thirty.stream().filter(x -> "2026-09-14".equals(x.get("date"))).findFirst().orElseThrow();
+        assertEquals(false, dayZero.get("hasEligibleActivities"));
+
+        Map<String, Object> dayToday = thirty.get(29);
+        assertEquals(true, dayToday.get("isTodayInProgress"));
+        assertEquals(false, dayToday.get("isFuture"));
     }
 
     static TimeRecord rec(int minutes) {

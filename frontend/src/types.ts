@@ -478,6 +478,8 @@ export interface DashboardData {
   todayTasks: Task[];
   completedTasksCount: number;
   totalTasksCount: number;
+  tasksDueTodayCount?: number;
+  overdueTasksCount?: number;
   completionPercentage: number; // dynamic: completed / total * 100
   plannedTimeMinutes: number;
   actualTimeMinutes: number;
@@ -536,6 +538,8 @@ export interface SchedulePerformanceStats {
   delayedActivities: number;
   notDoneActivities: number;
   pendingActivities: number;
+  onTimeCompletedActivities?: number;
+  delayedStartActivities?: number;
   adherencePercentage: number;
   completionPercentage: number;
   plannedPersonalMinutes: number;
@@ -599,6 +603,8 @@ export interface ScheduleStreakDay {
   completionPercentage: number;
   hasEligibleActivities: boolean;
   isSuccessful: boolean;
+  isTodayInProgress?: boolean;
+  isFuture?: boolean;
 }
 
 export interface ScheduleStreakStats {
@@ -610,6 +616,49 @@ export interface ScheduleStreakStats {
   todayCompletedPersonal: number;
   thresholdPercentage: number;
   weeklyHistory: ScheduleStreakDay[];
+  thirtyDayHistory?: ScheduleStreakDay[];
+}
+
+export interface PeriodComparisonMetric {
+  current: number;
+  previous: number;
+  absoluteChange: number | null;
+  percentageChange: number | null;
+  direction: 'up' | 'down' | 'neutral' | 'unavailable';
+  available: boolean;
+  hasCurrentData: boolean;
+  hasPreviousData: boolean;
+  unit: string;
+}
+
+export interface PeriodComparisonStats {
+  periodType: 'week' | 'month';
+  currentPeriod: { startDate: string; endDate: string };
+  previousPeriod: { startDate: string; endDate: string };
+  scheduleAdherence: PeriodComparisonMetric;
+  actualTrackedHours: PeriodComparisonMetric;
+  taskCompletion: PeriodComparisonMetric;
+}
+
+export interface PlannedTimeDiagnosticBucket {
+  key: string;
+  label: string;
+  color?: string;
+  activityCount: number;
+  plannedMinutes: number;
+  missedCount: number;
+  missedPlannedMinutes: number;
+  delayedStartCount: number;
+}
+
+export interface PlannedTimeDiagnosticsStats {
+  totalPersonalActivities: number;
+  totalPlannedMinutes: number;
+  missedActivities: number;
+  missedPlannedMinutes: number;
+  delayedStartActivities: number;
+  byCategory: PlannedTimeDiagnosticBucket[];
+  byTimeOfDay: PlannedTimeDiagnosticBucket[];
 }
 
 export interface DailyAnalytics {
@@ -627,6 +676,7 @@ export interface DailyAnalytics {
   taskPerformance?: TaskPerformanceStats;
   scheduleLinkedWork?: ScheduleLinkedWorkStats;
   scheduleStreak?: ScheduleStreakStats;
+  plannedTimeDiagnostics?: PlannedTimeDiagnosticsStats;
   categoryDistribution: {
     name: string;
     color: string;
@@ -652,6 +702,8 @@ export interface WeeklyAnalytics {
   taskPerformance?: TaskPerformanceStats;
   scheduleLinkedWork?: ScheduleLinkedWorkStats;
   scheduleStreak?: ScheduleStreakStats;
+  periodComparison?: PeriodComparisonStats;
+  plannedTimeDiagnostics?: PlannedTimeDiagnosticsStats;
   mostProductiveDay?: string;
   categoryDistribution: {
     name: string;
@@ -709,6 +761,8 @@ export interface MonthlyAnalytics {
   taskPerformance?: TaskPerformanceStats;
   scheduleLinkedWork?: ScheduleLinkedWorkStats;
   scheduleStreak?: ScheduleStreakStats;
+  periodComparison?: PeriodComparisonStats;
+  plannedTimeDiagnostics?: PlannedTimeDiagnosticsStats;
   scheduleFollowingPerformance: number;
 }
 
@@ -730,8 +784,51 @@ export interface LearningItem {
   createdAt: string;
 }
 
+export interface RangeAnalytics {
+  startDate: string;
+  endDate: string;
+  dayCount: number;
+  timezone: string;
+  plannedMinutes: number;
+  actualMinutes: number;
+  plannedHours: number;
+  actualHours: number;
+  tasksCompleted: number;
+  totalTasks: number;
+  completionPercentage: number;
+  consistencyScore: number;
+  consistency?: ConsistencyStats;
+  schedulePerformance?: SchedulePerformanceStats;
+  taskPerformance?: TaskPerformanceStats;
+  scheduleLinkedWork?: ScheduleLinkedWorkStats;
+  scheduleStreak?: ScheduleStreakStats;
+  plannedTimeDiagnostics?: PlannedTimeDiagnosticsStats;
+  mostProductiveDay?: string;
+  categoryDistribution: {
+    name: string;
+    color: string;
+    minutes: number;
+  }[];
+  timeBySource?: TimeBySource;
+  dailyData: {
+    day: string;
+    date: string;
+    plannedMinutes: number;
+    actualMinutes: number;
+    plannedHours: number;
+    actualHours: number;
+    tasksDone: number;
+    isProductive: boolean;
+  }[];
+}
+
 export interface ProductivityAnalytics {
-  timeframe: 'today' | 'week' | 'month';
+  timeframe: 'today' | 'week' | 'month' | 'custom';
+  range?: {
+    startDate: string;
+    endDate: string;
+    dayCount?: number;
+  };
   summary: {
     taskCompletionRate: number;
     completedTasks: number;
@@ -747,6 +844,8 @@ export interface ProductivityAnalytics {
   consistency: ConsistencyStats;
   scheduleLinkedWork: ScheduleLinkedWorkStats;
   scheduleStreak: ScheduleStreakStats;
+  periodComparison?: PeriodComparisonStats;
+  plannedTimeDiagnostics?: PlannedTimeDiagnosticsStats;
   dailyComparison: {
     dayName: string;
     date: string;

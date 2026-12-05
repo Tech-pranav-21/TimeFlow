@@ -160,4 +160,31 @@ class ScheduleExecutionServiceTest {
         assertEquals("pending", started.status);
         assertNotNull(started.startedAt);
     }
+
+    @Test
+    void reconcileHolidayOverridesUsesSingleBulkQueryInsteadOfNPlusOne() {
+        LocalDate d1 = LocalDate.of(2026, 9, 14);
+        LocalDate d2 = LocalDate.of(2026, 9, 15);
+        HolidaySchedule hs = new HolidaySchedule(userA);
+        HolidayScheduleEntry hse = new HolidayScheduleEntry(hs, "Reading", "09:00", "10:00", null, null);
+        hse.id = UUID.randomUUID();
+        hse.scheduleType = "personal";
+        hs.entries.add(hse);
+
+        HolidayOverride ho1 = new HolidayOverride(userA, d1, true);
+        HolidayOverride ho2 = new HolidayOverride(userA, d2, true);
+        HolidayEntryStatus startedD1 = new HolidayEntryStatus(userA, hse, d1, "pending");
+        startedD1.startedAt = ist(d1, "09:00");
+        startedD1.executionTiming = "on_time";
+
+        when(holidays.findByUserId(userA.id)).thenReturn(Optional.of(hs));
+        when(overrides.findByUserId(userA.id)).thenReturn(List.of(ho1, ho2));
+        when(holidayEntryStatuses.findByUserId(userA.id)).thenReturn(List.of(startedD1));
+
+        int updated = service.reconcileUserSchedule(userA, ist(d2, "10:05"));
+        assertEquals(2, updated);
+        assertEquals("done", startedD1.status);
+        verify(holidayEntryStatuses, times(1)).findByUserId(userA.id);
+        verify(holidayEntryStatuses, never()).findByUserIdAndDate(any(), any());
+    }
 }

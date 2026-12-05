@@ -200,6 +200,67 @@ public final class AnalyticsCalculator {
         );
     }
 
+    public record PeriodMetricComparison(
+            double current,
+            double previous,
+            Double absoluteChange,
+            Double percentageChange,
+            String direction,
+            boolean available,
+            boolean hasCurrentData,
+            boolean hasPreviousData,
+            String unit
+    ) {}
+
+    public static double round1(double value) {
+        return Math.round(value * 10.0) / 10.0;
+    }
+
+    /**
+     * Compares a metric across two equivalent periods without dividing by zero or inventing
+     * misleading changes when either period has no eligible data.
+     */
+    public static PeriodMetricComparison compareMetric(
+            double current,
+            double previous,
+            boolean hasCurrentData,
+            boolean hasPreviousData,
+            String unit) {
+        double curr = round1(current);
+        double prev = round1(previous);
+        boolean available = hasCurrentData && hasPreviousData;
+        if (!available) {
+            return new PeriodMetricComparison(curr, prev, null, null, "unavailable", false, hasCurrentData, hasPreviousData, unit);
+        }
+        double abs = round1(curr - prev);
+        Double pct = prev > 0.0 ? round1(((curr - prev) / prev) * 100.0) : null;
+        String dir = abs > 0.0 ? "up" : (abs < 0.0 ? "down" : "neutral");
+        return new PeriodMetricComparison(curr, prev, abs, pct, dir, true, true, true, unit);
+    }
+
+    public record TimeOfDayWindow(String key, String label, int order) {}
+
+    private static final TimeOfDayWindow MORNING = new TimeOfDayWindow("morning", "Morning (5am–12pm)", 0);
+    private static final TimeOfDayWindow AFTERNOON = new TimeOfDayWindow("afternoon", "Afternoon (12pm–5pm)", 1);
+    private static final TimeOfDayWindow EVENING = new TimeOfDayWindow("evening", "Evening (5pm–9pm)", 2);
+    private static final TimeOfDayWindow NIGHT = new TimeOfDayWindow("night", "Night (9pm–5am)", 3);
+
+    /**
+     * Classifies a scheduled HH:mm start time into consistent time-of-day windows.
+     */
+    public static TimeOfDayWindow timeOfDayWindow(String startTime) {
+        if (startTime == null || startTime.length() < 2) return MORNING;
+        try {
+            int hour = Integer.parseInt(startTime.substring(0, 2));
+            if (hour >= 5 && hour < 12) return MORNING;
+            if (hour >= 12 && hour < 17) return AFTERNOON;
+            if (hour >= 17 && hour < 21) return EVENING;
+            return NIGHT;
+        } catch (NumberFormatException ignored) {
+            return MORNING;
+        }
+    }
+
     /** Highest actual minutes; ties go to the earlier date. Null when nothing was tracked. */
     public static DayActual mostProductiveDay(List<DayActual> days) {
         return days.stream()

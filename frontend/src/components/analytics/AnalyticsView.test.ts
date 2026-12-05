@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSourceBreakdown } from './AnalyticsView.js';
+import {
+  buildSourceBreakdown,
+  classifyStreakDayState,
+  formatComparisonSummary,
+  validateCustomDateRange,
+} from './AnalyticsView.js';
 import { getExecutionControlState } from '../timetable/ScheduleStatusControls.js';
 import { api } from '../../api.js';
 import type { TimeBySource } from '../../types.js';
@@ -159,4 +164,275 @@ test('getExecutionControlState enforces Start timing, On Time / Delayed, and fin
     getExecutionControlState({ ...base, nowHhMm: '10:05' }).phase,
     'not_done'
   );
+});
+
+test('api.getAnalytics passes through onTimeCompletedActivities and delayedStartActivities', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    return new Response(JSON.stringify({
+      date: '2026-09-15',
+      totalProductiveHours: 2,
+      completedTasks: 1,
+      totalTasks: 2,
+      completionPercentage: 50,
+      categoryDistribution: [],
+      plannedMinutes: 120,
+      actualMinutes: 120,
+      plannedHours: 2,
+      actualHours: 2,
+      consistencyScore: 100,
+      scheduleFollowingPerformance: 100,
+      schedulePerformance: {
+        totalActivities: 3,
+        completedActivities: 2,
+        delayedActivities: 1,
+        pendingActivities: 0,
+        notDoneActivities: 0,
+        onTimeCompletedActivities: 1,
+        delayedStartActivities: 2,
+        completionPercentage: 67,
+        adherencePercentage: 100,
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+
+  try {
+    const res = await api.getAnalytics('today', '2026-09-15');
+    assert.equal(res.schedulePerformance.onTimeCompletedActivities, 1);
+    assert.equal(res.schedulePerformance.delayedStartActivities, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('formatComparisonSummary handles pp vs relative %, neutral hours polarity, previous-zero, and unavailable states', () => {
+  assert.deepEqual(
+    formatComparisonSummary({
+      current: 85,
+      previous: 70,
+      absoluteChange: 15,
+      percentageChange: 21.4,
+      direction: 'up',
+      available: true,
+      hasCurrentData: true,
+      hasPreviousData: true,
+      unit: '%',
+    }),
+    {
+      currentLabel: '85%',
+      previousLabel: '70%',
+      deltaLabel: '+15 pp',
+      directionLabel: 'Positive',
+      percentLabel: '+21.4% relative',
+      tone: 'positive',
+    }
+  );
+
+  assert.deepEqual(
+    formatComparisonSummary({
+      current: 2.5,
+      previous: 0,
+      absoluteChange: 2.5,
+      percentageChange: null,
+      direction: 'up',
+      available: true,
+      hasCurrentData: true,
+      hasPreviousData: true,
+      unit: 'h',
+    }, { neutralPolarity: true }),
+    {
+      currentLabel: '2.5h',
+      previousLabel: '0.0h',
+      deltaLabel: '+2.5h',
+      directionLabel: 'Increased',
+      percentLabel: null,
+      tone: 'informative',
+    }
+  );
+
+  assert.deepEqual(
+    formatComparisonSummary({
+      current: 1.0,
+      previous: 3.0,
+      absoluteChange: -2.0,
+      percentageChange: -66.7,
+      direction: 'down',
+      available: true,
+      hasCurrentData: true,
+      hasPreviousData: true,
+      unit: 'h',
+    }, { neutralPolarity: true }),
+    {
+      currentLabel: '1.0h',
+      previousLabel: '3.0h',
+      deltaLabel: '-2.0h',
+      directionLabel: 'Decreased',
+      percentLabel: '-66.7% relative',
+      tone: 'informative',
+    }
+  );
+
+  assert.deepEqual(
+    formatComparisonSummary({
+      current: 2.0,
+      previous: 2.0,
+      absoluteChange: 0,
+      percentageChange: 0,
+      direction: 'neutral',
+      available: true,
+      hasCurrentData: true,
+      hasPreviousData: true,
+      unit: 'h',
+    }, { neutralPolarity: true }),
+    {
+      currentLabel: '2.0h',
+      previousLabel: '2.0h',
+      deltaLabel: '0.0h',
+      directionLabel: 'Unchanged',
+      percentLabel: '0.0% relative',
+      tone: 'neutral',
+    }
+  );
+
+  assert.deepEqual(
+    formatComparisonSummary({
+      current: 90,
+      previous: 0,
+      absoluteChange: null,
+      percentageChange: null,
+      direction: 'unavailable',
+      available: false,
+      hasCurrentData: true,
+      hasPreviousData: false,
+      unit: '%',
+    }),
+    {
+      currentLabel: '90%',
+      previousLabel: 'No data',
+      deltaLabel: 'Unavailable',
+      directionLabel: 'Unavailable',
+      percentLabel: null,
+      tone: 'unavailable',
+    }
+  );
+});
+
+test('api.getAnalytics passes through periodComparison and plannedTimeDiagnostics on weekly analytics', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    return new Response(JSON.stringify({
+      weekLabel: '2026-09-09 to 2026-09-15',
+      totalHours: 4.5,
+      tasksCompleted: 3,
+      totalTasks: 4,
+      plannedMinutes: 300,
+      actualMinutes: 270,
+      plannedHours: 5,
+      actualHours: 4.5,
+      scheduleCompletionRate: 90,
+      productiveDaysCount: 3,
+      consistencyScore: 80,
+      categoryDistribution: [],
+      dailyData: [],
+      periodComparison: {
+        periodType: 'week',
+        currentPeriod: { startDate: '2026-09-09', endDate: '2026-09-15' },
+        previousPeriod: { startDate: '2026-09-02', endDate: '2026-09-08' },
+        scheduleAdherence: {
+          current: 80, previous: 60, absoluteChange: 20, percentageChange: 33.3,
+          direction: 'up', available: true, hasCurrentData: true, hasPreviousData: true, unit: '%',
+        },
+        actualTrackedHours: {
+          current: 4.5, previous: 3.0, absoluteChange: 1.5, percentageChange: 50,
+          direction: 'up', available: true, hasCurrentData: true, hasPreviousData: true, unit: 'h',
+        },
+        taskCompletion: {
+          current: 75, previous: 75, absoluteChange: 0, percentageChange: 0,
+          direction: 'neutral', available: true, hasCurrentData: true, hasPreviousData: true, unit: '%',
+        },
+      },
+      plannedTimeDiagnostics: {
+        totalPersonalActivities: 4,
+        totalPlannedMinutes: 240,
+        missedActivities: 1,
+        missedPlannedMinutes: 60,
+        delayedStartActivities: 1,
+        byCategory: [],
+        byTimeOfDay: [],
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+
+  try {
+    const res = await api.getAnalytics('week', '2026-09-15');
+    assert.equal(res.periodComparison?.periodType, 'week');
+    assert.equal(res.periodComparison?.scheduleAdherence.absoluteChange, 20);
+    assert.equal(res.plannedTimeDiagnostics?.missedActivities, 1);
+    assert.equal(res.plannedTimeDiagnostics?.missedPlannedMinutes, 60);
+    assert.equal(res.plannedTimeDiagnostics?.delayedStartActivities, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('validateCustomDateRange and classifyStreakDayState enforce E3.3 rules', () => {
+  assert.equal(validateCustomDateRange('2026-09-01', '2026-09-01', '2026-09-15'), null);
+  assert.equal(validateCustomDateRange('2026-09-01', '2026-09-15', '2026-09-15'), null);
+  assert.equal(validateCustomDateRange('2026-09-16', '2026-09-10', '2026-09-15'), 'Start date cannot be after end date.');
+  assert.equal(validateCustomDateRange('2026-09-10', '2026-09-16', '2026-09-15'), 'Future end dates are not supported.');
+
+  assert.equal(classifyStreakDayState({
+    date: '2026-09-12', dayName: 'Sat', totalPersonal: 5, completedPersonal: 4,
+    completionPercentage: 80, hasEligibleActivities: true, isSuccessful: true,
+  }), 'successful');
+  assert.equal(classifyStreakDayState({
+    date: '2026-09-13', dayName: 'Sun', totalPersonal: 2, completedPersonal: 1,
+    completionPercentage: 50, hasEligibleActivities: true, isSuccessful: false,
+  }), 'unsuccessful');
+  assert.equal(classifyStreakDayState({
+    date: '2026-09-14', dayName: 'Mon', totalPersonal: 0, completedPersonal: 0,
+    completionPercentage: 0, hasEligibleActivities: false, isSuccessful: false,
+  }), 'no_eligible');
+  assert.equal(classifyStreakDayState({
+    date: '2026-09-15', dayName: 'Tue', totalPersonal: 3, completedPersonal: 1,
+    completionPercentage: 33, hasEligibleActivities: true, isSuccessful: false, isTodayInProgress: true,
+  }), 'in_progress');
+  assert.equal(classifyStreakDayState({
+    date: '2026-09-16', dayName: 'Wed', totalPersonal: 0, completedPersonal: 0,
+    completionPercentage: 0, hasEligibleActivities: false, isSuccessful: false, isFuture: true,
+  }), 'future');
+});
+
+test('api.getAnalytics("custom") queries /analytics/range with startDate and endDate', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    calls.push(String(input));
+    return new Response(JSON.stringify({
+      startDate: '2026-08-25',
+      endDate: '2026-09-02',
+      dayCount: 9,
+      timezone: 'Asia/Kolkata',
+      plannedMinutes: 180,
+      actualMinutes: 120,
+      plannedHours: 3,
+      actualHours: 2,
+      tasksCompleted: 2,
+      totalTasks: 3,
+      completionPercentage: 67,
+      consistencyScore: 80,
+      categoryDistribution: [],
+      dailyData: [{ day: 'Tue', date: '2026-08-25', plannedMinutes: 60, actualMinutes: 60, plannedHours: 1, actualHours: 1, tasksDone: 1, isProductive: true }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+
+  try {
+    const res = await api.getAnalytics('custom', '2026-09-15', { startDate: '2026-08-25', endDate: '2026-09-02' });
+    assert.ok(calls[0].includes('/analytics/range?startDate=2026-08-25&endDate=2026-09-02'));
+    assert.equal(res.timeframe, 'custom');
+    assert.equal(res.range?.dayCount, 9);
+    assert.equal(res.summary.totalActualMinutes, 120);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

@@ -152,4 +152,53 @@ class AnalyticsCalculatorTest {
         assertEquals(2, res.totalSuccessfulDays());
         assertEquals(33, res.todayCompletionPercentage());
     }
+
+    @Test
+    void compareMetricHandlesPositiveNegativeNeutralZeroAndUnavailableCases() {
+        var up = AnalyticsCalculator.compareMetric(80, 50, true, true, "%");
+        assertTrue(up.available());
+        assertEquals(30.0, up.absoluteChange());
+        assertEquals(60.0, up.percentageChange());
+        assertEquals("up", up.direction());
+
+        var down = AnalyticsCalculator.compareMetric(40, 80, true, true, "%");
+        assertTrue(down.available());
+        assertEquals(-40.0, down.absoluteChange());
+        assertEquals(-50.0, down.percentageChange());
+        assertEquals("down", down.direction());
+
+        var flat = AnalyticsCalculator.compareMetric(75, 75, true, true, "%");
+        assertTrue(flat.available());
+        assertEquals(0.0, flat.absoluteChange());
+        assertEquals(0.0, flat.percentageChange());
+        assertEquals("neutral", flat.direction());
+
+        var prevZero = AnalyticsCalculator.compareMetric(5.0, 0.0, true, true, "h");
+        assertTrue(prevZero.available());
+        assertEquals(5.0, prevZero.absoluteChange());
+        assertNull(prevZero.percentageChange());
+        assertEquals("up", prevZero.direction());
+
+        var noPrev = AnalyticsCalculator.compareMetric(80, 0, true, false, "%");
+        assertFalse(noPrev.available());
+        assertNull(noPrev.absoluteChange());
+        assertNull(noPrev.percentageChange());
+        assertEquals("unavailable", noPrev.direction());
+
+        var noCurr = AnalyticsCalculator.compareMetric(0, 80, false, true, "%");
+        assertFalse(noCurr.available());
+        assertEquals("unavailable", noCurr.direction());
+    }
+
+    @Test
+    void timeOfDayWindowClassifiesConsistentStartTimeBoundaries() {
+        assertEquals("morning", AnalyticsCalculator.timeOfDayWindow("05:00").key());
+        assertEquals("morning", AnalyticsCalculator.timeOfDayWindow("11:59").key());
+        assertEquals("afternoon", AnalyticsCalculator.timeOfDayWindow("12:00").key());
+        assertEquals("afternoon", AnalyticsCalculator.timeOfDayWindow("16:59").key());
+        assertEquals("evening", AnalyticsCalculator.timeOfDayWindow("17:00").key());
+        assertEquals("evening", AnalyticsCalculator.timeOfDayWindow("20:59").key());
+        assertEquals("night", AnalyticsCalculator.timeOfDayWindow("21:00").key());
+        assertEquals("night", AnalyticsCalculator.timeOfDayWindow("04:59").key());
+    }
 }

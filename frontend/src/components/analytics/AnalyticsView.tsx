@@ -25,13 +25,19 @@ import {
   CalendarRange,
   Check,
   Award,
+  ArrowUpRight,
+  ArrowDownRight,
+  Minus,
+  Download,
 } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appTodayStr } from '../../lib/appDate.js';
-import type { ProductivityAnalytics, TimeBySource, TimeSourceKey } from '../../types.js';
+import { buildAnalyticsCsv, buildAnalyticsJson, downloadTextFile } from '../../lib/analyticsExport.js';
+import type { PeriodComparisonMetric, ProductivityAnalytics, ScheduleStreakDay, TimeBySource, TimeSourceKey } from '../../types.js';
 import {
   Badge,
+  Button,
   Card,
   EmptyState,
   ErrorState,
@@ -68,13 +74,100 @@ export function buildSourceBreakdown(timeBySource: TimeBySource | undefined, tot
   }).filter(item => item.minutes > 0);
 }
 
-type Timeframe = 'today' | 'week' | 'month';
+export function formatMinutesCompact(minutes: number): string {
+  const mins = Math.max(0, Math.round(minutes));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
+export function formatComparisonSummary(
+  metric: PeriodComparisonMetric,
+  options?: { neutralPolarity?: boolean }
+): {
+  currentLabel: string;
+  previousLabel: string;
+  deltaLabel: string;
+  directionLabel: 'Positive' | 'Negative' | 'Neutral' | 'Increased' | 'Decreased' | 'Unchanged' | 'Unavailable';
+  percentLabel: string | null;
+  tone: 'positive' | 'negative' | 'neutral' | 'informative' | 'unavailable';
+} {
+  const neutralPolarity = options?.neutralPolarity ?? metric.unit === 'h';
+  const fmtVal = (v: number) => (metric.unit === 'h' ? `${v.toFixed(1)}h` : `${Math.round(v)}%`);
+  const currentLabel = metric.hasCurrentData ? fmtVal(metric.current) : 'No data';
+  const previousLabel = metric.hasPreviousData ? fmtVal(metric.previous) : 'No data';
+
+  if (!metric.available || metric.absoluteChange === null) {
+    return {
+      currentLabel,
+      previousLabel,
+      deltaLabel: 'Unavailable',
+      directionLabel: 'Unavailable',
+      percentLabel: null,
+      tone: 'unavailable',
+    };
+  }
+
+  const abs = metric.absoluteChange;
+  const sign = abs > 0 ? '+' : '';
+  const deltaLabel = metric.unit === 'h'
+    ? `${sign}${abs.toFixed(1)}h`
+    : `${sign}${Math.round(abs)} pp`;
+
+  const percentLabel = metric.percentageChange !== null
+    ? `${metric.percentageChange > 0 ? '+' : ''}${metric.percentageChange.toFixed(1)}% relative`
+    : null;
+
+  if (neutralPolarity) {
+    const directionLabel =
+      metric.direction === 'up' ? 'Increased' : metric.direction === 'down' ? 'Decreased' : 'Unchanged';
+    const tone = metric.direction === 'neutral' ? 'neutral' : 'informative';
+    return { currentLabel, previousLabel, deltaLabel, directionLabel, percentLabel, tone };
+  }
+
+  const directionLabel =
+    metric.direction === 'up' ? 'Positive' : metric.direction === 'down' ? 'Negative' : 'Neutral';
+  const tone = metric.direction === 'up' ? 'positive' : metric.direction === 'down' ? 'negative' : 'neutral';
+  return { currentLabel, previousLabel, deltaLabel, directionLabel, percentLabel, tone };
+}
+
+type Timeframe = 'today' | 'week' | 'month' | 'custom';
 
 const TIMEFRAME_LABEL: Record<Timeframe, string> = {
   today: 'Today',
   week: 'This week',
   month: 'This month',
+  custom: 'Custom range',
 };
+
+export function validateCustomDateRange(
+  startDate: string,
+  endDate: string,
+  todayStr: string
+): string | null {
+  if (!startDate || !endDate) return 'Select both start and end dates.';
+  if (startDate > endDate) return 'Start date cannot be after end date.';
+  if (endDate > todayStr) return 'Future end dates are not supported.';
+  return null;
+}
+
+export function shiftDateStr(dateStr: string, deltaDays: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+export function classifyStreakDayState(
+  day: ScheduleStreakDay
+): 'future' | 'successful' | 'in_progress' | 'unsuccessful' | 'no_eligible' {
+  if (day.isFuture) return 'future';
+  if (day.isSuccessful) return 'successful';
+  if (day.isTodayInProgress) return 'in_progress';
+  if (!day.hasEligibleActivities) return 'no_eligible';
+  return 'unsuccessful';
+}
 
 const PLANNED_FILL = '#78879d';
 const ACTUAL_FILL = '#4a54d8';
@@ -96,12 +189,29 @@ export const AnalyticsView: React.FC = () => {
   const reducedMotion = usePrefersReducedMotion();
 
   const todayStr = useMemo(() => appTodayStr(appTimezone), [appTimezone]);
+  const [customStart, setCustomStart] = useState<string>(() => shiftDateStr(appTodayStr(appTimezone), -6));
+  const [customEnd, setCustomEnd] = useState<string>(() => appTodayStr(appTimezone));
+  const customRangeError = useMemo(
+    () => (timeframe === 'custom' ? validateCustomDateRange(customStart, customEnd, todayStr) : null),
+    [timeframe, customStart, customEnd, todayStr]
+  );
 
-  const loadAnalytics = useCallback(async (tf: Timeframe, refDate: string) => {
+  const loadAnalytics = useCallback(async (tf: Timeframe, refDate: string, startDate: string, endDate: string) => {
+    if (tf === 'custom') {
+      const err = validateCustomDateRange(startDate, endDate, refDate);
+      if (err) {
+        setLoading(false);
+        return;
+      }
+    }
     setLoading(true);
     try {
       await api.reconcileSchedule().catch(() => {});
-      const res = await api.getAnalytics(tf, refDate);
+      const res = await api.getAnalytics(
+        tf,
+        refDate,
+        tf === 'custom' ? { startDate, endDate } : undefined
+      );
       setData(res);
     } catch {
       showToast('Failed to compute productivity analytics', 'error');
@@ -111,8 +221,42 @@ export const AnalyticsView: React.FC = () => {
   }, [showToast]);
 
   useEffect(() => {
-    loadAnalytics(timeframe, todayStr);
-  }, [timeframe, todayStr, loadAnalytics]);
+    loadAnalytics(timeframe, todayStr, customStart, customEnd);
+  }, [timeframe, todayStr, customStart, customEnd, loadAnalytics]);
+
+  const activeRange = useMemo(() => {
+    if (timeframe === 'custom') {
+      return { startDate: customStart, endDate: customEnd };
+    }
+    if (timeframe === 'today') {
+      return { startDate: todayStr, endDate: todayStr };
+    }
+    if (timeframe === 'week') {
+      return { startDate: shiftDateStr(todayStr, -6), endDate: todayStr };
+    }
+    const ym = todayStr.slice(0, 7);
+    const first = `${ym}-01`;
+    const last = data?.dailyComparison?.[data.dailyComparison.length - 1]?.date ?? todayStr;
+    return { startDate: first, endDate: last };
+  }, [timeframe, customStart, customEnd, todayStr, data]);
+
+  const handleExport = useCallback((format: 'csv' | 'json') => {
+    if (!data) return;
+    const opts = {
+      startDate: activeRange.startDate,
+      endDate: activeRange.endDate,
+      timezone: appTimezone,
+      timeframeLabel: TIMEFRAME_LABEL[timeframe],
+    };
+    const baseName = `timeflow-analytics-${activeRange.startDate}-to-${activeRange.endDate}`;
+    if (format === 'csv') {
+      downloadTextFile(`${baseName}.csv`, buildAnalyticsCsv(data, opts), 'text/csv;charset=utf-8');
+      showToast('Exported analytics CSV', 'success');
+    } else {
+      downloadTextFile(`${baseName}.json`, buildAnalyticsJson(data, opts), 'application/json;charset=utf-8');
+      showToast('Exported analytics JSON', 'success');
+    }
+  }, [data, activeRange, appTimezone, timeframe, showToast]);
 
   const plannedHoursNum = data ? data.summary.totalPlannedMinutes / 60 : 0;
   const actualHoursNum = data ? data.summary.totalActualMinutes / 60 : 0;
@@ -169,30 +313,92 @@ export const AnalyticsView: React.FC = () => {
             <Badge tone="brand" className="font-semibold">{TIMEFRAME_LABEL[timeframe]}</Badge>
           </div>
           <p className="mt-1 text-sm text-ink-muted">
-            {todayStr} · Schedule performance, schedule-linked work, task completion, and Global Timer tracking.
+            {timeframe === 'custom' ? `${customStart} to ${customEnd}` : todayStr} · Schedule performance, schedule-linked work, task completion, and Global Timer tracking.
           </p>
         </div>
-        <div className="w-full sm:w-auto sm:shrink-0">
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:items-end">
           <SegmentedControl<Timeframe>
             label="Timeframe"
             value={timeframe}
             onChange={setTimeframe}
             className="w-full sm:w-auto"
-            options={(['today', 'week', 'month'] as const).map(tf => ({
+            options={(['today', 'week', 'month', 'custom'] as const).map(tf => ({
               value: tf,
               label: TIMEFRAME_LABEL[tf],
             }))}
           />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!data || loading}
+              onClick={() => handleExport('csv')}
+              aria-label="Export analytics as CSV"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Export CSV
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!data || loading}
+              onClick={() => handleExport('json')}
+              aria-label="Export analytics as JSON"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Export JSON
+            </Button>
+          </div>
         </div>
       </div>
 
+      {timeframe === 'custom' && (
+        <Card as="section" aria-label="Custom date range selection" className="min-w-0 space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:flex md:items-end">
+            <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-ink-muted">
+              Start date
+              <input
+                type="date"
+                value={customStart}
+                max={todayStr}
+                onChange={e => setCustomStart(e.target.value)}
+                className="min-h-10 rounded-control border border-line bg-surface px-3 py-1.5 text-sm font-normal text-ink focus:border-brand-500 focus:outline-none"
+              />
+            </label>
+            <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-ink-muted">
+              End date
+              <input
+                type="date"
+                value={customEnd}
+                max={todayStr}
+                onChange={e => setCustomEnd(e.target.value)}
+                className="min-h-10 rounded-control border border-line bg-surface px-3 py-1.5 text-sm font-normal text-ink focus:border-brand-500 focus:outline-none"
+              />
+            </label>
+            <p className="text-xs text-ink-muted md:pb-2">
+              Timezone: <span className="font-medium text-ink">{appTimezone}</span>
+            </p>
+          </div>
+          {customRangeError && (
+            <p role="alert" className="text-xs font-medium text-rose-700">
+              {customRangeError}
+            </p>
+          )}
+        </Card>
+      )}
+
       {loading ? (
         <LoadingState label="Computing your analytics…" className="min-h-80" />
+      ) : customRangeError ? (
+        <ErrorState
+          title="Invalid custom date range"
+          description={customRangeError}
+        />
       ) : !data ? (
         <ErrorState
           title="We couldn't compute your analytics"
           description="Check your connection and try again."
-          onRetry={() => loadAnalytics(timeframe, todayStr)}
+          onRetry={() => loadAnalytics(timeframe, todayStr, customStart, customEnd)}
         />
       ) : (
         <>
@@ -272,6 +478,9 @@ export const AnalyticsView: React.FC = () => {
                     </dd>
                     <p className="mt-0.5 text-xs text-emerald-700">
                       {data.schedulePerformance.completionPercentage}% done
+                      {(data.schedulePerformance.onTimeCompletedActivities ?? 0) > 0
+                        ? ` · ${data.schedulePerformance.onTimeCompletedActivities} on time`
+                        : ''}
                     </p>
                   </div>
 
@@ -280,7 +489,11 @@ export const AnalyticsView: React.FC = () => {
                     <dd className="mt-1 text-2xl font-bold tabular-nums text-amber-800">
                       {data.schedulePerformance.delayedActivities}
                     </dd>
-                    <p className="mt-0.5 text-xs text-amber-700">50% adherence credit</p>
+                    <p className="mt-0.5 text-xs text-amber-700">
+                      {(data.schedulePerformance.delayedStartActivities ?? 0) > data.schedulePerformance.delayedActivities
+                        ? `${data.schedulePerformance.delayedStartActivities} total delayed starts`
+                        : '50% adherence credit'}
+                    </p>
                   </div>
 
                   <div className="min-w-0 rounded-card border border-rose-200 bg-rose-50/60 p-4">
@@ -316,6 +529,159 @@ export const AnalyticsView: React.FC = () => {
               </div>
             )}
           </Card>
+
+          {/* 1a-2. Period-over-Period Comparison (Weekly & Monthly) */}
+          {data.periodComparison && (
+            <Card as="section" aria-labelledby="period-comparison-title" className="min-w-0 space-y-4">
+              <SectionHeading
+                id="period-comparison-title"
+                icon={<TrendingUp />}
+                title={data.periodComparison.periodType === 'week' ? 'Week-over-week comparison' : 'Month-over-month comparison'}
+                description={`Comparing ${data.periodComparison.currentPeriod.startDate} – ${data.periodComparison.currentPeriod.endDate} against ${data.periodComparison.previousPeriod.startDate} – ${data.periodComparison.previousPeriod.endDate}.`}
+              />
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                {(
+                  [
+                    { key: 'scheduleAdherence', label: 'Schedule adherence', metric: data.periodComparison.scheduleAdherence, neutralPolarity: false },
+                    { key: 'actualTrackedHours', label: 'Actual tracked hours', metric: data.periodComparison.actualTrackedHours, neutralPolarity: true },
+                    { key: 'taskCompletion', label: 'Task completion', metric: data.periodComparison.taskCompletion, neutralPolarity: false },
+                  ] as const
+                ).map(item => {
+                  const summary = formatComparisonSummary(item.metric, { neutralPolarity: item.neutralPolarity });
+                  const badgeTone =
+                    summary.tone === 'positive'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : summary.tone === 'negative'
+                      ? 'border-rose-200 bg-rose-50 text-rose-700'
+                      : summary.tone === 'informative'
+                      ? 'border-line bg-surface text-ink'
+                      : 'border-line bg-surface-sunken text-ink-muted';
+                  const badgeText = item.neutralPolarity && summary.tone !== 'unavailable'
+                    ? `${summary.directionLabel} (${summary.deltaLabel})`
+                    : summary.deltaLabel;
+                  return (
+                    <div key={item.key} className="min-w-0 rounded-card border border-line bg-surface-sunken/35 p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-semibold text-ink-muted">{item.label}</p>
+                        <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${badgeTone}`}>
+                          {item.metric.direction === 'up' && <ArrowUpRight className="h-3 w-3" aria-hidden="true" />}
+                          {item.metric.direction === 'down' && <ArrowDownRight className="h-3 w-3" aria-hidden="true" />}
+                          {(item.metric.direction === 'neutral' || item.metric.direction === 'unavailable') && <Minus className="h-3 w-3" aria-hidden="true" />}
+                          {badgeText}
+                        </span>
+                      </div>
+                      <p className="mt-2 text-2xl font-bold tabular-nums text-ink">{summary.currentLabel}</p>
+                      <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-xs text-ink-muted">
+                        <span>Prior: {summary.previousLabel}</span>
+                        {summary.percentLabel !== null && (
+                          <span className="font-medium tabular-nums">{summary.percentLabel}</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+          )}
+
+          {/* 1a-3. Where Planned Time Is Lost */}
+          {data.plannedTimeDiagnostics && (
+            <Card as="section" aria-labelledby="planned-time-diagnostics-title" className="min-w-0 space-y-4">
+              <SectionHeading
+                id="planned-time-diagnostics-title"
+                icon={<AlertCircle />}
+                title="Where planned time is lost"
+                description="Personal activities only (Fixed Commitments and Breaks excluded). Delayed starts are tracked separately from missed (Not Done) activities."
+              />
+
+              {data.plannedTimeDiagnostics.totalPersonalActivities === 0 ? (
+                <p className="rounded-control bg-surface-sunken px-4 py-6 text-center text-sm text-ink-muted">
+                  No personal schedule activities in this period to diagnose.
+                </p>
+              ) : (
+                <div className="space-y-4">
+                  <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="min-w-0 rounded-card border border-rose-200 bg-rose-50/50 p-4">
+                      <dt className="text-xs font-semibold text-rose-700">Missed activities (Not Done)</dt>
+                      <dd className="mt-1 text-2xl font-bold tabular-nums text-rose-900">
+                        {data.plannedTimeDiagnostics.missedActivities}
+                        <span className="ml-2 text-sm font-semibold text-rose-700">
+                          ({formatMinutesCompact(data.plannedTimeDiagnostics.missedPlannedMinutes)} lost)
+                        </span>
+                      </dd>
+                      <p className="mt-0.5 text-xs text-rose-700">
+                        Planned duration of activities that ended as Not Done.
+                      </p>
+                    </div>
+
+                    <div className="min-w-0 rounded-card border border-amber-200 bg-amber-50/50 p-4">
+                      <dt className="text-xs font-semibold text-amber-700">Delayed starts</dt>
+                      <dd className="mt-1 text-2xl font-bold tabular-nums text-amber-900">
+                        {data.plannedTimeDiagnostics.delayedStartActivities}
+                      </dd>
+                      <p className="mt-0.5 text-xs text-amber-700">
+                        Started late (including activities later completed); tracked as timing, not lost duration.
+                      </p>
+                    </div>
+                  </dl>
+
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                    <div className="min-w-0 rounded-card border border-line bg-surface-sunken/25 p-4">
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">By schedule category</h3>
+                      <div className="mt-3 space-y-2.5">
+                        {data.plannedTimeDiagnostics.byCategory.map(bucket => (
+                          <div key={bucket.key} className="flex items-center justify-between gap-2 text-xs">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: bucket.color ?? '#64748b' }}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate font-medium text-ink">{bucket.label}</span>
+                              <span className="text-ink-subtle">({bucket.activityCount})</span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-3 tabular-nums text-ink-muted">
+                              <span>{formatMinutesCompact(bucket.plannedMinutes)} plan</span>
+                              <span className={bucket.missedCount > 0 ? 'font-semibold text-rose-700' : ''}>
+                                {bucket.missedCount} missed{bucket.missedPlannedMinutes > 0 ? ` (${formatMinutesCompact(bucket.missedPlannedMinutes)})` : ''}
+                              </span>
+                              <span className={bucket.delayedStartCount > 0 ? 'font-semibold text-amber-700' : ''}>
+                                {bucket.delayedStartCount} delayed
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="min-w-0 rounded-card border border-line bg-surface-sunken/25 p-4">
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">By time of day</h3>
+                      <div className="mt-3 space-y-2.5">
+                        {data.plannedTimeDiagnostics.byTimeOfDay.map(bucket => (
+                          <div key={bucket.key} className="flex items-center justify-between gap-2 text-xs">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="truncate font-medium text-ink">{bucket.label}</span>
+                              <span className="text-ink-subtle">({bucket.activityCount})</span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-3 tabular-nums text-ink-muted">
+                              <span>{formatMinutesCompact(bucket.plannedMinutes)} plan</span>
+                              <span className={bucket.missedCount > 0 ? 'font-semibold text-rose-700' : ''}>
+                                {bucket.missedCount} missed{bucket.missedPlannedMinutes > 0 ? ` (${formatMinutesCompact(bucket.missedPlannedMinutes)})` : ''}
+                              </span>
+                              <span className={bucket.delayedStartCount > 0 ? 'font-semibold text-amber-700' : ''}>
+                                {bucket.delayedStartCount} delayed
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </Card>
+          )}
 
           {/* 1b. Schedule Streak Section */}
           <Card as="section" aria-labelledby="schedule-streak-title" className="min-w-0 space-y-4">
@@ -364,33 +730,78 @@ export const AnalyticsView: React.FC = () => {
               </div>
             </dl>
 
-            {data.scheduleStreak.weeklyHistory.length > 0 && (
-              <div className="grid grid-cols-7 gap-1.5 rounded-card border border-line bg-surface-sunken/30 p-2 sm:gap-2.5 sm:p-3" aria-label="Last 7 days schedule streak">
-                {data.scheduleStreak.weeklyHistory.map(day => (
-                  <div
-                    key={day.date}
-                    title={`${day.date}: ${day.hasEligibleActivities ? `${day.completedPersonal}/${day.totalPersonal} (${day.completionPercentage}%)` : 'No personal activities'}`}
-                    className={
-                      day.isSuccessful
-                        ? 'flex min-h-18 flex-col items-center justify-center rounded-control border border-emerald-300 bg-emerald-50/70 p-2 text-center shadow-sm'
-                        : day.hasEligibleActivities
-                        ? 'flex min-h-18 flex-col items-center justify-center rounded-control border border-line bg-surface p-2 text-center'
-                        : 'flex min-h-18 flex-col items-center justify-center rounded-control border border-dashed border-line bg-surface-sunken/40 p-2 text-center opacity-75'
-                    }
-                  >
-                    <span className="text-[11px] font-semibold text-ink-muted">{day.dayName}</span>
-                    <span className="mt-1 flex h-7 min-w-7 items-center justify-center rounded-full bg-surface text-xs font-bold shadow-sm">
-                      {day.isSuccessful ? (
-                        <Check className="h-4 w-4 text-emerald-700" aria-label="Successful" />
-                      ) : day.hasEligibleActivities ? (
-                        <span className="tabular-nums text-ink">{day.completionPercentage}%</span>
-                      ) : (
-                        <span className="text-ink-subtle">—</span>
-                      )}
+            {(data.scheduleStreak.thirtyDayHistory ?? data.scheduleStreak.weeklyHistory).length > 0 && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                  <span className="font-semibold text-ink">
+                    {data.scheduleStreak.thirtyDayHistory ? 'Last 30 days' : 'Last 7 days'}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="h-2.5 w-2.5 rounded-sm border border-emerald-400 bg-emerald-100" aria-hidden="true" />
+                      Successful (≥{data.scheduleStreak.thresholdPercentage}%)
                     </span>
-                    {day.hasEligibleActivities && <span className="mt-1 text-[10px] font-medium text-ink-muted">{day.completedPersonal}/{day.totalPersonal}</span>}
+                    <span className="inline-flex items-center gap-1">
+                      <span className="h-2.5 w-2.5 rounded-sm border border-brand-400 bg-brand-50" aria-hidden="true" />
+                      Today in progress
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="h-2.5 w-2.5 rounded-sm border border-rose-300 bg-rose-50" aria-hidden="true" />
+                      Below threshold
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="h-2.5 w-2.5 rounded-sm border border-dashed border-line bg-surface-sunken" aria-hidden="true" />
+                      No eligible items
+                    </span>
                   </div>
-                ))}
+                </div>
+                <div
+                  className="grid grid-cols-5 gap-1.5 rounded-card border border-line bg-surface-sunken/30 p-2 sm:grid-cols-6 sm:gap-2 sm:p-3 md:grid-cols-10"
+                  aria-label="30-day schedule streak calendar"
+                >
+                  {(data.scheduleStreak.thirtyDayHistory ?? data.scheduleStreak.weeklyHistory).map(day => {
+                    const state = classifyStreakDayState(day);
+                    const cellClass =
+                      state === 'successful'
+                        ? 'border-emerald-300 bg-emerald-50/80 text-emerald-900 shadow-sm'
+                        : state === 'in_progress'
+                        ? 'border-brand-400 bg-brand-50/70 text-brand-900 ring-1 ring-brand-300'
+                        : state === 'unsuccessful'
+                        ? 'border-rose-200 bg-rose-50/60 text-rose-900'
+                        : 'border-dashed border-line bg-surface-sunken/40 text-ink-muted opacity-75';
+                    const tooltip =
+                      state === 'future'
+                        ? `${day.date}: Future date`
+                        : state === 'in_progress'
+                        ? `${day.date}: Today in progress (${day.completedPersonal}/${day.totalPersonal}, ${day.completionPercentage}%)`
+                        : day.hasEligibleActivities
+                        ? `${day.date}: ${day.completedPersonal}/${day.totalPersonal} (${day.completionPercentage}%)`
+                        : `${day.date}: No personal activities`;
+                    return (
+                      <div
+                        key={day.date}
+                        title={tooltip}
+                        aria-label={tooltip}
+                        className={`flex min-h-14 flex-col items-center justify-center rounded-control border p-1.5 text-center ${cellClass}`}
+                      >
+                        <span className="text-[10px] font-semibold leading-none opacity-80">
+                          {day.date.slice(8)} {day.dayName.slice(0, 2)}
+                        </span>
+                        <span className="mt-1 flex h-5 min-w-5 items-center justify-center text-[11px] font-bold tabular-nums">
+                          {state === 'successful' ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                          ) : state === 'future' ? (
+                            '·'
+                          ) : day.hasEligibleActivities ? (
+                            `${day.completionPercentage}%`
+                          ) : (
+                            '—'
+                          )}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </Card>

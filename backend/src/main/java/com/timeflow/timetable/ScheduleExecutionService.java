@@ -152,42 +152,50 @@ public class ScheduleExecutionService {
 
         HolidaySchedule hs = holidays.findByUserId(user.id).orElse(null);
         if (hs != null && !hs.entries.isEmpty()) {
-            List<HolidayOverride> userOverrides = overrides.findByUserId(user.id);
-            List<HolidayEntryStatus> modifiedHoliday = new ArrayList<>();
-            for (HolidayOverride ho : userOverrides) {
-                if (!ho.useHolidaySchedule || ho.date.isAfter(today)) continue;
-
-                Map<UUID, HolidayEntryStatus> statusMap = new HashMap<>();
-                for (HolidayEntryStatus s : holidayEntryStatuses.findByUserIdAndDate(user.id, ho.date)) {
-                    statusMap.put(s.holidayEntry.id, s);
+            List<HolidayOverride> activeOverrides = overrides.findByUserId(user.id).stream()
+                    .filter(ho -> ho.useHolidaySchedule && ho.date != null && !ho.date.isAfter(today))
+                    .toList();
+            if (!activeOverrides.isEmpty()) {
+                Map<LocalDate, Map<UUID, HolidayEntryStatus>> statusesByDate = new HashMap<>();
+                for (HolidayEntryStatus s : holidayEntryStatuses.findByUserId(user.id)) {
+                    if (s.date != null && s.holidayEntry != null && s.holidayEntry.id != null) {
+                        statusesByDate
+                                .computeIfAbsent(s.date, k -> new HashMap<>())
+                                .put(s.holidayEntry.id, s);
+                    }
                 }
 
-                for (HolidayScheduleEntry hse : hs.entries) {
-                    if (!"personal".equalsIgnoreCase(hse.scheduleType)) continue;
-                    LocalTime end = LocalTime.parse(hse.endTime);
-                    boolean ended = ho.date.isBefore(today) || (ho.date.equals(today) && !nowTime.isBefore(end));
-                    if (!ended) continue;
+                List<HolidayEntryStatus> modifiedHoliday = new ArrayList<>();
+                for (HolidayOverride ho : activeOverrides) {
+                    Map<UUID, HolidayEntryStatus> statusMap = statusesByDate.getOrDefault(ho.date, Map.of());
 
-                    HolidayEntryStatus existing = statusMap.get(hse.id);
-                    if (existing != null && ("done".equals(existing.status) || "not_done".equals(existing.status))) {
-                        continue;
+                    for (HolidayScheduleEntry hse : hs.entries) {
+                        if (!"personal".equalsIgnoreCase(hse.scheduleType)) continue;
+                        LocalTime end = LocalTime.parse(hse.endTime);
+                        boolean ended = ho.date.isBefore(today) || (ho.date.equals(today) && !nowTime.isBefore(end));
+                        if (!ended) continue;
+
+                        HolidayEntryStatus existing = statusMap.get(hse.id);
+                        if (existing != null && ("done".equals(existing.status) || "not_done".equals(existing.status))) {
+                            continue;
+                        }
+                        HolidayEntryStatus target = existing != null
+                                ? existing
+                                : new HolidayEntryStatus(user, hse, ho.date, "pending");
+                        if (target.startedAt != null) {
+                            target.status = "done";
+                            target.completedAt = ZonedDateTime.of(ho.date, end, zone).toInstant();
+                        } else {
+                            target.status = "not_done";
+                        }
+                        target.updatedAt = now;
+                        modifiedHoliday.add(target);
+                        updated++;
                     }
-                    HolidayEntryStatus target = existing != null
-                            ? existing
-                            : new HolidayEntryStatus(user, hse, ho.date, "pending");
-                    if (target.startedAt != null) {
-                        target.status = "done";
-                        target.completedAt = ZonedDateTime.of(ho.date, end, zone).toInstant();
-                    } else {
-                        target.status = "not_done";
-                    }
-                    target.updatedAt = now;
-                    modifiedHoliday.add(target);
-                    updated++;
                 }
-            }
-            if (!modifiedHoliday.isEmpty()) {
-                holidayEntryStatuses.saveAll(modifiedHoliday);
+                if (!modifiedHoliday.isEmpty()) {
+                    holidayEntryStatuses.saveAll(modifiedHoliday);
+                }
             }
         }
 

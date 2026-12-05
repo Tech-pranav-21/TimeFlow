@@ -9,7 +9,7 @@ type ActivityKind = 'task' | 'roadmap' | 'learning';
 interface ScheduleLinkedActivityModalProps {
   isOpen: boolean;
   entry: TimetableEntry | null;
-  tasks: Task[];
+  tasks?: Task[];
   timerBusy?: boolean;
   onClose: () => void;
   onStartActivityTimer: (payload: {
@@ -35,6 +35,7 @@ export const ScheduleLinkedActivityModal: React.FC<ScheduleLinkedActivityModalPr
   const [query, setQuery] = useState('');
   const [roadmaps, setRoadmaps] = useState<Roadmap[]>([]);
   const [learningAreas, setLearningAreas] = useState<LearningArea[]>([]);
+  const [fetchedTasks, setFetchedTasks] = useState<Task[]>([]);
   const [loadingModules, setLoadingModules] = useState(false);
 
   useEffect(() => {
@@ -45,11 +46,15 @@ export const ScheduleLinkedActivityModal: React.FC<ScheduleLinkedActivityModalPr
     Promise.all([
       api.getRoadmaps().catch(() => [] as Roadmap[]),
       api.getLearningAreas().catch(() => [] as LearningArea[]),
+      tasks === undefined ? api.getTasks().catch(() => [] as Task[]) : Promise.resolve(null),
     ])
-      .then(([rm, la]) => {
+      .then(([rm, la, t]) => {
         if (!active) return;
         setRoadmaps(rm);
         setLearningAreas(la);
+        if (t !== null) {
+          setFetchedTasks(t);
+        }
       })
       .finally(() => {
         if (active) setLoadingModules(false);
@@ -57,14 +62,16 @@ export const ScheduleLinkedActivityModal: React.FC<ScheduleLinkedActivityModalPr
     return () => {
       active = false;
     };
-  }, [isOpen]);
+  }, [isOpen, tasks]);
+
+  const effectiveTasks = tasks ?? fetchedTasks;
 
   const filteredTasks = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return tasks
+    return effectiveTasks
       .filter(t => t.status !== 'completed')
       .filter(t => !q || t.title.toLowerCase().includes(q));
-  }, [tasks, query]);
+  }, [effectiveTasks, query]);
 
   const filteredTopics = useMemo(() => {
     const q = query.trim().toLowerCase();

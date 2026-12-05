@@ -8,6 +8,8 @@ import {
   isFirstUseDashboard,
 } from './DashboardView.js';
 import type { DashboardData } from '../../types.js';
+import { api } from '../../api.js';
+import { appTodayStr } from '../../lib/appDate.js';
 
 const emptyDashboard = {
   totalTasksCount: 0,
@@ -67,4 +69,26 @@ test('buildProductivityChartData plots real time records without artificial dist
   assert.equal(nineAm.Actual, 0);
   assert.equal(sixPm.Planned, 0);
   assert.equal(sixPm.Actual, 1.5);
+});
+
+test('api.getDashboard passes explicit timezone-derived date query param', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    calls.push(String(input));
+    return new Response(JSON.stringify(emptyDashboard), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const tzDate = appTodayStr('Asia/Kolkata');
+    assert.match(tzDate, /^\d{4}-\d{2}-\d{2}$/);
+    await api.getDashboard(tzDate);
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].endsWith(`/dashboard?date=${tzDate}`));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
