@@ -536,7 +536,7 @@ export const DashboardView: React.FC = () => {
       {/* 4 Stat Metric Cards in a single row matching reference */}
       <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4 lg:gap-4">
         {/* Card 1: Tasks today */}
-        <Card className="flex items-center gap-2.5 rounded-xl p-3 transition-all hover:shadow-card sm:gap-3 sm:p-4">
+        <Card className="flex items-center gap-2.5 border-emerald-200/80 bg-emerald-50/25 p-3 transition-all hover:shadow-lift sm:gap-3 sm:p-4">
           <span
             aria-hidden="true"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-metric-tasks-bg text-metric-tasks sm:h-10 sm:w-10"
@@ -555,7 +555,7 @@ export const DashboardView: React.FC = () => {
         </Card>
 
         {/* Card 2: Planned time */}
-        <Card className="flex items-center gap-2.5 rounded-xl p-3 transition-all hover:shadow-card sm:gap-3 sm:p-4">
+        <Card className="flex items-center gap-2.5 border-brand-200/80 bg-brand-50/25 p-3 transition-all hover:shadow-lift sm:gap-3 sm:p-4">
           <span
             aria-hidden="true"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-metric-planned-bg text-metric-planned sm:h-10 sm:w-10"
@@ -572,7 +572,7 @@ export const DashboardView: React.FC = () => {
         </Card>
 
         {/* Card 3: Actual time */}
-        <Card className="flex items-center gap-2.5 rounded-xl p-3 transition-all hover:shadow-card sm:gap-3 sm:p-4">
+        <Card className="flex items-center gap-2.5 border-orange-200/80 bg-orange-50/25 p-3 transition-all hover:shadow-lift sm:gap-3 sm:p-4">
           <span
             aria-hidden="true"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-metric-actual-bg text-metric-actual sm:h-10 sm:w-10"
@@ -591,7 +591,7 @@ export const DashboardView: React.FC = () => {
         </Card>
 
         {/* Card 4: Focus score */}
-        <Card className="flex items-center gap-2.5 rounded-xl p-3 transition-all hover:shadow-card sm:gap-3 sm:p-4">
+        <Card className="flex items-center gap-2.5 border-cyan-200/80 bg-cyan-50/25 p-3 transition-all hover:shadow-lift sm:gap-3 sm:p-4">
           <span
             aria-hidden="true"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-metric-focus-bg text-metric-focus sm:h-10 sm:w-10"
@@ -613,7 +613,7 @@ export const DashboardView: React.FC = () => {
         <button
           type="button"
           onClick={() => setActiveTab('analytics')}
-          className="w-full text-left rounded-xl border border-line bg-surface p-3.5 shadow-card transition-all hover:border-brand-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 sm:p-4"
+          className="w-full text-left rounded-xl border border-rose-200/80 bg-rose-50/25 p-3.5 shadow-card transition-all hover:border-brand-300 hover:shadow-lift focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 sm:p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
@@ -753,7 +753,7 @@ export const DashboardView: React.FC = () => {
             </button>
           </div>
 
-          <div className="mt-3 max-h-64 overflow-y-auto">
+          <div className="mt-3 max-h-72 overflow-y-auto">
             {data.todaySchedule.length === 0 ? (
               <EmptyState
                 icon={<Calendar />}
@@ -767,7 +767,7 @@ export const DashboardView: React.FC = () => {
                 className="!px-4 !py-3 [&>span]:!mb-1.5 [&>span]:h-8 [&>span]:w-8 [&>span>svg]:h-4 [&>span>svg]:w-4 [&>div]:!mt-2.5"
               />
             ) : (
-              <ul className="divide-y divide-line/60">
+              <ul className="space-y-2">
                 {data.todaySchedule.map((rawItem, index) => {
                   const item = normalizeTimetableEntry(rawItem);
                   const isPersonal = canUpdateActivityStatus(item.scheduleType);
@@ -775,49 +775,30 @@ export const DashboardView: React.FC = () => {
                   const dotColor = item.category?.color || dotColors[index % dotColors.length];
 
                   return (
-                    <li key={item.id} className="space-y-1.5 py-2 text-sm">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="w-16 shrink-0 font-mono text-xs font-medium tabular-nums text-ink-muted">
-                            {formatTimeOfDay(item.startTime, timeFormat)}
-                          </span>
-                          <span
-                            aria-hidden="true"
-                            className="h-2 w-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: dotColor }}
-                          />
-                          <span className="truncate font-medium text-ink">{item.title}</span>
-                          <ScheduleTypeBadge scheduleType={item.scheduleType} />
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-2">
-                          <span className="shrink-0 text-xs font-medium text-ink-muted">
-                            {formatBlockDuration(item.startTime, item.endTime)}
-                          </span>
-                          {isPersonal && (
-                            <IconButton
-                              label={`Start timer for ${item.title}`}
-                              size="sm"
-                              disabled={timerBusy}
-                              icon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
-                              onClick={() =>
-                                startTimer({
-                                  title: item.title,
-                                  timetableEntryId: item.isHolidayEntry || data.isHolidayToday ? undefined : item.id,
-                                  taskId: item.taskId,
-                                  learningAreaId: item.learningAreaId,
-                                  roadmapTopicId: item.roadmapTopicId,
-                                  categoryId: item.categoryId,
-                                  plannedMinutes: 45,
-                                })
-                              }
-                              className="min-h-11 min-w-11 opacity-100 sm:min-h-0 sm:min-w-0 sm:opacity-70 sm:hover:opacity-100"
-                            />
-                          )}
+                    <li key={item.id} className="relative space-y-2 rounded-control border border-line bg-surface-sunken/30 p-3 text-sm">
+                      <span
+                        aria-hidden="true"
+                        className="absolute bottom-3 left-0 top-3 w-0.5 rounded-r-full"
+                        style={{ backgroundColor: dotColor }}
+                      />
+                      <div className="flex items-start justify-between gap-3 pl-2">
+                        <div className="min-w-0">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <span className="truncate font-semibold text-ink">{item.title}</span>
+                            <ScheduleTypeBadge scheduleType={item.scheduleType} />
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted">
+                            <span className="font-mono tabular-nums text-ink-soft">
+                              {formatTimeOfDay(item.startTime, timeFormat)} – {formatTimeOfDay(item.endTime, timeFormat)}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{formatBlockDuration(item.startTime, item.endTime)}</span>
+                            {item.category && <CategoryChip name={item.category.name} color={item.category.color} />}
+                          </div>
                         </div>
                       </div>
                       {isPersonal && (
-                        <div className="pl-0 sm:pl-[4.625rem]">
+                        <div className="pl-2">
                           <ScheduleExecutionControls
                             scheduleType={item.scheduleType}
                             status={item.status}

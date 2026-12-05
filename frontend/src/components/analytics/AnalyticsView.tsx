@@ -164,9 +164,12 @@ export const AnalyticsView: React.FC = () => {
     <div className="min-w-0 space-y-6 pb-12 overflow-x-hidden">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Productivity analytics</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Productivity analytics</h1>
+            <Badge tone="brand" className="font-semibold">{TIMEFRAME_LABEL[timeframe]}</Badge>
+          </div>
           <p className="mt-1 text-sm text-ink-muted">
-            Schedule performance, schedule-linked work, task completion, and Global Timer tracking.
+            {todayStr} · Schedule performance, schedule-linked work, task completion, and Global Timer tracking.
           </p>
         </div>
         <div className="w-full sm:w-auto sm:shrink-0">
@@ -194,7 +197,7 @@ export const AnalyticsView: React.FC = () => {
       ) : (
         <>
           {/* 1. Schedule Performance + Completion Ring */}
-          <Card as="section" aria-labelledby="schedule-performance-title" className="min-w-0 space-y-5">
+          <Card as="section" aria-labelledby="schedule-performance-title" className="min-w-0 space-y-5 border-brand-200/70 shadow-lift">
             <SectionHeading
               id="schedule-performance-title"
               icon={<CalendarCheck2 />}
@@ -209,16 +212,16 @@ export const AnalyticsView: React.FC = () => {
             ) : (
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-center">
                 {/* Completion Ring */}
-                <div className="flex flex-col items-center justify-center rounded-card border border-line bg-surface-sunken/30 p-4 lg:col-span-4">
-                  <div className="relative h-44 w-44" aria-hidden="true">
+                <div className="flex flex-col items-center justify-center rounded-card border border-brand-100 bg-brand-50/35 p-5 lg:col-span-4">
+                  <div className="relative h-48 w-48" aria-label={`${data.schedulePerformance.completionPercentage}% schedule completion`}>
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart accessibilityLayer={false}>
                         <Pie
                           rootTabIndex={-1}
                           data={scheduleRingData}
-                          innerRadius={52}
-                          outerRadius={72}
-                          paddingAngle={3}
+                          innerRadius={56}
+                          outerRadius={78}
+                          paddingAngle={4}
                           dataKey="value"
                           isAnimationActive={!reducedMotion}
                         >
@@ -230,13 +233,17 @@ export const AnalyticsView: React.FC = () => {
                       </PieChart>
                     </ResponsiveContainer>
                     <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                      <span className="text-2xl font-bold tabular-nums text-ink">
-                        {data.schedulePerformance.adherencePercentage}%
+                      <span className="text-3xl font-bold tracking-tight tabular-nums text-ink">
+                        {data.schedulePerformance.completionPercentage}%
                       </span>
-                      <span className="text-[11px] font-medium text-ink-muted">Adherence</span>
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Complete</span>
+                      <span className="mt-1 text-xs tabular-nums text-ink-soft">
+                        {data.schedulePerformance.completedActivities}/{data.schedulePerformance.totalPersonalActivities} activities
+                      </span>
                     </div>
                   </div>
-                  <div className="mt-2 flex flex-wrap items-center justify-center gap-3 text-xs text-ink-muted">
+                  <p className="mt-1 text-xs font-medium text-brand-700">{data.schedulePerformance.adherencePercentage}% adherence</p>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs text-ink-muted">
                     {scheduleRingData.map(item => (
                       <span key={item.name} className="inline-flex items-center gap-1">
                         <span className="h-2 w-2 rounded-full" style={{ backgroundColor: item.color }} />
@@ -248,7 +255,7 @@ export const AnalyticsView: React.FC = () => {
 
                 {/* 6 Metric Cards */}
                 <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:col-span-8">
-                  <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5">
+                  <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-4">
                     <dt className="text-xs font-semibold text-ink-muted">Total personal</dt>
                     <dd className="mt-1 text-2xl font-bold tabular-nums text-ink">
                       {data.schedulePerformance.totalPersonalActivities}
@@ -258,7 +265,7 @@ export const AnalyticsView: React.FC = () => {
                     </p>
                   </div>
 
-                  <div className="min-w-0 rounded-card border border-line bg-emerald-50/50 p-3.5">
+                  <div className="min-w-0 rounded-card border border-emerald-200 bg-emerald-50/60 p-4 shadow-sm">
                     <dt className="text-xs font-semibold text-emerald-700">Completed</dt>
                     <dd className="mt-1 text-2xl font-bold tabular-nums text-emerald-800">
                       {data.schedulePerformance.completedActivities}
@@ -268,7 +275,7 @@ export const AnalyticsView: React.FC = () => {
                     </p>
                   </div>
 
-                  <div className="min-w-0 rounded-card border border-line bg-amber-50/50 p-3.5">
+                  <div className="min-w-0 rounded-card border border-amber-200 bg-amber-50/60 p-4">
                     <dt className="text-xs font-semibold text-amber-700">Delayed</dt>
                     <dd className="mt-1 text-2xl font-bold tabular-nums text-amber-800">
                       {data.schedulePerformance.delayedActivities}
@@ -276,7 +283,7 @@ export const AnalyticsView: React.FC = () => {
                     <p className="mt-0.5 text-xs text-amber-700">50% adherence credit</p>
                   </div>
 
-                  <div className="min-w-0 rounded-card border border-line bg-rose-50/50 p-3.5">
+                  <div className="min-w-0 rounded-card border border-rose-200 bg-rose-50/60 p-4">
                     <dt className="text-xs font-semibold text-rose-700">Not done</dt>
                     <dd className="mt-1 text-2xl font-bold tabular-nums text-rose-800">
                       {data.schedulePerformance.notDoneActivities}
@@ -284,7 +291,7 @@ export const AnalyticsView: React.FC = () => {
                     <p className="mt-0.5 text-xs text-rose-700">Missed</p>
                   </div>
 
-                  <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5">
+                  <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-4">
                     <dt className="text-xs font-semibold text-ink-muted">Pending</dt>
                     <dd className="mt-1 text-2xl font-bold tabular-nums text-ink">
                       {data.schedulePerformance.pendingActivities}
@@ -292,7 +299,7 @@ export const AnalyticsView: React.FC = () => {
                     <p className="mt-0.5 text-xs text-ink-muted">Remaining</p>
                   </div>
 
-                  <div className="min-w-0 rounded-card border border-line bg-brand-50/40 p-3.5">
+                  <div className="min-w-0 rounded-card border border-brand-200 bg-brand-50/50 p-4">
                     <dt className="text-xs font-semibold text-brand-700">Adherence</dt>
                     <dd className="mt-1 text-2xl font-bold tabular-nums text-brand-800">
                       {data.schedulePerformance.adherencePercentage}%
@@ -320,7 +327,7 @@ export const AnalyticsView: React.FC = () => {
             />
 
             <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="flex items-center gap-3 rounded-card border border-line bg-rose-50/40 p-3.5">
+              <div className="flex items-center gap-3 rounded-card border border-rose-200 bg-rose-50/50 p-4 shadow-sm">
                 <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
                   <Flame className="h-5 w-5" />
                 </span>
@@ -332,7 +339,7 @@ export const AnalyticsView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center gap-3 rounded-card border border-line bg-amber-50/40 p-3.5">
+              <div className="flex items-center gap-3 rounded-card border border-amber-200 bg-amber-50/50 p-4">
                 <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-600">
                   <Award className="h-5 w-5" />
                 </span>
@@ -344,7 +351,7 @@ export const AnalyticsView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center gap-3 rounded-card border border-line bg-emerald-50/40 p-3.5">
+              <div className="flex items-center gap-3 rounded-card border border-emerald-200 bg-emerald-50/50 p-4">
                 <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-600">
                   <CheckCircle2 className="h-5 w-5" />
                 </span>
@@ -358,21 +365,21 @@ export const AnalyticsView: React.FC = () => {
             </dl>
 
             {data.scheduleStreak.weeklyHistory.length > 0 && (
-              <div className="grid grid-cols-7 gap-1.5 sm:gap-2" aria-label="Last 7 days schedule streak">
+              <div className="grid grid-cols-7 gap-1.5 rounded-card border border-line bg-surface-sunken/30 p-2 sm:gap-2.5 sm:p-3" aria-label="Last 7 days schedule streak">
                 {data.scheduleStreak.weeklyHistory.map(day => (
                   <div
                     key={day.date}
                     title={`${day.date}: ${day.hasEligibleActivities ? `${day.completedPersonal}/${day.totalPersonal} (${day.completionPercentage}%)` : 'No personal activities'}`}
                     className={
                       day.isSuccessful
-                        ? 'flex flex-col items-center justify-center rounded-card border border-emerald-300 bg-emerald-50/70 p-2 text-center'
+                        ? 'flex min-h-18 flex-col items-center justify-center rounded-control border border-emerald-300 bg-emerald-50/70 p-2 text-center shadow-sm'
                         : day.hasEligibleActivities
-                        ? 'flex flex-col items-center justify-center rounded-card border border-line bg-surface-sunken/50 p-2 text-center'
-                        : 'flex flex-col items-center justify-center rounded-card border border-dashed border-line bg-surface p-2 text-center opacity-75'
+                        ? 'flex min-h-18 flex-col items-center justify-center rounded-control border border-line bg-surface p-2 text-center'
+                        : 'flex min-h-18 flex-col items-center justify-center rounded-control border border-dashed border-line bg-surface-sunken/40 p-2 text-center opacity-75'
                     }
                   >
                     <span className="text-[11px] font-semibold text-ink-muted">{day.dayName}</span>
-                    <span className="mt-1 flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold">
+                    <span className="mt-1 flex h-7 min-w-7 items-center justify-center rounded-full bg-surface text-xs font-bold shadow-sm">
                       {day.isSuccessful ? (
                         <Check className="h-4 w-4 text-emerald-700" aria-label="Successful" />
                       ) : day.hasEligibleActivities ? (
@@ -381,6 +388,7 @@ export const AnalyticsView: React.FC = () => {
                         <span className="text-ink-subtle">—</span>
                       )}
                     </span>
+                    {day.hasEligibleActivities && <span className="mt-1 text-[10px] font-medium text-ink-muted">{day.completedPersonal}/{day.totalPersonal}</span>}
                   </div>
                 ))}
               </div>
@@ -403,28 +411,28 @@ export const AnalyticsView: React.FC = () => {
             ) : (
               <div className="space-y-4">
                 <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                  <div className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5">
+                  <div className="min-w-0 rounded-card border border-brand-200 bg-brand-50/40 p-4">
                     <dt className="text-xs font-semibold text-ink-muted">Total linked work</dt>
                     <dd className="mt-1 text-xl font-bold tabular-nums text-ink">
                       {Math.floor(data.scheduleLinkedWork.totalMinutes / 60)}h {data.scheduleLinkedWork.totalMinutes % 60}m
                     </dd>
                     <p className="mt-0.5 text-xs text-ink-muted">{data.scheduleLinkedWork.sessionCount} sessions</p>
                   </div>
-                  <div className="min-w-0 rounded-card border border-line bg-blue-50/40 p-3.5">
+                  <div className="min-w-0 rounded-card border border-blue-200 bg-blue-50/50 p-4">
                     <dt className="text-xs font-semibold text-blue-700">Tasks</dt>
                     <dd className="mt-1 text-xl font-bold tabular-nums text-blue-900">
                       {data.scheduleLinkedWork.byType.task.minutes}m
                     </dd>
                     <p className="mt-0.5 text-xs text-blue-700">{data.scheduleLinkedWork.byType.task.count} sessions</p>
                   </div>
-                  <div className="min-w-0 rounded-card border border-line bg-violet-50/40 p-3.5">
+                  <div className="min-w-0 rounded-card border border-violet-200 bg-violet-50/50 p-4">
                     <dt className="text-xs font-semibold text-violet-700">Roadmap</dt>
                     <dd className="mt-1 text-xl font-bold tabular-nums text-violet-900">
                       {data.scheduleLinkedWork.byType.roadmap.minutes}m
                     </dd>
                     <p className="mt-0.5 text-xs text-violet-700">{data.scheduleLinkedWork.byType.roadmap.count} sessions</p>
                   </div>
-                  <div className="min-w-0 rounded-card border border-line bg-cyan-50/40 p-3.5">
+                  <div className="min-w-0 rounded-card border border-cyan-200 bg-cyan-50/50 p-4">
                     <dt className="text-xs font-semibold text-cyan-700">Learning</dt>
                     <dd className="mt-1 text-xl font-bold tabular-nums text-cyan-900">
                       {data.scheduleLinkedWork.byType.learning.minutes}m
@@ -435,7 +443,8 @@ export const AnalyticsView: React.FC = () => {
 
                 <div className="space-y-3">
                   {data.scheduleLinkedWork.bySchedule.map(group => (
-                    <div key={group.timetableEntryId} className="rounded-card border border-line bg-surface p-3.5 space-y-2">
+                    <div key={group.timetableEntryId} className="relative overflow-hidden rounded-card border border-line bg-surface p-4 shadow-sm space-y-3">
+                      <span aria-hidden="true" className="absolute inset-y-0 left-0 w-1 bg-brand-500" />
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p className="font-semibold text-sm text-ink truncate">{group.scheduleTitle}</p>
@@ -448,7 +457,7 @@ export const AnalyticsView: React.FC = () => {
                       </div>
                       <ul className="divide-y divide-line/60 border-t border-line pt-2 text-xs">
                         {group.activities.map(act => (
-                          <li key={act.timeRecordId} className="flex items-center justify-between gap-2 py-1.5">
+                          <li key={act.timeRecordId} className="flex items-center justify-between gap-2 py-2">
                             <span className="flex min-w-0 items-center gap-2">
                               <Badge tone={act.sourceType === 'learning' ? 'info' : act.sourceType === 'roadmap' ? 'brand' : 'neutral'}>
                                 {act.sourceType}
@@ -540,7 +549,7 @@ export const AnalyticsView: React.FC = () => {
           {/* 3. Actual Time Tracking */}
           <section aria-labelledby="actual-tracking-title" className="min-w-0 space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Card className="flex items-center gap-4 p-4 rounded-2xl min-w-0">
+              <Card className="flex items-center gap-4 border-blue-200 bg-blue-50/35 p-4 min-w-0">
                 <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
                   <Clock className="h-6 w-6" />
                 </span>
@@ -555,7 +564,7 @@ export const AnalyticsView: React.FC = () => {
                 </div>
               </Card>
 
-              <Card className="flex items-center gap-4 p-4 rounded-2xl min-w-0">
+              <Card className="flex items-center gap-4 border-amber-200 bg-amber-50/35 p-4 min-w-0">
                 <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-50 text-amber-600">
                   <Trophy className="h-6 w-6" />
                 </span>
@@ -584,7 +593,7 @@ export const AnalyticsView: React.FC = () => {
                   </p>
                 ) : (
                   <>
-                    <div className="mt-4 h-52 w-full min-w-0 overflow-hidden" aria-hidden="true">
+                    <div className="relative mt-4 h-56 w-full min-w-0 overflow-hidden" aria-hidden="true">
                       <ResponsiveContainer width="100%" height="100%">
                         <PieChart accessibilityLayer={false}>
                           <Pie
@@ -603,6 +612,10 @@ export const AnalyticsView: React.FC = () => {
                           <Tooltip contentStyle={TOOLTIP_STYLE} />
                         </PieChart>
                       </ResponsiveContainer>
+                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                        <span className="text-xl font-bold tabular-nums text-ink">{actualHours}h</span>
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-ink-muted">Tracked</span>
+                      </div>
                     </div>
 
                     <ul
@@ -648,9 +661,9 @@ export const AnalyticsView: React.FC = () => {
                     No tracked time recorded in this period yet.
                   </p>
                 ) : (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                     {sourceBreakdown.map(src => (
-                      <div key={src.key} className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5 space-y-2">
+                      <div key={src.key} className="min-w-0 rounded-card border border-line bg-surface-sunken/40 p-3.5 space-y-2 transition-shadow hover:shadow-card">
                         <div className="flex items-center justify-between gap-2 text-xs">
                           <span className="flex min-w-0 items-center gap-1.5 font-semibold text-ink">
                             <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: src.color }} />
@@ -678,7 +691,7 @@ export const AnalyticsView: React.FC = () => {
           {/* 4. Productivity Comparison */}
           <section aria-labelledby="productivity-comparison-title" className="min-w-0 space-y-6">
             <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <Card className="flex items-center gap-4 p-4 rounded-2xl min-w-0">
+              <Card className="flex items-center gap-4 border-slate-200 bg-slate-50/60 p-4 min-w-0">
                 <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-slate-700">
                   <Clock className="h-6 w-6" />
                 </span>
@@ -689,7 +702,7 @@ export const AnalyticsView: React.FC = () => {
                 </div>
               </Card>
 
-              <Card className="flex items-center gap-4 p-4 rounded-2xl min-w-0">
+              <Card className="flex items-center gap-4 border-emerald-200 bg-emerald-50/45 p-4 min-w-0">
                 <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
                   <CalendarCheck2 className="h-6 w-6" />
                 </span>
@@ -704,7 +717,7 @@ export const AnalyticsView: React.FC = () => {
                 </div>
               </Card>
 
-              <Card className="flex items-center gap-4 p-4 rounded-2xl min-w-0">
+              <Card className="flex items-center gap-4 border-blue-200 bg-blue-50/45 p-4 min-w-0">
                 <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
                   <TrendingUp className="h-6 w-6" />
                 </span>
@@ -715,7 +728,7 @@ export const AnalyticsView: React.FC = () => {
                 </div>
               </Card>
 
-              <Card className="flex items-center gap-4 p-4 rounded-2xl min-w-0">
+              <Card className="flex items-center gap-4 border-rose-200 bg-rose-50/45 p-4 min-w-0">
                 <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
                   <Flame className="h-6 w-6" />
                 </span>
@@ -732,7 +745,7 @@ export const AnalyticsView: React.FC = () => {
             </dl>
 
             {/* Daily Bar Chart */}
-            <Card as="section" aria-labelledby="productivity-comparison-title" className="min-w-0">
+            <Card as="section" aria-labelledby="productivity-comparison-title" className="min-w-0 border-brand-200/70 shadow-lift">
               <SectionHeading
                 id="productivity-comparison-title"
                 title="Daily time: planned vs actual (hours)"
@@ -753,14 +766,14 @@ export const AnalyticsView: React.FC = () => {
 
               {hasDailyData ? (
                 <>
-                  <div className="mt-5 h-64 sm:h-72 w-full min-w-0 overflow-hidden" aria-hidden="true">
+                  <div className="mt-5 h-68 sm:h-76 w-full min-w-0 overflow-hidden rounded-card border border-line bg-surface-sunken/25 px-1 pt-2" aria-hidden="true">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart accessibilityLayer={false} data={chartDataWeekly} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>
-                        <XAxis dataKey="name" stroke={AXIS_TEXT} tick={{ fill: AXIS_TEXT }} fontSize={11} tickLine={false} />
-                        <YAxis stroke={AXIS_TEXT} tick={{ fill: AXIS_TEXT }} fontSize={11} tickLine={false} />
+                      <BarChart accessibilityLayer={false} data={chartDataWeekly} margin={{ top: 10, right: 12, left: -12, bottom: 0 }} barGap={5}>
+                        <XAxis dataKey="name" stroke={AXIS_TEXT} tick={{ fill: AXIS_TEXT }} fontSize={11} tickLine={false} axisLine={false} />
+                        <YAxis stroke={AXIS_TEXT} tick={{ fill: AXIS_TEXT }} fontSize={11} tickLine={false} axisLine={false} tickFormatter={value => `${value}h`} />
                         <Tooltip contentStyle={TOOLTIP_STYLE} cursor={{ fill: 'rgb(15 23 42 / 0.06)' }} />
-                        <Bar dataKey="Planned" fill={PLANNED_FILL} radius={[4, 4, 0, 0]} isAnimationActive={!reducedMotion} />
-                        <Bar dataKey="Actual" fill={ACTUAL_FILL} radius={[4, 4, 0, 0]} isAnimationActive={!reducedMotion} />
+                        <Bar dataKey="Planned" fill={PLANNED_FILL} radius={[5, 5, 0, 0]} maxBarSize={28} isAnimationActive={!reducedMotion} />
+                        <Bar dataKey="Actual" fill={ACTUAL_FILL} radius={[5, 5, 0, 0]} maxBarSize={28} isAnimationActive={!reducedMotion} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Clock, AlertCircle, XCircle, Play } from 'lucide-react';
+import { Check, Clock, AlertCircle, XCircle } from 'lucide-react';
 import {
   canUpdateActivityStatus,
   normalizePersonalActivityStatus,
@@ -286,7 +286,6 @@ export const ScheduleExecutionControls: React.FC<ScheduleExecutionControlsProps>
           busy && 'cursor-not-allowed opacity-60'
         )}
       >
-        <Play aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         <span>{isAfterStart ? 'Start (Delayed)' : 'Start'}</span>
       </button>
     </div>
