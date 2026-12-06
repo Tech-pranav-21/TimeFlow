@@ -622,8 +622,8 @@ export interface ScheduleStreakStats {
 export interface PeriodComparisonMetric {
   current: number;
   previous: number;
-  absoluteChange: number | null;
-  percentageChange: number | null;
+  absoluteChange?: number | null;
+  percentageChange?: number | null;
   direction: 'up' | 'down' | 'neutral' | 'unavailable';
   available: boolean;
   hasCurrentData: boolean;

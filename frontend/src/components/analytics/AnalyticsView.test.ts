@@ -436,3 +436,199 @@ test('api.getAnalytics("custom") queries /analytics/range with startDate and end
     globalThis.fetch = originalFetch;
   }
 });
+
+test('formatComparisonSummary does not crash when percentageChange or absoluteChange are omitted (undefined) by backend m()', () => {
+  // Reproduces exact production crash: backend ApiSupport.m() omits null keys from JSON,
+  // so percentageChange arrives as undefined when previous === 0 and available === true.
+  const omittedPctMetric = {
+    current: 2.5,
+    previous: 0,
+    absoluteChange: 2.5,
+    direction: 'up' as const,
+    available: true,
+    hasCurrentData: true,
+    hasPreviousData: true,
+    unit: 'h',
+  };
+  assert.deepEqual(formatComparisonSummary(omittedPctMetric, { neutralPolarity: true }), {
+    currentLabel: '2.5h',
+    previousLabel: '0.0h',
+    deltaLabel: '+2.5h',
+    directionLabel: 'Increased',
+    percentLabel: null,
+    tone: 'informative',
+  });
+
+  // Unavailable metric with both absoluteChange and percentageChange omitted by backend m()
+  const unavailableOmittedMetric = {
+    current: 0,
+    previous: 0,
+    direction: 'unavailable' as const,
+    available: false,
+    hasCurrentData: false,
+    hasPreviousData: false,
+    unit: '%',
+  };
+  assert.deepEqual(formatComparisonSummary(unavailableOmittedMetric), {
+    currentLabel: 'No data',
+    previousLabel: 'No data',
+    deltaLabel: 'Unavailable',
+    directionLabel: 'Unavailable',
+    percentLabel: null,
+    tone: 'unavailable',
+  });
+
+  // Missing numeric current/previous values preserve 'No data' instead of crashing or showing 0
+  const missingNumericMetric = {
+    current: undefined as unknown as number,
+    previous: undefined as unknown as number,
+    absoluteChange: undefined,
+    percentageChange: undefined,
+    direction: 'unavailable' as const,
+    available: true,
+    hasCurrentData: true,
+    hasPreviousData: true,
+    unit: 'h',
+  };
+  assert.deepEqual(formatComparisonSummary(missingNumericMetric, { neutralPolarity: true }), {
+    currentLabel: 'No data',
+    previousLabel: 'No data',
+    deltaLabel: 'Unavailable',
+    directionLabel: 'Unavailable',
+    percentLabel: null,
+    tone: 'unavailable',
+  });
+
+  // Null metric itself
+  assert.deepEqual(formatComparisonSummary(null), {
+    currentLabel: 'No data',
+    previousLabel: 'No data',
+    deltaLabel: 'Unavailable',
+    directionLabel: 'Unavailable',
+    percentLabel: null,
+    tone: 'unavailable',
+  });
+});
+
+test('api.getAnalytics normalizes omitted periodComparison nulls, missing schedulePerformance fields, and missing diagnostic breakdowns across timeframes', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/analytics/weekly')) {
+      return new Response(JSON.stringify({
+        weekLabel: '2026-09-09 to 2026-09-15',
+        tasksCompleted: 0,
+        totalTasks: 0,
+        plannedMinutes: 0,
+        actualMinutes: 150,
+        consistencyScore: 0,
+        schedulePerformance: {
+          totalPersonalActivities: 2,
+          completedActivities: 1,
+          delayedActivities: 0,
+          notDoneActivities: 1,
+          pendingActivities: 0,
+          adherencePercentage: 50,
+          completionPercentage: 50,
+          // plannedPersonalMinutes & plannedPersonalHours intentionally omitted
+        },
+        periodComparison: {
+          periodType: 'week',
+          currentPeriod: { startDate: '2026-09-09', endDate: '2026-09-15' },
+          previousPeriod: { startDate: '2026-09-02', endDate: '2026-09-08' },
+          scheduleAdherence: {
+            current: 50, previous: 0, absoluteChange: 50,
+            // percentageChange omitted because previous === 0
+            direction: 'up', available: true, hasCurrentData: true, hasPreviousData: true, unit: '%',
+          },
+          actualTrackedHours: {
+            current: 2.5, previous: 0, absoluteChange: 2.5,
+            direction: 'up', available: true, hasCurrentData: true, hasPreviousData: true, unit: 'h',
+          },
+          taskCompletion: {
+            current: 0, previous: 0,
+            // both absoluteChange and percentageChange omitted
+            direction: 'unavailable', available: false, hasCurrentData: false, hasPreviousData: false, unit: '%',
+          },
+        },
+        plannedTimeDiagnostics: {
+          totalPersonalActivities: 2,
+          totalPlannedMinutes: 120,
+          missedActivities: 1,
+          missedPlannedMinutes: 60,
+          delayedStartActivities: 0,
+          // byCategory and byTimeOfDay intentionally omitted
+        },
+        categoryDistribution: [],
+        dailyData: [],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.includes('/analytics/monthly')) {
+      return new Response(JSON.stringify({
+        month: '2026-09',
+        completedTasks: 0,
+        totalTasks: 0,
+        plannedMinutes: 0,
+        actualMinutes: 0,
+        consistencyScore: 0,
+        timeByCategory: [],
+        trendDays: [],
+        periodComparison: {
+          periodType: 'month',
+          currentPeriod: { startDate: '2026-09-01', endDate: '2026-09-30' },
+          previousPeriod: { startDate: '2026-08-01', endDate: '2026-08-31' },
+          scheduleAdherence: {
+            current: 0, previous: 0, direction: 'unavailable', available: false,
+            hasCurrentData: false, hasPreviousData: false, unit: '%',
+          },
+          actualTrackedHours: {
+            current: 0, previous: 0, direction: 'unavailable', available: false,
+            hasCurrentData: false, hasPreviousData: false, unit: 'h',
+          },
+          taskCompletion: {
+            current: 0, previous: 0, direction: 'unavailable', available: false,
+            hasCurrentData: false, hasPreviousData: false, unit: '%',
+          },
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    // custom / range empty analytics
+    return new Response(JSON.stringify({
+      startDate: '2026-09-01',
+      endDate: '2026-09-07',
+      dayCount: 7,
+      timezone: 'Asia/Kolkata',
+      plannedMinutes: 0,
+      actualMinutes: 0,
+      tasksCompleted: 0,
+      totalTasks: 0,
+      consistencyScore: 0,
+      categoryDistribution: [],
+      dailyData: [],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+
+  try {
+    const weeklyRes = await api.getAnalytics('week', '2026-09-15');
+    assert.equal(weeklyRes.schedulePerformance.plannedPersonalHours, 0);
+    assert.equal(weeklyRes.periodComparison?.scheduleAdherence.percentageChange, null);
+    assert.equal(weeklyRes.periodComparison?.actualTrackedHours.percentageChange, null);
+    assert.equal(weeklyRes.periodComparison?.taskCompletion.absoluteChange, null);
+    assert.deepEqual(weeklyRes.plannedTimeDiagnostics?.byCategory, []);
+    assert.deepEqual(weeklyRes.plannedTimeDiagnostics?.byTimeOfDay, []);
+    assert.equal(formatComparisonSummary(weeklyRes.periodComparison!.actualTrackedHours, { neutralPolarity: true }).percentLabel, null);
+    assert.equal(formatComparisonSummary(weeklyRes.periodComparison!.taskCompletion).deltaLabel, 'Unavailable');
+
+    const monthlyRes = await api.getAnalytics('month', '2026-09-15');
+    assert.equal(monthlyRes.periodComparison?.scheduleAdherence.available, false);
+    assert.equal(monthlyRes.periodComparison?.scheduleAdherence.absoluteChange, null);
+    assert.deepEqual(monthlyRes.dailyComparison, []);
+
+    const customRes = await api.getAnalytics('custom', '2026-09-15', { startDate: '2026-09-01', endDate: '2026-09-07' });
+    assert.equal(customRes.summary.totalPlannedMinutes, 0);
+    assert.equal(customRes.summary.totalActualMinutes, 0);
+    assert.equal(customRes.schedulePerformance.plannedPersonalHours, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

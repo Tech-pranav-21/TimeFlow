@@ -74,8 +74,42 @@ export function buildSourceBreakdown(timeBySource: TimeBySource | undefined, tot
   }).filter(item => item.minutes > 0);
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function safeNumber(value: unknown, fallback = 0): number {
+  return isFiniteNumber(value) ? value : fallback;
+}
+
+class AnalyticsSectionBoundary extends React.Component<
+  { title: string; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  declare readonly props: { title: string; children: React.ReactNode };
+  state: { hasError: boolean } = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <Card as="section" className="min-w-0 border-line bg-surface-sunken/35 p-4">
+          <p className="text-sm font-semibold text-ink">{this.props.title}</p>
+          <p className="mt-1 text-xs text-ink-muted">
+            This analytics section could not be displayed due to incomplete data.
+          </p>
+        </Card>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function formatMinutesCompact(minutes: number): string {
-  const mins = Math.max(0, Math.round(minutes));
+  const mins = Math.max(0, Math.round(safeNumber(minutes, 0)));
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   if (h === 0) return `${m}m`;
@@ -84,7 +118,7 @@ export function formatMinutesCompact(minutes: number): string {
 }
 
 export function formatComparisonSummary(
-  metric: PeriodComparisonMetric,
+  metric: PeriodComparisonMetric | null | undefined,
   options?: { neutralPolarity?: boolean }
 ): {
   currentLabel: string;
@@ -94,12 +128,26 @@ export function formatComparisonSummary(
   percentLabel: string | null;
   tone: 'positive' | 'negative' | 'neutral' | 'informative' | 'unavailable';
 } {
+  if (!metric) {
+    return {
+      currentLabel: 'No data',
+      previousLabel: 'No data',
+      deltaLabel: 'Unavailable',
+      directionLabel: 'Unavailable',
+      percentLabel: null,
+      tone: 'unavailable',
+    };
+  }
+
   const neutralPolarity = options?.neutralPolarity ?? metric.unit === 'h';
-  const fmtVal = (v: number) => (metric.unit === 'h' ? `${v.toFixed(1)}h` : `${Math.round(v)}%`);
+  const fmtVal = (v: unknown) => {
+    if (!isFiniteNumber(v)) return 'No data';
+    return metric.unit === 'h' ? `${v.toFixed(1)}h` : `${Math.round(v)}%`;
+  };
   const currentLabel = metric.hasCurrentData ? fmtVal(metric.current) : 'No data';
   const previousLabel = metric.hasPreviousData ? fmtVal(metric.previous) : 'No data';
 
-  if (!metric.available || metric.absoluteChange === null) {
+  if (!metric.available || !isFiniteNumber(metric.absoluteChange)) {
     return {
       currentLabel,
       previousLabel,
@@ -116,7 +164,7 @@ export function formatComparisonSummary(
     ? `${sign}${abs.toFixed(1)}h`
     : `${sign}${Math.round(abs)} pp`;
 
-  const percentLabel = metric.percentageChange !== null
+  const percentLabel = isFiniteNumber(metric.percentageChange)
     ? `${metric.percentageChange > 0 ? '+' : ''}${metric.percentageChange.toFixed(1)}% relative`
     : null;
 
@@ -258,43 +306,46 @@ export const AnalyticsView: React.FC = () => {
     }
   }, [data, activeRange, appTimezone, timeframe, showToast]);
 
-  const plannedHoursNum = data ? data.summary.totalPlannedMinutes / 60 : 0;
-  const actualHoursNum = data ? data.summary.totalActualMinutes / 60 : 0;
+  const plannedHoursNum = safeNumber(data?.summary?.totalPlannedMinutes, 0) / 60;
+  const actualHoursNum = safeNumber(data?.summary?.totalActualMinutes, 0) / 60;
   const plannedHours = plannedHoursNum.toFixed(1);
   const actualHours = actualHoursNum.toFixed(1);
-  const totalActualMins = data?.summary.totalActualMinutes ?? 0;
+  const totalActualMins = safeNumber(data?.summary?.totalActualMinutes, 0);
   const actualH = Math.floor(totalActualMins / 60);
   const actualM = totalActualMins % 60;
 
   const chartDataWeekly = useMemo(() => {
     return (data?.dailyComparison || []).map(d => ({
-      name: d.dayName,
-      date: d.date,
-      Planned: Number((d.plannedMinutes / 60).toFixed(1)),
-      Actual: Number((d.actualMinutes / 60).toFixed(1)),
-      isProductive: d.isProductive,
+      name: d.dayName ?? '',
+      date: d.date ?? '',
+      Planned: Number((safeNumber(d.plannedMinutes, 0) / 60).toFixed(1)),
+      Actual: Number((safeNumber(d.actualMinutes, 0) / 60).toFixed(1)),
+      isProductive: Boolean(d.isProductive),
     }));
   }, [data]);
 
   const scheduleRingData = useMemo(() => {
-    if (!data) return [];
+    if (!data?.schedulePerformance) return [];
     const sp = data.schedulePerformance;
     return [
-      { name: 'Completed', value: sp.completedActivities, color: '#059669' },
-      { name: 'Delayed', value: sp.delayedActivities, color: '#d97706' },
-      { name: 'Not Done', value: sp.notDoneActivities, color: '#e11d48' },
-      { name: 'Pending', value: sp.pendingActivities, color: '#94a3b8' },
+      { name: 'Completed', value: safeNumber(sp.completedActivities, 0), color: '#059669' },
+      { name: 'Delayed', value: safeNumber(sp.delayedActivities, 0), color: '#d97706' },
+      { name: 'Not Done', value: safeNumber(sp.notDoneActivities, 0), color: '#e11d48' },
+      { name: 'Pending', value: safeNumber(sp.pendingActivities, 0), color: '#94a3b8' },
     ].filter(x => x.value > 0);
   }, [data]);
 
   const pieDataCategory = useMemo(() => {
-    return (data?.categoryDistribution || []).map(c => ({
-      name: c.categoryName,
-      value: Number((c.minutes / 60).toFixed(1)),
-      minutes: c.minutes,
-      color: c.color,
-      percentage: c.percentage,
-    }));
+    return (data?.categoryDistribution || []).map(c => {
+      const mins = safeNumber(c.minutes, 0);
+      return {
+        name: c.categoryName ?? 'Uncategorized',
+        value: Number((mins / 60).toFixed(1)),
+        minutes: mins,
+        color: c.color ?? '#64748b',
+        percentage: safeNumber(c.percentage, 0),
+      };
+    });
   }, [data]);
 
   const sourceBreakdown = useMemo(
@@ -403,6 +454,7 @@ export const AnalyticsView: React.FC = () => {
       ) : (
         <>
           {/* 1. Schedule Performance + Completion Ring */}
+          <AnalyticsSectionBoundary title="Schedule performance">
           <Card as="section" aria-labelledby="schedule-performance-title" className="min-w-0 space-y-5 border-brand-200/70 shadow-lift">
             <SectionHeading
               id="schedule-performance-title"
@@ -467,7 +519,7 @@ export const AnalyticsView: React.FC = () => {
                       {data.schedulePerformance.totalPersonalActivities}
                     </dd>
                     <p className="mt-0.5 text-xs text-ink-muted">
-                      {data.schedulePerformance.plannedPersonalHours.toFixed(1)}h planned
+                      {safeNumber(data.schedulePerformance?.plannedPersonalHours, 0).toFixed(1)}h planned
                     </p>
                   </div>
 
@@ -529,15 +581,17 @@ export const AnalyticsView: React.FC = () => {
               </div>
             )}
           </Card>
+          </AnalyticsSectionBoundary>
 
           {/* 1a-2. Period-over-Period Comparison (Weekly & Monthly) */}
           {data.periodComparison && (
+            <AnalyticsSectionBoundary title="Period-over-period comparison">
             <Card as="section" aria-labelledby="period-comparison-title" className="min-w-0 space-y-4">
               <SectionHeading
                 id="period-comparison-title"
                 icon={<TrendingUp />}
                 title={data.periodComparison.periodType === 'week' ? 'Week-over-week comparison' : 'Month-over-month comparison'}
-                description={`Comparing ${data.periodComparison.currentPeriod.startDate} – ${data.periodComparison.currentPeriod.endDate} against ${data.periodComparison.previousPeriod.startDate} – ${data.periodComparison.previousPeriod.endDate}.`}
+                description={`Comparing ${data.periodComparison.currentPeriod?.startDate ?? ''} – ${data.periodComparison.currentPeriod?.endDate ?? ''} against ${data.periodComparison.previousPeriod?.startDate ?? ''} – ${data.periodComparison.previousPeriod?.endDate ?? ''}.`}
               />
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -549,6 +603,7 @@ export const AnalyticsView: React.FC = () => {
                   ] as const
                 ).map(item => {
                   const summary = formatComparisonSummary(item.metric, { neutralPolarity: item.neutralPolarity });
+                  const direction = item.metric?.direction ?? 'unavailable';
                   const badgeTone =
                     summary.tone === 'positive'
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -565,9 +620,9 @@ export const AnalyticsView: React.FC = () => {
                       <div className="flex items-start justify-between gap-2">
                         <p className="text-xs font-semibold text-ink-muted">{item.label}</p>
                         <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${badgeTone}`}>
-                          {item.metric.direction === 'up' && <ArrowUpRight className="h-3 w-3" aria-hidden="true" />}
-                          {item.metric.direction === 'down' && <ArrowDownRight className="h-3 w-3" aria-hidden="true" />}
-                          {(item.metric.direction === 'neutral' || item.metric.direction === 'unavailable') && <Minus className="h-3 w-3" aria-hidden="true" />}
+                          {direction === 'up' && <ArrowUpRight className="h-3 w-3" aria-hidden="true" />}
+                          {direction === 'down' && <ArrowDownRight className="h-3 w-3" aria-hidden="true" />}
+                          {(direction === 'neutral' || direction === 'unavailable') && <Minus className="h-3 w-3" aria-hidden="true" />}
                           {badgeText}
                         </span>
                       </div>
@@ -583,10 +638,12 @@ export const AnalyticsView: React.FC = () => {
                 })}
               </div>
             </Card>
+            </AnalyticsSectionBoundary>
           )}
 
           {/* 1a-3. Where Planned Time Is Lost */}
           {data.plannedTimeDiagnostics && (
+            <AnalyticsSectionBoundary title="Where planned time is lost">
             <Card as="section" aria-labelledby="planned-time-diagnostics-title" className="min-w-0 space-y-4">
               <SectionHeading
                 id="planned-time-diagnostics-title"
@@ -630,7 +687,7 @@ export const AnalyticsView: React.FC = () => {
                     <div className="min-w-0 rounded-card border border-line bg-surface-sunken/25 p-4">
                       <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">By schedule category</h3>
                       <div className="mt-3 space-y-2.5">
-                        {data.plannedTimeDiagnostics.byCategory.map(bucket => (
+                        {(data.plannedTimeDiagnostics.byCategory ?? []).map(bucket => (
                           <div key={bucket.key} className="flex items-center justify-between gap-2 text-xs">
                             <div className="flex min-w-0 items-center gap-2">
                               <span
@@ -658,7 +715,7 @@ export const AnalyticsView: React.FC = () => {
                     <div className="min-w-0 rounded-card border border-line bg-surface-sunken/25 p-4">
                       <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">By time of day</h3>
                       <div className="mt-3 space-y-2.5">
-                        {data.plannedTimeDiagnostics.byTimeOfDay.map(bucket => (
+                        {(data.plannedTimeDiagnostics.byTimeOfDay ?? []).map(bucket => (
                           <div key={bucket.key} className="flex items-center justify-between gap-2 text-xs">
                             <div className="flex min-w-0 items-center gap-2">
                               <span className="truncate font-medium text-ink">{bucket.label}</span>
@@ -681,9 +738,11 @@ export const AnalyticsView: React.FC = () => {
                 </div>
               )}
             </Card>
+            </AnalyticsSectionBoundary>
           )}
 
           {/* 1b. Schedule Streak Section */}
+          <AnalyticsSectionBoundary title="Schedule streak">
           <Card as="section" aria-labelledby="schedule-streak-title" className="min-w-0 space-y-4">
             <SectionHeading
               id="schedule-streak-title"
@@ -730,7 +789,7 @@ export const AnalyticsView: React.FC = () => {
               </div>
             </dl>
 
-            {(data.scheduleStreak.thirtyDayHistory ?? data.scheduleStreak.weeklyHistory).length > 0 && (
+            {(data.scheduleStreak?.thirtyDayHistory ?? data.scheduleStreak?.weeklyHistory ?? []).length > 0 && (
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
                   <span className="font-semibold text-ink">
@@ -759,7 +818,7 @@ export const AnalyticsView: React.FC = () => {
                   className="grid grid-cols-5 gap-1.5 rounded-card border border-line bg-surface-sunken/30 p-2 sm:grid-cols-6 sm:gap-2 sm:p-3 md:grid-cols-10"
                   aria-label="30-day schedule streak calendar"
                 >
-                  {(data.scheduleStreak.thirtyDayHistory ?? data.scheduleStreak.weeklyHistory).map(day => {
+                  {(data.scheduleStreak?.thirtyDayHistory ?? data.scheduleStreak?.weeklyHistory ?? []).map(day => {
                     const state = classifyStreakDayState(day);
                     const cellClass =
                       state === 'successful'
@@ -805,8 +864,10 @@ export const AnalyticsView: React.FC = () => {
               </div>
             )}
           </Card>
+          </AnalyticsSectionBoundary>
 
           {/* 1c. Work Performed Within Schedule */}
+          <AnalyticsSectionBoundary title="Work performed within schedule">
           <Card as="section" aria-labelledby="schedule-linked-work-title" className="min-w-0 space-y-4">
             <SectionHeading
               id="schedule-linked-work-title"
@@ -887,8 +948,10 @@ export const AnalyticsView: React.FC = () => {
               </div>
             )}
           </Card>
+          </AnalyticsSectionBoundary>
 
           {/* 2. Task Performance */}
+          <AnalyticsSectionBoundary title="Task performance">
           <Card as="section" aria-labelledby="task-performance-title" className="min-w-0 space-y-4">
             <SectionHeading
               id="task-performance-title"
@@ -956,8 +1019,10 @@ export const AnalyticsView: React.FC = () => {
               </div>
             </dl>
           </Card>
+          </AnalyticsSectionBoundary>
 
           {/* 3. Actual Time Tracking */}
+          <AnalyticsSectionBoundary title="Actual time tracking">
           <section aria-labelledby="actual-tracking-title" className="min-w-0 space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Card className="flex items-center gap-4 border-blue-200 bg-blue-50/35 p-4 min-w-0">
@@ -1098,8 +1163,10 @@ export const AnalyticsView: React.FC = () => {
               </Card>
             </div>
           </section>
+          </AnalyticsSectionBoundary>
 
           {/* 4. Productivity Comparison */}
+          <AnalyticsSectionBoundary title="Productivity comparison">
           <section aria-labelledby="productivity-comparison-title" className="min-w-0 space-y-6">
             <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <Card className="flex items-center gap-4 border-slate-200 bg-slate-50/60 p-4 min-w-0">
@@ -1241,7 +1308,7 @@ export const AnalyticsView: React.FC = () => {
                     </thead>
                     <tbody className="divide-y divide-line bg-surface">
                       {chartDataWeekly.map((row, idx) => {
-                        const diff = Number((row.Actual - row.Planned).toFixed(1));
+                        const diff = Number((safeNumber(row.Actual, 0) - safeNumber(row.Planned, 0)).toFixed(1));
                         return (
                           <tr key={idx} className="hover:bg-surface-sunken/40 transition-colors">
                             <td className="px-3 py-3 sm:px-4 font-semibold text-ink">{row.name}</td>
@@ -1274,21 +1341,22 @@ export const AnalyticsView: React.FC = () => {
             )}
 
             {/* Productivity Insights */}
+            <AnalyticsSectionBoundary title="Data-driven productivity insights">
             <Card as="section" aria-labelledby="insights-title" className="min-w-0">
               <SectionHeading
                 id="insights-title"
                 icon={<Lightbulb />}
                 title="Data-driven productivity insights"
-                description={data.consistency.description}
+                description={data.consistency?.description ?? ''}
               />
 
-              {data.insights.length === 0 ? (
+              {(data.insights ?? []).length === 0 ? (
                 <p className="mt-4 rounded-control bg-surface-sunken px-4 py-6 text-center text-sm text-ink-muted">
                   No insights yet. Schedule activities, complete tasks, or track time to see them.
                 </p>
               ) : (
                 <ul className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-                  {data.insights.map((insight, idx) => (
+                  {(data.insights ?? []).map((insight, idx) => (
                     <li
                       key={idx}
                       className="flex items-start gap-3 rounded-card border border-line bg-surface-sunken/40 p-4 transition-all hover:bg-surface hover:shadow-card"
@@ -1302,7 +1370,9 @@ export const AnalyticsView: React.FC = () => {
                 </ul>
               )}
             </Card>
+            </AnalyticsSectionBoundary>
           </section>
+          </AnalyticsSectionBoundary>
         </>
       )}
     </div>

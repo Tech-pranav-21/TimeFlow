@@ -201,6 +201,49 @@ export function apiUrl(path: string): string {
   return `${base}${cleanPath}`;
 }
 
+function finiteOr(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function nullableFinite(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function normalizeComparisonMetric(
+  metric: Partial<ProductivityAnalytics['periodComparison']>['scheduleAdherence'] | undefined,
+  defaultUnit: string
+) {
+  if (!metric) {
+    return {
+      current: 0,
+      previous: 0,
+      absoluteChange: null,
+      percentageChange: null,
+      direction: 'unavailable' as const,
+      available: false,
+      hasCurrentData: false,
+      hasPreviousData: false,
+      unit: defaultUnit,
+    };
+  }
+  const hasCurrentData = Boolean(metric.hasCurrentData);
+  const hasPreviousData = Boolean(metric.hasPreviousData);
+  const absoluteChange = nullableFinite(metric.absoluteChange);
+  const percentageChange = nullableFinite(metric.percentageChange);
+  const available = Boolean(metric.available) && absoluteChange !== null;
+  return {
+    current: finiteOr(metric.current, 0),
+    previous: finiteOr(metric.previous, 0),
+    absoluteChange,
+    percentageChange,
+    direction: metric.direction ?? 'unavailable',
+    available,
+    hasCurrentData,
+    hasPreviousData,
+    unit: metric.unit ?? defaultUnit,
+  };
+}
+
 function assembleAnalytics(
   timeframe: 'today' | 'week' | 'month' | 'custom',
   src: {
@@ -223,68 +266,159 @@ function assembleAnalytics(
     timeBySource?: ProductivityAnalytics['timeBySource'];
   }
 ): ProductivityAnalytics {
-  const completionRate = src.totalTasks > 0 ? Math.round((src.completedTasks / src.totalTasks) * 100) : 0;
-  const ratio = src.totalPlannedMinutes > 0 ? Math.round((src.totalActualMinutes / src.totalPlannedMinutes) * 100) : 0;
-  const catTotal = src.categories.reduce((acc, c) => acc + c.minutes, 0);
+  const completedTasks = finiteOr(src.completedTasks, 0);
+  const totalTasks = finiteOr(src.totalTasks, 0);
+  const totalPlannedMinutes = finiteOr(src.totalPlannedMinutes, 0);
+  const totalActualMinutes = finiteOr(src.totalActualMinutes, 0);
+  const consistencyScore = finiteOr(src.consistencyScore, 0);
+  const categories = Array.isArray(src.categories) ? src.categories : [];
+  const dailyComparison = Array.isArray(src.dailyComparison) ? src.dailyComparison : [];
 
-  const schedulePerformance: ProductivityAnalytics['schedulePerformance'] = src.schedulePerformance ?? {
-    totalPersonalActivities: 0,
-    completedActivities: 0,
-    delayedActivities: 0,
-    notDoneActivities: 0,
-    pendingActivities: 0,
-    onTimeCompletedActivities: 0,
-    delayedStartActivities: 0,
-    adherencePercentage: 0,
-    completionPercentage: 0,
-    plannedPersonalMinutes: 0,
-    plannedPersonalHours: 0,
+  const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+  const ratio = totalPlannedMinutes > 0 ? Math.round((totalActualMinutes / totalPlannedMinutes) * 100) : 0;
+  const catTotal = categories.reduce((acc, c) => acc + finiteOr(c.minutes, 0), 0);
+
+  const rawSp = src.schedulePerformance;
+  const plannedPersonalMinutes = finiteOr(rawSp?.plannedPersonalMinutes, 0);
+  const schedulePerformance: ProductivityAnalytics['schedulePerformance'] = {
+    totalPersonalActivities: finiteOr(rawSp?.totalPersonalActivities, 0),
+    completedActivities: finiteOr(rawSp?.completedActivities, 0),
+    delayedActivities: finiteOr(rawSp?.delayedActivities, 0),
+    notDoneActivities: finiteOr(rawSp?.notDoneActivities, 0),
+    pendingActivities: finiteOr(rawSp?.pendingActivities, 0),
+    onTimeCompletedActivities: finiteOr(rawSp?.onTimeCompletedActivities, 0),
+    delayedStartActivities: finiteOr(rawSp?.delayedStartActivities, 0),
+    adherencePercentage: finiteOr(rawSp?.adherencePercentage, 0),
+    completionPercentage: finiteOr(rawSp?.completionPercentage, 0),
+    plannedPersonalMinutes,
+    plannedPersonalHours: rawSp && typeof rawSp.plannedPersonalHours === 'number' && Number.isFinite(rawSp.plannedPersonalHours)
+      ? rawSp.plannedPersonalHours
+      : Number((plannedPersonalMinutes / 60).toFixed(1)),
   };
 
-  const taskPerformance: ProductivityAnalytics['taskPerformance'] = src.taskPerformance ?? {
-    totalTasks: src.totalTasks,
-    completedTasks: src.completedTasks,
-    pendingTasks: Math.max(0, src.totalTasks - src.completedTasks),
-    inProgressTasks: 0,
-    overdueTasks: 0,
-    completionPercentage: completionRate,
-  };
+  const rawTp = src.taskPerformance;
+  const taskPerformance: ProductivityAnalytics['taskPerformance'] = rawTp
+    ? {
+        totalTasks: finiteOr(rawTp.totalTasks, totalTasks),
+        completedTasks: finiteOr(rawTp.completedTasks, completedTasks),
+        pendingTasks: finiteOr(rawTp.pendingTasks, Math.max(0, totalTasks - completedTasks)),
+        inProgressTasks: finiteOr(rawTp.inProgressTasks, 0),
+        overdueTasks: finiteOr(rawTp.overdueTasks, 0),
+        completionPercentage: finiteOr(rawTp.completionPercentage, completionRate),
+      }
+    : {
+        totalTasks,
+        completedTasks,
+        pendingTasks: Math.max(0, totalTasks - completedTasks),
+        inProgressTasks: 0,
+        overdueTasks: 0,
+        completionPercentage: completionRate,
+      };
 
-  const consistency: ProductivityAnalytics['consistency'] = src.consistency ?? {
-    score: src.consistencyScore,
-    activeDays: 0,
-    evaluatedDays: 0,
-    description: 'Average daily schedule adherence and task completion across active days in this period.',
-  };
+  const rawCon = src.consistency;
+  const consistency: ProductivityAnalytics['consistency'] = rawCon
+    ? {
+        score: finiteOr(rawCon.score, consistencyScore),
+        activeDays: finiteOr(rawCon.activeDays, 0),
+        evaluatedDays: finiteOr(rawCon.evaluatedDays, 0),
+        description: rawCon.description ?? 'Average daily schedule adherence and task completion across active days in this period.',
+      }
+    : {
+        score: consistencyScore,
+        activeDays: 0,
+        evaluatedDays: 0,
+        description: 'Average daily schedule adherence and task completion across active days in this period.',
+      };
 
-  const scheduleLinkedWork: ProductivityAnalytics['scheduleLinkedWork'] = src.scheduleLinkedWork ?? {
-    totalMinutes: 0,
-    totalHours: 0,
-    sessionCount: 0,
-    byType: {
-      task: { minutes: 0, hours: 0, count: 0 },
-      roadmap: { minutes: 0, hours: 0, count: 0 },
-      learning: { minutes: 0, hours: 0, count: 0 },
-    },
-    bySchedule: [],
-  };
+  const rawSlw = src.scheduleLinkedWork;
+  const scheduleLinkedWork: ProductivityAnalytics['scheduleLinkedWork'] = rawSlw
+    ? {
+        totalMinutes: finiteOr(rawSlw.totalMinutes, 0),
+        totalHours: finiteOr(rawSlw.totalHours, 0),
+        sessionCount: finiteOr(rawSlw.sessionCount, 0),
+        byType: {
+          task: {
+            minutes: finiteOr(rawSlw.byType?.task?.minutes, 0),
+            hours: finiteOr(rawSlw.byType?.task?.hours, 0),
+            count: finiteOr(rawSlw.byType?.task?.count, 0),
+          },
+          roadmap: {
+            minutes: finiteOr(rawSlw.byType?.roadmap?.minutes, 0),
+            hours: finiteOr(rawSlw.byType?.roadmap?.hours, 0),
+            count: finiteOr(rawSlw.byType?.roadmap?.count, 0),
+          },
+          learning: {
+            minutes: finiteOr(rawSlw.byType?.learning?.minutes, 0),
+            hours: finiteOr(rawSlw.byType?.learning?.hours, 0),
+            count: finiteOr(rawSlw.byType?.learning?.count, 0),
+          },
+        },
+        bySchedule: Array.isArray(rawSlw.bySchedule) ? rawSlw.bySchedule : [],
+      }
+    : {
+        totalMinutes: 0,
+        totalHours: 0,
+        sessionCount: 0,
+        byType: {
+          task: { minutes: 0, hours: 0, count: 0 },
+          roadmap: { minutes: 0, hours: 0, count: 0 },
+          learning: { minutes: 0, hours: 0, count: 0 },
+        },
+        bySchedule: [],
+      };
 
-  const scheduleStreak: ProductivityAnalytics['scheduleStreak'] = src.scheduleStreak ?? {
-    currentStreak: 0,
-    longestStreak: 0,
-    totalSuccessfulDays: 0,
-    todayCompletionPercentage: 0,
-    todayTotalPersonal: 0,
-    todayCompletedPersonal: 0,
-    thresholdPercentage: 80,
-    weeklyHistory: [],
-  };
+  const rawStreak = src.scheduleStreak;
+  const scheduleStreak: ProductivityAnalytics['scheduleStreak'] = rawStreak
+    ? {
+        currentStreak: finiteOr(rawStreak.currentStreak, 0),
+        longestStreak: finiteOr(rawStreak.longestStreak, 0),
+        totalSuccessfulDays: finiteOr(rawStreak.totalSuccessfulDays, 0),
+        todayCompletionPercentage: finiteOr(rawStreak.todayCompletionPercentage, 0),
+        todayTotalPersonal: finiteOr(rawStreak.todayTotalPersonal, 0),
+        todayCompletedPersonal: finiteOr(rawStreak.todayCompletedPersonal, 0),
+        thresholdPercentage: finiteOr(rawStreak.thresholdPercentage, 80),
+        weeklyHistory: Array.isArray(rawStreak.weeklyHistory) ? rawStreak.weeklyHistory : [],
+        ...(Array.isArray(rawStreak.thirtyDayHistory) ? { thirtyDayHistory: rawStreak.thirtyDayHistory } : {}),
+      }
+    : {
+        currentStreak: 0,
+        longestStreak: 0,
+        totalSuccessfulDays: 0,
+        todayCompletionPercentage: 0,
+        todayTotalPersonal: 0,
+        todayCompletedPersonal: 0,
+        thresholdPercentage: 80,
+        weeklyHistory: [],
+      };
+
+  const periodComparison = src.periodComparison
+    ? {
+        ...src.periodComparison,
+        currentPeriod: src.periodComparison.currentPeriod ?? { startDate: '', endDate: '' },
+        previousPeriod: src.periodComparison.previousPeriod ?? { startDate: '', endDate: '' },
+        scheduleAdherence: normalizeComparisonMetric(src.periodComparison.scheduleAdherence, '%'),
+        actualTrackedHours: normalizeComparisonMetric(src.periodComparison.actualTrackedHours, 'h'),
+        taskCompletion: normalizeComparisonMetric(src.periodComparison.taskCompletion, '%'),
+      }
+    : undefined;
+
+  const plannedTimeDiagnostics = src.plannedTimeDiagnostics
+    ? {
+        totalPersonalActivities: finiteOr(src.plannedTimeDiagnostics.totalPersonalActivities, 0),
+        totalPlannedMinutes: finiteOr(src.plannedTimeDiagnostics.totalPlannedMinutes, 0),
+        missedActivities: finiteOr(src.plannedTimeDiagnostics.missedActivities, 0),
+        missedPlannedMinutes: finiteOr(src.plannedTimeDiagnostics.missedPlannedMinutes, 0),
+        delayedStartActivities: finiteOr(src.plannedTimeDiagnostics.delayedStartActivities, 0),
+        byCategory: Array.isArray(src.plannedTimeDiagnostics.byCategory) ? src.plannedTimeDiagnostics.byCategory : [],
+        byTimeOfDay: Array.isArray(src.plannedTimeDiagnostics.byTimeOfDay) ? src.plannedTimeDiagnostics.byTimeOfDay : [],
+      }
+    : undefined;
 
   const insights: string[] = [];
   const empty =
-    src.totalPlannedMinutes === 0 &&
-    src.totalActualMinutes === 0 &&
-    src.totalTasks === 0 &&
+    totalPlannedMinutes === 0 &&
+    totalActualMinutes === 0 &&
+    totalTasks === 0 &&
     schedulePerformance.totalPersonalActivities === 0;
 
   if (empty) {
@@ -295,13 +429,13 @@ function assembleAnalytics(
         `Schedule adherence is ${schedulePerformance.adherencePercentage}% (${schedulePerformance.completedActivities} done, ${schedulePerformance.delayedActivities} delayed, ${schedulePerformance.notDoneActivities} not done out of ${schedulePerformance.totalPersonalActivities} personal activities).`
       );
     }
-    if (src.totalPlannedMinutes > 0 && src.totalActualMinutes === 0 && schedulePerformance.completedActivities > 0) {
+    if (totalPlannedMinutes > 0 && totalActualMinutes === 0 && schedulePerformance.completedActivities > 0) {
       insights.push(
-        `You completed ${schedulePerformance.completedActivities} scheduled ${schedulePerformance.completedActivities === 1 ? 'activity' : 'activities'} (${(src.totalPlannedMinutes / 60).toFixed(1)}h planned) without starting the Global Timer (0.0h tracked).`
+        `You completed ${schedulePerformance.completedActivities} scheduled ${schedulePerformance.completedActivities === 1 ? 'activity' : 'activities'} (${(totalPlannedMinutes / 60).toFixed(1)}h planned) without starting the Global Timer (0.0h tracked).`
       );
-    } else if (src.totalPlannedMinutes > 0) {
+    } else if (totalPlannedMinutes > 0) {
       insights.push(
-        `You tracked ${(src.totalActualMinutes / 60).toFixed(1)}h via Global Timer against ${(src.totalPlannedMinutes / 60).toFixed(1)}h planned (${ratio}%).`
+        `You tracked ${(totalActualMinutes / 60).toFixed(1)}h via Global Timer against ${(totalPlannedMinutes / 60).toFixed(1)}h planned (${ratio}%).`
       );
     }
     if (taskPerformance.totalTasks > 0) {
@@ -335,10 +469,10 @@ function assembleAnalytics(
     timeframe,
     summary: {
       taskCompletionRate: completionRate,
-      completedTasks: src.completedTasks,
-      totalTasks: src.totalTasks,
-      totalPlannedMinutes: src.totalPlannedMinutes,
-      totalActualMinutes: src.totalActualMinutes,
+      completedTasks,
+      totalTasks,
+      totalPlannedMinutes,
+      totalActualMinutes,
       plannedVsActualRatio: ratio,
       mostProductiveDay: src.mostProductiveDay,
       consistencyScore: consistency.score,
@@ -348,16 +482,19 @@ function assembleAnalytics(
     consistency,
     scheduleLinkedWork,
     scheduleStreak,
-    periodComparison: src.periodComparison,
-    plannedTimeDiagnostics: src.plannedTimeDiagnostics,
+    periodComparison,
+    plannedTimeDiagnostics,
     range: src.range,
-    dailyComparison: src.dailyComparison,
-    categoryDistribution: src.categories.map(c => ({
-      categoryName: c.name,
-      minutes: c.minutes,
-      percentage: catTotal > 0 ? Math.round((c.minutes / catTotal) * 100) : 0,
-      color: c.color,
-    })),
+    dailyComparison,
+    categoryDistribution: categories.map(c => {
+      const mins = finiteOr(c.minutes, 0);
+      return {
+        categoryName: c.name,
+        minutes: mins,
+        percentage: catTotal > 0 ? Math.round((mins / catTotal) * 100) : 0,
+        color: c.color,
+      };
+    }),
     timeBySource: src.timeBySource,
     insights,
   };
@@ -1047,14 +1184,14 @@ export const api = {
           endDate: rangeRes.endDate,
           dayCount: rangeRes.dayCount,
         },
-        dailyComparison: rangeRes.dailyData.map(d => ({
-          dayName: d.date.slice(5),
-          date: d.date,
-          plannedMinutes: d.plannedMinutes,
-          actualMinutes: d.actualMinutes,
-          isProductive: d.isProductive,
+        dailyComparison: (rangeRes.dailyData ?? []).map(d => ({
+          dayName: (d.date ?? '').slice(5),
+          date: d.date ?? '',
+          plannedMinutes: finiteOr(d.plannedMinutes, 0),
+          actualMinutes: finiteOr(d.actualMinutes, 0),
+          isProductive: Boolean(d.isProductive),
         })),
-        categories: rangeRes.categoryDistribution,
+        categories: rangeRes.categoryDistribution ?? [],
         timeBySource: rangeRes.timeBySource,
       });
     }
@@ -1075,14 +1212,14 @@ export const api = {
         scheduleStreak: weekly.scheduleStreak,
         periodComparison: weekly.periodComparison,
         plannedTimeDiagnostics: weekly.plannedTimeDiagnostics,
-        dailyComparison: weekly.dailyData.map(d => ({
-          dayName: d.day,
-          date: d.date,
-          plannedMinutes: d.plannedMinutes,
-          actualMinutes: d.actualMinutes,
-          isProductive: d.isProductive,
+        dailyComparison: (weekly.dailyData ?? []).map(d => ({
+          dayName: d.day ?? '',
+          date: d.date ?? '',
+          plannedMinutes: finiteOr(d.plannedMinutes, 0),
+          actualMinutes: finiteOr(d.actualMinutes, 0),
+          isProductive: Boolean(d.isProductive),
         })),
-        categories: weekly.categoryDistribution,
+        categories: weekly.categoryDistribution ?? [],
         timeBySource: weekly.timeBySource,
       });
     }
@@ -1104,17 +1241,17 @@ export const api = {
         scheduleStreak: monthly.scheduleStreak,
         periodComparison: monthly.periodComparison,
         plannedTimeDiagnostics: monthly.plannedTimeDiagnostics,
-        dailyComparison: monthly.trendDays.map(d => ({
-          dayName: d.date.slice(8),
-          date: d.date,
-          plannedMinutes: d.plannedMinutes,
-          actualMinutes: d.actualMinutes,
-          isProductive: d.actualMinutes > 0,
+        dailyComparison: (monthly.trendDays ?? []).map(d => ({
+          dayName: (d.date ?? '').slice(8),
+          date: d.date ?? '',
+          plannedMinutes: finiteOr(d.plannedMinutes, 0),
+          actualMinutes: finiteOr(d.actualMinutes, 0),
+          isProductive: finiteOr(d.actualMinutes, 0) > 0,
         })),
-        categories: monthly.timeByCategory.map(c => ({
+        categories: (monthly.timeByCategory ?? []).map(c => ({
           name: c.name,
           color: c.color,
-          minutes: c.minutes,
+          minutes: finiteOr(c.minutes, 0),
         })),
         timeBySource: monthly.timeBySource,
       });
@@ -1138,13 +1275,13 @@ export const api = {
       scheduleStreak: daily.scheduleStreak,
       plannedTimeDiagnostics: daily.plannedTimeDiagnostics,
       dailyComparison: [{
-        dayName: weekday,
-        date: daily.date,
-        plannedMinutes: daily.plannedMinutes,
-        actualMinutes: daily.actualMinutes,
-        isProductive: daily.actualMinutes > 0,
+        dayName: weekday ?? '',
+        date: daily.date ?? '',
+        plannedMinutes: finiteOr(daily.plannedMinutes, 0),
+        actualMinutes: finiteOr(daily.actualMinutes, 0),
+        isProductive: finiteOr(daily.actualMinutes, 0) > 0,
       }],
-      categories: daily.categoryDistribution,
+      categories: daily.categoryDistribution ?? [],
       timeBySource: daily.timeBySource,
     });
   },
