@@ -25,6 +25,7 @@ import {
   cn,
   useConfirm,
 } from '../ui/index.js';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/src/components/shadcn/tooltip';
 
 type TaskFilterMode = 'all' | 'pending' | 'in_progress' | 'completed';
 type TaskDateScope = 'all' | 'today' | 'upcoming' | 'overdue';
@@ -214,19 +215,19 @@ export const TasksView: React.FC = () => {
   return (
     <div className="space-y-5 pb-12">
       {/* Page Header */}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Tasks</h1>
-          <p className="mt-1 text-sm text-ink-muted">Organize and manage your tasks to stay productive.</p>
-        </div>
-        <Button
-          leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}
-          onClick={() => setIsAddTaskOpen(true)}
-          className="w-full shrink-0 rounded-xl sm:w-auto"
-        >
-          New task
-        </Button>
-      </div>
+      <PageHeader
+        title="Tasks"
+        description="Organize and manage your tasks to stay productive."
+        actions={
+          <Button
+            leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}
+            onClick={() => setIsAddTaskOpen(true)}
+            className="w-full shrink-0 sm:w-auto"
+          >
+            New task
+          </Button>
+        }
+      />
 
       {loading && tasks.length === 0 ? (
         <LoadingState label="Loading your tasks…" />
@@ -236,29 +237,17 @@ export const TasksView: React.FC = () => {
         <>
           {/* Tabs + Search row */}
           <div className="flex flex-col gap-3">
-            <div role="group" aria-label="Task filter" className="flex items-center gap-1 overflow-x-auto rounded-xl border border-line bg-surface p-1 shadow-card">
-              {[
-                { value: 'all' as TaskFilterMode, label: `All (${totalCount})` },
-                { value: 'pending' as TaskFilterMode, label: `Pending (${pendingCount})` },
-                { value: 'in_progress' as TaskFilterMode, label: `In Progress (${inProgressCount})` },
-                { value: 'completed' as TaskFilterMode, label: `Completed (${completedCount})` },
-              ].map(tab => (
-                <button
-                  key={tab.value}
-                  type="button"
-                  onClick={() => setFilterMode(tab.value)}
-                  aria-pressed={filterMode === tab.value}
-                  className={cn(
-                    'min-h-10 shrink-0 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all duration-150 whitespace-nowrap sm:min-h-0 sm:px-3 sm:py-1.5',
-                    filterMode === tab.value
-                      ? 'bg-brand-600 text-white shadow-sm'
-                      : 'text-ink-muted hover:text-ink'
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl<TaskFilterMode>
+              label="Task filter"
+              value={filterMode}
+              onChange={setFilterMode}
+              options={[
+                { value: 'all', label: `All (${totalCount})` },
+                { value: 'pending', label: `Pending (${pendingCount})` },
+                { value: 'in_progress', label: `In Progress (${inProgressCount})` },
+                { value: 'completed', label: `Completed (${completedCount})` },
+              ]}
+            />
 
             <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
               <Field label="Search tasks" hideLabel className="col-span-2 min-w-0 sm:w-56">
@@ -323,7 +312,7 @@ export const TasksView: React.FC = () => {
           ) : (
             <Card padding="none" className="overflow-hidden">
               {/* Table header */}
-              <div className="hidden border-b border-line bg-surface-sunken/50 md:grid md:grid-cols-[auto_1fr_auto_auto_auto_auto_auto] md:items-center md:gap-4 md:px-4 md:py-2.5">
+              <div className="hidden border-b border-line bg-surface-sunken/50 md:grid md:grid-cols-[auto_minmax(0,1fr)_5.5rem_6.5rem_7.5rem_3.75rem_8.5rem] md:items-center md:gap-4 md:px-4 md:py-2.5">
                 <div className="w-5" />
                 <button
                   type="button"
@@ -335,20 +324,20 @@ export const TasksView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => toggleSort('priority')}
-                  className="flex w-20 items-center gap-1 text-xs font-semibold text-ink-muted hover:text-ink"
+                  className="flex items-center gap-1 text-xs font-semibold text-ink-muted hover:text-ink"
                 >
                   Priority <SortIcon col="priority" />
                 </button>
-                <span className="w-24 text-xs font-semibold text-ink-muted">Category</span>
-                <span className="w-24 text-xs font-semibold text-ink-muted">Due date</span>
+                <span className="text-xs font-semibold text-ink-muted">Category</span>
+                <span className="text-xs font-semibold text-ink-muted">Due date</span>
                 <button
                   type="button"
                   onClick={() => toggleSort('estimated')}
-                  className="flex w-14 items-center gap-1 text-xs font-semibold text-ink-muted hover:text-ink"
+                  className="flex items-center gap-1 text-xs font-semibold text-ink-muted hover:text-ink"
                 >
                   Est. <SortIcon col="estimated" />
                 </button>
-                <span className="w-20 text-xs font-semibold text-ink-muted text-right">Actions</span>
+                <span className="text-xs font-semibold text-ink-muted text-right">Actions</span>
               </div>
 
               {/* Table body */}
@@ -433,7 +422,7 @@ export const TasksView: React.FC = () => {
                             </div>
                           </div>
                         </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 pl-9">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-9">
                           <div className="flex flex-wrap items-center gap-3 text-xs text-ink-muted">
                             <span className="flex items-center gap-1 tabular-nums">
                               <Calendar className="h-3.5 w-3.5" />
@@ -505,7 +494,7 @@ export const TasksView: React.FC = () => {
                       </div>
 
                       {/* Desktop table row */}
-                      <div className="hidden md:grid md:grid-cols-[auto_1fr_auto_auto_auto_auto_auto] md:items-center md:gap-4 md:px-4 md:py-3">
+                      <div className="hidden md:grid md:grid-cols-[auto_minmax(0,1fr)_5.5rem_6.5rem_7.5rem_3.75rem_8.5rem] md:items-center md:gap-4 md:px-4 md:py-3">
                         {/* Checkbox */}
                         <button
                           type="button"
@@ -567,17 +556,17 @@ export const TasksView: React.FC = () => {
                         </div>
 
                         {/* Priority */}
-                        <div className="w-20">
+                        <div>
                           <PriorityBadge priority={task.priority} />
                         </div>
 
                         {/* Category */}
-                        <div className="w-24">
+                        <div className="min-w-0">
                           {cat ? <CategoryChip name={cat.name} color={cat.color} /> : <span className="text-xs text-ink-subtle">—</span>}
                         </div>
 
                         {/* Due date */}
-                        <div className="w-28 text-xs text-ink-muted">
+                        <div className="text-xs text-ink-muted">
                           {task.deadline ? (
                             <span className="font-medium text-rose-600">{task.deadline}</span>
                           ) : (
@@ -594,12 +583,12 @@ export const TasksView: React.FC = () => {
                         </div>
 
                         {/* Estimated */}
-                        <div className="w-14 text-xs font-medium tabular-nums text-ink-muted">
+                        <div className="text-xs font-medium tabular-nums text-ink-muted">
                           {estHours}
                         </div>
 
                         {/* Actions */}
-                        <div className="flex w-32 items-center justify-end gap-1">
+                        <div className="flex items-center justify-end gap-1">
                           {!isCompleted && (
                             <Button
                               variant="ghost"
@@ -611,43 +600,60 @@ export const TasksView: React.FC = () => {
                             </Button>
                           )}
                           {!isCompleted && (
-                            <IconButton
-                              label={activeTimer?.taskId === task.id ? `Tracking ${task.title}` : `Track time for ${task.title}`}
-                              size="sm"
-                              disabled={timerBusy}
-                              variant="ghost"
-                              icon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
-                              onClick={() =>
-                                startTimer({
-                                  title: task.title,
-                                  taskId: task.id,
-                                  learningAreaId: task.learningAreaId,
-                                  roadmapTopicId: task.roadmapTopicId,
-                                  categoryId: task.categoryId,
-                                  plannedMinutes: task.estimatedTimeMinutes || 30,
-                                })
-                              }
-                              className={cn(
-                                activeTimer?.taskId === task.id
-                                  ? 'bg-brand-50 text-brand-700 ring-1 ring-brand-300'
-                                  : 'text-brand-600 hover:bg-brand-50 hover:text-brand-700'
-                              )}
-                            />
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <IconButton
+                                  label={activeTimer?.taskId === task.id ? `Tracking ${task.title}` : `Track time for ${task.title}`}
+                                  size="sm"
+                                  disabled={timerBusy}
+                                  variant="ghost"
+                                  icon={<Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />}
+                                  onClick={() =>
+                                    startTimer({
+                                      title: task.title,
+                                      taskId: task.id,
+                                      learningAreaId: task.learningAreaId,
+                                      roadmapTopicId: task.roadmapTopicId,
+                                      categoryId: task.categoryId,
+                                      plannedMinutes: task.estimatedTimeMinutes || 30,
+                                    })
+                                  }
+                                  className={cn(
+                                    activeTimer?.taskId === task.id
+                                      ? 'bg-brand-50 text-brand-700 ring-1 ring-brand-300'
+                                      : 'text-brand-600 hover:bg-brand-50 hover:text-brand-700'
+                                  )}
+                                />
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                {activeTimer?.taskId === task.id ? 'Tracking now' : 'Track time'}
+                              </TooltipContent>
+                            </Tooltip>
                           )}
-                          <IconButton
-                            label={`Edit task ${task.title}`}
-                            size="sm"
-                            variant="ghost"
-                            icon={<Edit3 aria-hidden="true" className="h-3.5 w-3.5" />}
-                            onClick={() => setEditingTask(task)}
-                          />
-                          <IconButton
-                            label={`Delete task ${task.title}`}
-                            size="sm"
-                            variant="ghost-danger"
-                            icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />}
-                            onClick={() => handleDeleteTask(task.id, task.title)}
-                          />
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <IconButton
+                                label={`Edit task ${task.title}`}
+                                size="sm"
+                                variant="ghost"
+                                icon={<Edit3 aria-hidden="true" className="h-3.5 w-3.5" />}
+                                onClick={() => setEditingTask(task)}
+                              />
+                            </TooltipTrigger>
+                            <TooltipContent>Edit task</TooltipContent>
+                          </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <IconButton
+                                label={`Delete task ${task.title}`}
+                                size="sm"
+                                variant="ghost-danger"
+                                icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />}
+                                onClick={() => handleDeleteTask(task.id, task.title)}
+                              />
+                            </TooltipTrigger>
+                            <TooltipContent>Delete task</TooltipContent>
+                          </Tooltip>
                         </div>
                       </div>
                     </li>

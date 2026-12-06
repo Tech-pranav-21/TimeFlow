@@ -105,10 +105,10 @@ export const ProfileView: React.FC = () => {
               aria-hidden="true"
               className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-brand-600 text-2xl font-bold text-white shadow-pop ring-4 ring-brand-100"
             >
-              {displayName.charAt(0).toUpperCase()}
+              {displayName.trim().charAt(0).toUpperCase() || '?'}
             </span>
 
-            <h2 className="mt-4 text-lg font-bold text-ink">{displayName}</h2>
+            <h2 className="mt-4 text-lg font-bold text-ink">{displayName || 'Account'}</h2>
             <p className="text-sm text-ink-muted">{position || 'TimeFlow Member'}</p>
 
             <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
@@ -119,7 +119,7 @@ export const ProfileView: React.FC = () => {
             </div>
 
             {user?.email && (
-              <div className="mt-5 flex items-center gap-2 rounded-control bg-surface-sunken px-3.5 py-2 text-xs text-ink-soft">
+              <div className="mt-5 flex max-w-full min-w-0 items-center gap-2 rounded-control bg-surface-sunken px-3.5 py-2 text-xs text-ink-soft">
                 <Mail aria-hidden="true" className="h-3.5 w-3.5 text-ink-muted shrink-0" />
                 <span className="truncate">{user.email}</span>
               </div>

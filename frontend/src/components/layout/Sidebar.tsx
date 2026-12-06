@@ -28,7 +28,7 @@ const NavList: React.FC<{ activeTab: NavTab; onSelect: (tab: NavTab) => void }> 
                   className={cn(
                     'relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-all duration-150 pointer-coarse:py-3',
                     isActive
-                      ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/25'
+                      ? 'bg-brand-600 text-white font-semibold shadow-md shadow-brand-600/25'
                       : 'text-slate-400 hover:bg-white/5 hover:text-white font-medium'
                   )}
                 >
@@ -73,7 +73,7 @@ const MobileDrawer: React.FC<{ activeTab: NavTab; onSelect: (tab: NavTab) => voi
       >
         <div className="flex h-14 shrink-0 items-center justify-between border-b border-slate-800/60 px-4">
           <div className="flex items-center gap-3">
-            <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-white shadow-md shadow-blue-600/30">
+            <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-600 text-white shadow-md shadow-brand-600/30">
               <Clock className="h-4 w-4" />
             </span>
             <span className="text-base font-bold tracking-tight text-white">TimeFlow</span>
@@ -163,7 +163,7 @@ export const Sidebar: React.FC = () => {
         <div className="flex h-14 shrink-0 items-center gap-3 border-b border-slate-800/60 px-5">
           <span
             aria-hidden="true"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-md shadow-blue-600/30"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white shadow-md shadow-brand-600/30"
           >
             <Clock className="h-4 w-4" />
           </span>

@@ -19,6 +19,7 @@ import type {
   Roadmap,
 } from '../../types.js';
 import { Badge, Button, Dialog, Field, Input, Select, Textarea, cn } from '../ui/index.js';
+import { Combobox, type ComboboxOption } from '@/src/components/shadcn/combobox';
 
 interface Props {
   isOpen: boolean;
@@ -139,6 +140,45 @@ export const AddTaskModal: React.FC<Props> = ({
   const visibleRoadmaps = useMemo(
     () => filterRoadmapsForLearningArea(roadmaps, learningAreaId || undefined).filter(r => r.topics.length > 0),
     [roadmaps, learningAreaId]
+  );
+
+  const categoryOptions = useMemo<ComboboxOption[]>(
+    () =>
+      categories.map(c => ({
+        value: c.id,
+        label: c.name,
+        icon: (
+          <span
+            className="h-2.5 w-2.5 rounded-full inline-block"
+            style={{ backgroundColor: c.color || '#94a3b8' }}
+          />
+        ),
+      })),
+    [categories]
+  );
+
+  const learningAreaOptions = useMemo<ComboboxOption[]>(
+    () =>
+      learningAreas.map(a => ({
+        value: a.id,
+        label: a.title,
+        description: a.type,
+        keywords: [a.status],
+      })),
+    [learningAreas]
+  );
+
+  const roadmapTopicOptions = useMemo<ComboboxOption[]>(
+    () =>
+      visibleRoadmaps.flatMap(rm =>
+        rm.topics.map(t => ({
+          value: t.id,
+          label: `${t.title} (${t.month})`,
+          description: rm.title,
+          keywords: [rm.title, t.title, t.month],
+        }))
+      ),
+    [visibleRoadmaps]
   );
 
   // If roadmaps load after draft/editingTask sets roadmapTopicId without learningAreaId, inherit it automatically.
@@ -292,14 +332,19 @@ export const AddTaskModal: React.FC<Props> = ({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Category" optional={isEditing}>
-            <Select value={categoryId} onChange={e => setCategoryId(e.target.value)}>
-              {isEditing && <option value="">No category</option>}
-              {categories.map(c => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
+            {control => (
+              <Combobox
+                id={control.id}
+                ariaDescribedBy={control['aria-describedby']}
+                options={categoryOptions}
+                value={categoryId}
+                onValueChange={setCategoryId}
+                placeholder={isEditing ? 'No category' : 'Select category...'}
+                searchPlaceholder="Search categories..."
+                emptyMessage="No matching categories."
+                clearable={isEditing}
+              />
+            )}
           </Field>
           <Field label="Priority">
             <Select value={priority} onChange={e => setPriority(e.target.value as Priority)}>
@@ -338,53 +383,53 @@ export const AddTaskModal: React.FC<Props> = ({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {learningAreas.length > 0 && (
                 <Field label="Learning Area" optional>
-                  <Select
-                    value={learningAreaId}
-                    onChange={e => {
-                      const next = resolveTaskLinkSelection(
-                        { learningAreaId, roadmapTopicId },
-                        { learningAreaId: e.target.value },
-                        roadmaps
-                      );
-                      setLearningAreaId(next.learningAreaId);
-                      setRoadmapTopicId(next.roadmapTopicId);
-                    }}
-                  >
-                    <option value="">None (standalone task)</option>
-                    {learningAreas.map(a => (
-                      <option key={a.id} value={a.id}>
-                        {a.title}
-                      </option>
-                    ))}
-                  </Select>
+                  {control => (
+                    <Combobox
+                      id={control.id}
+                      ariaDescribedBy={control['aria-describedby']}
+                      options={learningAreaOptions}
+                      value={learningAreaId}
+                      onValueChange={val => {
+                        const next = resolveTaskLinkSelection(
+                          { learningAreaId, roadmapTopicId },
+                          { learningAreaId: val },
+                          roadmaps
+                        );
+                        setLearningAreaId(next.learningAreaId);
+                        setRoadmapTopicId(next.roadmapTopicId);
+                      }}
+                      placeholder="None (standalone task)"
+                      searchPlaceholder="Search learning areas..."
+                      emptyMessage="No matching learning areas."
+                      clearable
+                    />
+                  )}
                 </Field>
               )}
 
               {roadmaps.some(r => r.topics.length > 0) && (
                 <Field label="Roadmap Topic" optional>
-                  <Select
-                    value={roadmapTopicId}
-                    onChange={e => {
-                      const next = resolveTaskLinkSelection(
-                        { learningAreaId, roadmapTopicId },
-                        { roadmapTopicId: e.target.value },
-                        roadmaps
-                      );
-                      setLearningAreaId(next.learningAreaId);
-                      setRoadmapTopicId(next.roadmapTopicId);
-                    }}
-                  >
-                    <option value="">None</option>
-                    {visibleRoadmaps.map(rm => (
-                      <optgroup key={rm.id} label={rm.title}>
-                        {rm.topics.map(t => (
-                          <option key={t.id} value={t.id}>
-                            {t.title} ({t.month})
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </Select>
+                  {control => (
+                    <Combobox
+                      id={control.id}
+                      ariaDescribedBy={control['aria-describedby']}
+                      options={roadmapTopicOptions}
+                      value={roadmapTopicId}
+                      onValueChange={val => {
+                        const next = resolveTaskLinkSelection(
+                          { learningAreaId, roadmapTopicId },
+                          { roadmapTopicId: val },
+                          roadmaps
+                        );
+                        setLearningAreaId(next.learningAreaId);
+                        setRoadmapTopicId(next.roadmapTopicId);
+                      }}
+                      placeholder="None"
+                      searchPlaceholder="Search roadmap topics..."
+                      emptyMessage="No matching roadmap topics."
+                      clearable
+                    />
+                  )}
                 </Field>
               )}
             </div>

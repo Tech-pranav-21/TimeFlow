@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Lock, Unlock, Plus, Palmtree, ChevronLeft, ChevronRight, Copy, Trash2, Check, Sparkles, CalendarDays, Play, Edit3, CheckSquare, GraduationCap, Milestone } from 'lucide-react';
+import { Lock, Unlock, Plus, Palmtree, ChevronLeft, ChevronRight, Copy, Trash2, Check, Sparkles, CalendarDays, Play, Edit3, CheckSquare, GraduationCap, Milestone, MoreHorizontal } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
 import { appCurrentHhMm, appTodayStr, dayOfWeekOf, monthStrOf, addDaysToDateStr } from '../../lib/appDate.js';
@@ -52,6 +52,13 @@ import {
   cn,
   useConfirm,
 } from '../ui/index.js';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/src/components/shadcn/dropdown-menu';
 
 type ViewMode = 'calendar' | 'patterns' | 'week' | 'day';
 type TimetableMode = 'normal' | 'holiday';
@@ -118,6 +125,13 @@ export const TimetableView: React.FC = () => {
   const [linkedActivityEntry, setLinkedActivityEntry] = useState<TimetableEntry | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [ruleBannerDismissed, setRuleBannerDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('timeflow_timetable_rule_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const confirm = useConfirm();
 
   // Available slots state for day view
@@ -689,12 +703,23 @@ export const TimetableView: React.FC = () => {
               You are designing your schedule for <strong>{selectedMonth}</strong>. Each weekday you add applies across the whole month.{' '}
               <strong>Today&apos;s date is locked</strong> and will start following this schedule from tomorrow.
             </Alert>
-          ) : (
-            <Alert tone="warning" title="Timetable editing rule">
+          ) : !ruleBannerDismissed ? (
+            <Alert
+              tone="warning"
+              title="Timetable editing rule"
+              onDismiss={() => {
+                setRuleBannerDismissed(true);
+                try {
+                  localStorage.setItem('timeflow_timetable_rule_dismissed', '1');
+                } catch {
+                  // ignore storage errors
+                }
+              }}
+            >
               Today&apos;s timetable is <strong>locked</strong> to preserve your original plan for real planned vs actual comparisons. Tomorrow and other future dates are{' '}
               <strong>editable</strong>. Past dates remain historical records.
             </Alert>
-          )}
+          ) : null}
 
           {/* Tomorrow holiday timetable check: only for designated holiday dates, and only until answered (same rule as the Dashboard prompt) */}
           {isTomorrowDesignatedHoliday && !tomorrowHolidayOverride?.promptAnswered && (
@@ -734,7 +759,7 @@ export const TimetableView: React.FC = () => {
             <>
               {/* VIEW: WEEK */}
               {viewMode === 'week' && (
-                <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+                <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
                   {DAY_LABELS.map(day => {
                     const isDayToday = isToday(day.value);
                     const isLockedForEdits = isDayToday;
@@ -844,57 +869,75 @@ export const TimetableView: React.FC = () => {
 
                                 const entry = normalizeTimetableEntry(item.entry);
                                 const isPersonal = canUpdateActivityStatus(entry.scheduleType);
+                                const canLinkActivity = !entry.isHolidayEntry && entry.scheduleType !== 'break';
+                                const canTrackEntry = !entry.isHolidayEntry && isPersonal;
+                                const canDeleteEntry = !isLockedForEdits && !entry.isHolidayEntry;
+                                const hasMenuActions = canLinkActivity || canTrackEntry || canDeleteEntry;
                                 return (
                                   <div key={entry.id} className="space-y-1.5 rounded-card border border-line bg-surface p-2.5 shadow-card">
                                     <div className="flex items-start justify-between gap-1">
                                       <span className="text-xs font-semibold tabular-nums text-ink-soft">
                                         {formatTimeOfDay(entry.startTime, timeFormat)} – {formatTimeOfDay(entry.endTime, timeFormat)}
                                       </span>
-                                      <div className="flex items-center gap-0.5">
-                                        {!entry.isHolidayEntry && entry.scheduleType !== 'break' && (
-                                          <IconButton
-                                            label={`Start linked activity during ${entry.title}`}
-                                            size="sm"
-                                            disabled={timerBusy}
-                                            variant="ghost"
-                                            icon={<Plus aria-hidden="true" className="h-3.5 w-3.5" />}
-                                            onClick={() => setLinkedActivityEntry(entry)}
-                                          />
-                                        )}
-                                    {!entry.isHolidayEntry && isPersonal && (
-                                          <IconButton
-                                            label={`Track ${entry.title}`}
-                                            size="sm"
-                                            disabled={timerBusy}
-                                            variant="ghost"
-                                            icon={<Play aria-hidden="true" className="h-3 w-3 fill-current" />}
-                                            onClick={() =>
-                                              startTimer({
-                                                title: entry.title,
-                                                timetableEntryId: entry.id,
-                                                taskId: entry.taskId,
-                                                learningAreaId: entry.learningAreaId,
-                                                roadmapTopicId: entry.roadmapTopicId,
-                                                categoryId: entry.categoryId,
-                                                plannedMinutes: computeDurationMinutes(entry.startTime, entry.endTime),
-                                              })
-                                            }
-                                          />
-                                        )}
-                                        {!isLockedForEdits && !entry.isHolidayEntry ? (
-                                          <IconButton
-                                            label={`Delete ${entry.title}`}
-                                            size="sm"
-                                            variant="ghost-danger"
-                                            className="-mr-1.5 -mt-1.5"
-                                            icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />}
-                                            onClick={() => handleDeleteNormalEntry(entry.id, day.value)}
-                                          />
-                                        ) : (
+                                      <div className="flex items-center gap-1">
+                                        {!canDeleteEntry && (
                                           <span className="text-ink-subtle" title="Locked">
                                             <Lock aria-hidden="true" className="h-3 w-3" />
                                             <span className="sr-only">Locked</span>
                                           </span>
+                                        )}
+                                        {hasMenuActions && (
+                                          <DropdownMenu>
+                                            <DropdownMenuTrigger asChild>
+                                              <IconButton
+                                                label={`Actions for ${entry.title}`}
+                                                size="sm"
+                                                variant="ghost"
+                                                className="-mr-1.5 -mt-1.5"
+                                                icon={<MoreHorizontal aria-hidden="true" className="h-4 w-4" />}
+                                              />
+                                            </DropdownMenuTrigger>
+                                            <DropdownMenuContent align="end">
+                                              {canLinkActivity && (
+                                                <DropdownMenuItem
+                                                  disabled={timerBusy}
+                                                  onSelect={() => setLinkedActivityEntry(entry)}
+                                                >
+                                                  <Plus aria-hidden="true" className="h-4 w-4" />
+                                                  <span>Start linked activity</span>
+                                                </DropdownMenuItem>
+                                              )}
+                                              {canTrackEntry && (
+                                                <DropdownMenuItem
+                                                  disabled={timerBusy}
+                                                  onSelect={() =>
+                                                    startTimer({
+                                                      title: entry.title,
+                                                      timetableEntryId: entry.id,
+                                                      taskId: entry.taskId,
+                                                      learningAreaId: entry.learningAreaId,
+                                                      roadmapTopicId: entry.roadmapTopicId,
+                                                      categoryId: entry.categoryId,
+                                                      plannedMinutes: computeDurationMinutes(entry.startTime, entry.endTime),
+                                                    })
+                                                  }
+                                                >
+                                                  <Play aria-hidden="true" className="h-4 w-4" />
+                                                  <span>Track time</span>
+                                                </DropdownMenuItem>
+                                              )}
+                                              {canDeleteEntry && (canLinkActivity || canTrackEntry) && <DropdownMenuSeparator />}
+                                              {canDeleteEntry && (
+                                                <DropdownMenuItem
+                                                  variant="destructive"
+                                                  onSelect={() => handleDeleteNormalEntry(entry.id, day.value)}
+                                                >
+                                                  <Trash2 aria-hidden="true" className="h-4 w-4" />
+                                                  <span>Delete</span>
+                                                </DropdownMenuItem>
+                                              )}
+                                            </DropdownMenuContent>
+                                          </DropdownMenu>
                                         )}
                                       </div>
                                     </div>

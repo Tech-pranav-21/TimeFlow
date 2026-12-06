@@ -1,5 +1,8 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 @import "./fonts.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /*
  * TimeFlow design tokens (UI/UX redesign pass).
@@ -97,6 +100,33 @@
   }
 }
 
+/*
+ * Semantic token mapping for selective shadcn/ui integration.
+ * Maps shadcn utilities (bg-background, bg-popover, text-foreground, border-border, etc.)
+ * directly to TimeFlow's existing light/dark theme variables.
+ */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
 /* ──────────────────────────────────────────────────────────────────────── */
 /* Base layer                                                               */
 /* ──────────────────────────────────────────────────────────────────────── */
@@ -109,6 +139,28 @@
     --safe-right: env(safe-area-inset-right, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
     --safe-left: env(safe-area-inset-left, 0px);
+
+    /* shadcn semantic tokens mapped to TimeFlow light tokens */
+    --radius: var(--radius-control);
+    --background: var(--color-canvas);
+    --foreground: var(--color-ink);
+    --card: var(--color-surface);
+    --card-foreground: var(--color-ink);
+    --popover: var(--color-surface-raised);
+    --popover-foreground: var(--color-ink);
+    --primary: var(--color-brand-600);
+    --primary-foreground: #ffffff;
+    --secondary: var(--color-surface-sunken);
+    --secondary-foreground: var(--color-ink-soft);
+    --muted: var(--color-surface-sunken);
+    --muted-foreground: var(--color-ink-muted);
+    --accent: var(--color-surface-sunken);
+    --accent-foreground: var(--color-ink);
+    --destructive: #e11d48;
+    --destructive-foreground: #ffffff;
+    --border: var(--color-line);
+    --input: var(--color-field);
+    --ring: var(--color-brand-500);
   }
 
   /* ── Dark mode ───────────────────────────────────────────────────────── */
@@ -131,6 +183,27 @@
     --color-ink-soft:       #d1dbed;
     --color-ink-muted:      #8fa4be;
     --color-ink-subtle:     #6b849e;
+
+    /* shadcn semantic tokens mapped to TimeFlow dark tokens */
+    --background: var(--color-canvas);
+    --foreground: var(--color-ink);
+    --card: var(--color-surface);
+    --card-foreground: var(--color-ink);
+    --popover: var(--color-surface-raised);
+    --popover-foreground: var(--color-ink);
+    --primary: var(--color-brand-600);
+    --primary-foreground: #ffffff;
+    --secondary: var(--color-surface-sunken);
+    --secondary-foreground: var(--color-ink-soft);
+    --muted: var(--color-surface-sunken);
+    --muted-foreground: var(--color-ink-muted);
+    --accent: var(--color-surface-raised);
+    --accent-foreground: var(--color-ink);
+    --destructive: #fb7185;
+    --destructive-foreground: #0c111d;
+    --border: var(--color-line);
+    --input: var(--color-field);
+    --ring: var(--color-brand-500);
 
     /* Keep the light palette's visual categories, using darker translucent
        fills and high-contrast foregrounds suited to the dark surfaces. */
@@ -157,31 +230,61 @@
     --color-brand-200: #384588;
   }
 
-  :root[data-theme='dark'] .bg-brand-50 { background-color: rgb(66 73 216 / 0.18) !important; }
-  :root[data-theme='dark'] .border-brand-200 { border-color: rgb(66 73 216 / 0.35) !important; }
-  :root[data-theme='dark'] .text-brand-700, :root[data-theme='dark'] .text-brand-800 { color: #818cf8 !important; }
+  :root[data-theme='dark'] :is(.bg-brand-50, [class*="bg-brand-50/"]) { background-color: rgb(22 119 242 / 0.16) !important; }
+  :root[data-theme='dark'] :is(.border-brand-100, [class*="border-brand-100/"], .border-brand-200, [class*="border-brand-200/"], .border-brand-300, [class*="border-brand-300/"]) { border-color: rgb(59 130 246 / 0.35) !important; }
+  :root[data-theme='dark'] .text-brand-600,
+  :root[data-theme='dark'] .text-brand-700,
+  :root[data-theme='dark'] .text-brand-800,
+  :root[data-theme='dark'] .text-brand-900 { color: #75b7ff !important; }
 
-  :root[data-theme='dark'] .bg-emerald-50 { background-color: rgb(16 185 129 / 0.15) !important; }
-  :root[data-theme='dark'] .border-emerald-200 { border-color: rgb(16 185 129 / 0.3) !important; }
-  :root[data-theme='dark'] .text-emerald-700, :root[data-theme='dark'] .text-emerald-800, :root[data-theme='dark'] .text-emerald-950 { color: #34d399 !important; }
+  :root[data-theme='dark'] :is(.bg-emerald-50, [class*="bg-emerald-50/"]) { background-color: rgb(16 185 129 / 0.15) !important; }
+  :root[data-theme='dark'] :is(.border-emerald-200, [class*="border-emerald-200/"], .border-emerald-300, [class*="border-emerald-300/"]) { border-color: rgb(16 185 129 / 0.32) !important; }
+  :root[data-theme='dark'] .text-emerald-700,
+  :root[data-theme='dark'] .text-emerald-800,
+  :root[data-theme='dark'] .text-emerald-900,
+  :root[data-theme='dark'] .text-emerald-950 { color: #34d399 !important; }
 
-  :root[data-theme='dark'] .bg-amber-50 { background-color: rgb(245 158 11 / 0.15) !important; }
-  :root[data-theme='dark'] .border-amber-200 { border-color: rgb(245 158 11 / 0.3) !important; }
-  :root[data-theme='dark'] .text-amber-700, :root[data-theme='dark'] .text-amber-800, :root[data-theme='dark'] .text-amber-900, :root[data-theme='dark'] .text-amber-950 { color: #fbbf24 !important; }
+  :root[data-theme='dark'] :is(.bg-amber-50, [class*="bg-amber-50/"]) { background-color: rgb(245 158 11 / 0.15) !important; }
+  :root[data-theme='dark'] :is(.border-amber-200, [class*="border-amber-200/"], .border-amber-300, [class*="border-amber-300/"]) { border-color: rgb(245 158 11 / 0.32) !important; }
+  :root[data-theme='dark'] .text-amber-700,
+  :root[data-theme='dark'] .text-amber-800,
+  :root[data-theme='dark'] .text-amber-900,
+  :root[data-theme='dark'] .text-amber-950 { color: #fbbf24 !important; }
 
-  :root[data-theme='dark'] .bg-rose-50 { background-color: rgb(244 63 94 / 0.15) !important; }
-  :root[data-theme='dark'] .border-rose-200 { border-color: rgb(244 63 94 / 0.3) !important; }
-  :root[data-theme='dark'] .text-rose-700, :root[data-theme='dark'] .text-rose-800, :root[data-theme='dark'] .text-rose-950 { color: #fb7185 !important; }
+  :root[data-theme='dark'] :is(.bg-rose-50, [class*="bg-rose-50/"]) { background-color: rgb(244 63 94 / 0.15) !important; }
+  :root[data-theme='dark'] :is(.border-rose-200, [class*="border-rose-200/"], .border-rose-300, [class*="border-rose-300/"]) { border-color: rgb(244 63 94 / 0.32) !important; }
+  :root[data-theme='dark'] .text-rose-700,
+  :root[data-theme='dark'] .text-rose-800,
+  :root[data-theme='dark'] .text-rose-900,
+  :root[data-theme='dark'] .text-rose-950 { color: #fb7185 !important; }
 
-  :root[data-theme='dark'] .bg-sky-50 { background-color: rgb(14 165 233 / 0.15) !important; }
-  :root[data-theme='dark'] .border-sky-200 { border-color: rgb(14 165 233 / 0.3) !important; }
-  :root[data-theme='dark'] .text-sky-700, :root[data-theme='dark'] .text-sky-950 { color: #38bdf8 !important; }
+  :root[data-theme='dark'] :is(.bg-sky-50, [class*="bg-sky-50/"]) { background-color: rgb(14 165 233 / 0.15) !important; }
+  :root[data-theme='dark'] :is(.border-sky-200, [class*="border-sky-200/"]) { border-color: rgb(14 165 233 / 0.32) !important; }
+  :root[data-theme='dark'] .text-sky-700,
+  :root[data-theme='dark'] .text-sky-950 { color: #38bdf8 !important; }
+
+  :root[data-theme='dark'] :is(.bg-cyan-50, [class*="bg-cyan-50/"]) { background-color: rgb(6 182 212 / 0.15) !important; }
+  :root[data-theme='dark'] :is(.border-cyan-200, [class*="border-cyan-200/"]) { border-color: rgb(6 182 212 / 0.32) !important; }
+  :root[data-theme='dark'] .text-cyan-700,
+  :root[data-theme='dark'] .text-cyan-800,
+  :root[data-theme='dark'] .text-cyan-900 { color: #22d3ee !important; }
+
+  :root[data-theme='dark'] :is(.bg-orange-50, [class*="bg-orange-50/"]) { background-color: rgb(249 115 22 / 0.15) !important; }
+  :root[data-theme='dark'] :is(.border-orange-200, [class*="border-orange-200/"]) { border-color: rgb(249 115 22 / 0.32) !important; }
+
+  :root[data-theme='dark'] :is(.bg-slate-50, [class*="bg-slate-50/"]) { background-color: var(--color-surface-sunken) !important; }
+  :root[data-theme='dark'] :is(.border-slate-200, [class*="border-slate-200/"]) { border-color: var(--color-line) !important; }
+  :root[data-theme='dark'] .bg-slate-100 { background-color: var(--color-surface-raised) !important; }
+  :root[data-theme='dark'] .text-slate-700 { color: var(--color-ink-soft) !important; }
 
   /* The remaining page-specific status palettes keep the same semantic
      meaning in dark mode instead of falling back to their light fills. */
-  :root[data-theme='dark'] .bg-blue-50, :root[data-theme='dark'] .bg-blue-100 { background-color: rgb(59 130 246 / 0.15) !important; }
-  :root[data-theme='dark'] .border-blue-200 { border-color: rgb(59 130 246 / 0.3) !important; }
-  :root[data-theme='dark'] .text-blue-600, :root[data-theme='dark'] .text-blue-700, :root[data-theme='dark'] .text-blue-800 { color: #75b7ff !important; }
+  :root[data-theme='dark'] :is(.bg-blue-50, [class*="bg-blue-50/"], .bg-blue-100) { background-color: rgb(59 130 246 / 0.15) !important; }
+  :root[data-theme='dark'] :is(.border-blue-200, [class*="border-blue-200/"]) { border-color: rgb(59 130 246 / 0.3) !important; }
+  :root[data-theme='dark'] .text-blue-600,
+  :root[data-theme='dark'] .text-blue-700,
+  :root[data-theme='dark'] .text-blue-800,
+  :root[data-theme='dark'] .text-blue-900 { color: #75b7ff !important; }
 
   :root[data-theme='dark'] .bg-orange-100 { background-color: rgb(249 115 22 / 0.16) !important; }
   :root[data-theme='dark'] .text-orange-800 { color: #ffb47b !important; }

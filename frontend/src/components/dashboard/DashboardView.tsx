@@ -498,37 +498,32 @@ export const DashboardView: React.FC = () => {
         />
       )}
 
-      {/* Top Greeting Header Row matching reference */}
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink">
-            Good {greeting}{firstName ? `, ${firstName}` : ''} 👋
-          </h1>
-          <p className="mt-1 text-sm text-ink-muted">
-            Here&apos;s your progress and plan for today, {formattedLongDate(data.currentDate)}.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          <Button
-            size="md"
-            leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}
-            onClick={() => setIsAddTaskOpen(true)}
-            className="w-full rounded-lg sm:w-auto"
-          >
-            New task
-          </Button>
-          <Button
-            variant="secondary"
-            size="md"
-            leadingIcon={<Calendar aria-hidden="true" className="h-4 w-4" />}
-            onClick={() => setIsAddActivityOpen(true)}
-            className="w-full rounded-lg sm:w-auto"
-          >
-            Add schedule
-          </Button>
-        </div>
-      </div>
+      {/* Top Greeting Header Row */}
+      <PageHeader
+        title={`Good ${greeting}${firstName ? `, ${firstName}` : ''} 👋`}
+        description={`Here's your progress and plan for today, ${formattedLongDate(data.currentDate)}.`}
+        actions={
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+            <Button
+              size="md"
+              leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}
+              onClick={() => setIsAddTaskOpen(true)}
+              className="w-full sm:w-auto"
+            >
+              New task
+            </Button>
+            <Button
+              variant="secondary"
+              size="md"
+              leadingIcon={<Calendar aria-hidden="true" className="h-4 w-4" />}
+              onClick={() => setIsAddActivityOpen(true)}
+              className="w-full sm:w-auto"
+            >
+              Add schedule
+            </Button>
+          </div>
+        }
+      />
 
       {data.isHolidayToday && (
         <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm font-semibold text-amber-900">
@@ -537,8 +532,8 @@ export const DashboardView: React.FC = () => {
         </div>
       )}
 
-      {/* 4 Stat Metric Cards in a single row matching reference */}
-      <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4 lg:gap-4">
+      {/* 4 Stat Metric Cards */}
+      <div className="grid grid-cols-1 gap-3 min-[390px]:grid-cols-2 lg:grid-cols-4 lg:gap-4">
         {/* Card 1: Tasks today */}
         <Card className="flex items-center gap-2.5 border-emerald-200/80 bg-emerald-50/25 p-3 transition-all hover:shadow-lift sm:gap-3 sm:p-4">
           <span
@@ -745,19 +740,19 @@ export const DashboardView: React.FC = () => {
         <Card className="flex flex-col self-start rounded-xl p-4 lg:col-span-6">
           <div className="flex items-center justify-between pb-3 border-b border-line">
             <div className="flex items-center gap-2">
-              <Calendar className="h-4 w-4 text-blue-600" />
+              <Calendar className="h-4 w-4 text-brand-600" />
               <h2 className="text-base font-bold text-ink">Today&apos;s schedule</h2>
             </div>
             <button
               type="button"
               onClick={() => setActiveTab('timetable')}
-              className="flex min-h-11 items-center px-2 -mr-2 text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline sm:min-h-0 sm:px-0 sm:mr-0"
+              className="flex min-h-11 items-center px-2 -mr-2 text-xs font-semibold text-brand-600 hover:text-brand-700 hover:underline sm:min-h-0 sm:px-0 sm:mr-0"
             >
               View timetable
             </button>
           </div>
 
-          <div className="mt-3 max-h-72 overflow-y-auto">
+          <div className="mt-3 lg:max-h-72 lg:overflow-y-auto">
             {data.todaySchedule.length === 0 ? (
               <EmptyState
                 icon={<Calendar />}
@@ -845,19 +840,19 @@ export const DashboardView: React.FC = () => {
         <Card className="flex flex-col rounded-xl p-4 lg:col-span-6">
           <div className="flex items-center justify-between pb-3 border-b border-line">
             <div className="flex items-center gap-2">
-              <CheckSquare className="h-4 w-4 text-blue-600" />
+              <CheckSquare className="h-4 w-4 text-brand-600" />
               <h2 className="text-base font-bold text-ink">Today&apos;s tasks</h2>
             </div>
             <button
               type="button"
               onClick={() => setActiveTab('tasks')}
-              className="flex min-h-11 items-center gap-1 px-2 -mr-2 text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline sm:min-h-0 sm:px-0 sm:mr-0"
+              className="flex min-h-11 items-center gap-1 px-2 -mr-2 text-xs font-semibold text-brand-600 hover:text-brand-700 hover:underline sm:min-h-0 sm:px-0 sm:mr-0"
             >
               View all <ArrowRight className="h-3 w-3" />
             </button>
           </div>
 
-          <div className="mt-3 max-h-60 overflow-y-auto">
+          <div className="mt-3 lg:max-h-60 lg:overflow-y-auto">
             {data.todayTasks.length === 0 ? (
               <EmptyState
                 icon={<CheckCircle2 />}
@@ -953,7 +948,7 @@ export const DashboardView: React.FC = () => {
         <Card className="flex flex-col rounded-xl p-4 lg:col-span-6">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-line">
             <div className="flex items-center gap-2">
-              <BarChart3 className="h-4 w-4 text-blue-600" />
+              <BarChart3 className="h-4 w-4 text-brand-600" />
               <h2 className="text-base font-bold text-ink">Productivity overview</h2>
             </div>
             <div className="flex items-center gap-3">

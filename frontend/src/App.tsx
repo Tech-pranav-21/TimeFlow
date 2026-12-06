@@ -8,6 +8,7 @@ import { MobileBottomNav } from './components/layout/MobileBottomNav.js';
 import { AuthPage } from './components/auth/AuthPage.js';
 import { navLabel } from './components/layout/navigation.js';
 import { ConfirmProvider, LoadingState, Spinner, ToastRegion } from './components/ui/index.js';
+import { TooltipProvider } from '@/src/components/shadcn/tooltip';
 
 // Main Views — lazy-loaded per tab. Only one view is ever visible at a time
 // (see renderActiveView below), so each view's code, and any library only it
@@ -241,7 +242,9 @@ export default function App() {
     <AuthProvider>
       <TimeFlowProvider>
         <ConfirmProvider>
-          <MainLayout />
+          <TooltipProvider delayDuration={300}>
+            <MainLayout />
+          </TooltipProvider>
         </ConfirmProvider>
       </TimeFlowProvider>
     </AuthProvider>

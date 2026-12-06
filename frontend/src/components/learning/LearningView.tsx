@@ -45,6 +45,7 @@ import {
   Textarea,
   useConfirm,
 } from '../ui/index.js';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/src/components/shadcn/tooltip';
 
 export function computeLearningProgressSummary(items: LearningItem[]) {
   const inProgressCount = items.filter(i => i.status === 'in_progress').length;
@@ -581,20 +582,30 @@ export const LearningView: React.FC = () => {
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1">
-                          <IconButton
-                            label={`Edit ${item.title}`}
-                            size="sm"
-                            variant="ghost"
-                            icon={<Edit2 aria-hidden="true" className="h-3.5 w-3.5" />}
-                            onClick={() => openEditModal(item)}
-                          />
-                          <IconButton
-                            label={`Delete ${item.title}`}
-                            size="sm"
-                            variant="ghost-danger"
-                            icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />}
-                            onClick={() => handleDelete(item.id, item.title)}
-                          />
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <IconButton
+                                label={`Edit ${item.title}`}
+                                size="sm"
+                                variant="ghost"
+                                icon={<Edit2 aria-hidden="true" className="h-3.5 w-3.5" />}
+                                onClick={() => openEditModal(item)}
+                              />
+                            </TooltipTrigger>
+                            <TooltipContent>Edit goal</TooltipContent>
+                          </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <IconButton
+                                label={`Delete ${item.title}`}
+                                size="sm"
+                                variant="ghost-danger"
+                                icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />}
+                                onClick={() => handleDelete(item.id, item.title)}
+                              />
+                            </TooltipTrigger>
+                            <TooltipContent>Delete goal</TooltipContent>
+                          </Tooltip>
                         </div>
                       </div>
 
@@ -632,6 +643,7 @@ export const LearningView: React.FC = () => {
                               setDraggingProgress(prev => ({ ...prev, [item.id]: val }));
                             }}
                             onPointerUp={() => handleUpdateProgress(item, currentProgress)}
+                            onPointerCancel={() => handleUpdateProgress(item, currentProgress)}
                             onKeyUp={() => handleUpdateProgress(item, currentProgress)}
                             className="w-24 sm:w-28 cursor-pointer accent-brand-600"
                           />
@@ -641,7 +653,7 @@ export const LearningView: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => handleToggleComplete(item)}
-                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors"
+                          className="inline-flex min-h-11 items-center gap-1 rounded px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors sm:min-h-0"
                           title={isDone ? 'Reopen goal' : 'Mark 100% complete'}
                         >
                           {isDone ? (
@@ -689,7 +701,7 @@ export const LearningView: React.FC = () => {
                             placeholder="0"
                             className="w-14! tabular-nums h-7 text-xs"
                           />
-                          <span aria-hidden="true" className="text-ink-muted">h opt.</span>
+                          <span aria-hidden="true" className="text-ink-muted" title="Optional manual hours logged">h manual</span>
                         </div>
                       </div>
 

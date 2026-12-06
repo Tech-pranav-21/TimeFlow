@@ -29,6 +29,9 @@ import {
   ArrowDownRight,
   Minus,
   Download,
+  ChevronDown,
+  FileSpreadsheet,
+  FileJson,
 } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
@@ -47,6 +50,14 @@ import {
   SegmentedControl,
   usePrefersReducedMotion,
 } from '../ui/index.js';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/src/components/shadcn/dropdown-menu';
+import { Calendar } from '@/src/components/shadcn/calendar';
+import { Popover, PopoverContent, PopoverTrigger } from '@/src/components/shadcn/popover';
 
 const SOURCE_META: Array<{ key: TimeSourceKey; label: string; color: string }> = [
   { key: 'learning', label: 'Learning', color: '#0891b2' },
@@ -207,6 +218,19 @@ export function shiftDateStr(dateStr: string, deltaDays: number): string {
   return dt.toISOString().slice(0, 10);
 }
 
+function parseIsoDateLocal(dateStr: string): Date | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return undefined;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function formatIsoDateLocal(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function classifyStreakDayState(
   day: ScheduleStreakDay
 ): 'future' | 'successful' | 'in_progress' | 'unsuccessful' | 'no_eligible' {
@@ -218,7 +242,7 @@ export function classifyStreakDayState(
 }
 
 const PLANNED_FILL = '#78879d';
-const ACTUAL_FILL = '#4a54d8';
+const ACTUAL_FILL = '#1677f2';
 const AXIS_TEXT = '#64748b';
 const TOOLTIP_STYLE = {
   backgroundColor: '#0f172a',
@@ -379,54 +403,92 @@ export const AnalyticsView: React.FC = () => {
             }))}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={!data || loading}
-              onClick={() => handleExport('csv')}
-              aria-label="Export analytics as CSV"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              Export CSV
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={!data || loading}
-              onClick={() => handleExport('json')}
-              aria-label="Export analytics as JSON"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              Export JSON
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!data || loading}
+                  aria-label="Export analytics"
+                  leadingIcon={<Download className="h-3.5 w-3.5" aria-hidden="true" />}
+                  trailingIcon={<ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />}
+                >
+                  Export
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => handleExport('csv')}>
+                  <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
+                  <span>Export CSV</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => handleExport('json')}>
+                  <FileJson className="h-4 w-4" aria-hidden="true" />
+                  <span>Export JSON</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
       </div>
 
       {timeframe === 'custom' && (
         <Card as="section" aria-label="Custom date range selection" className="min-w-0 space-y-3">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:flex md:items-end">
-            <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-ink-muted">
-              Start date
-              <input
-                type="date"
-                value={customStart}
-                max={todayStr}
-                onChange={e => setCustomStart(e.target.value)}
-                className="min-h-10 rounded-control border border-line bg-surface px-3 py-1.5 text-sm font-normal text-ink focus:border-brand-500 focus:outline-none"
-              />
-            </label>
-            <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-ink-muted">
-              End date
-              <input
-                type="date"
-                value={customEnd}
-                max={todayStr}
-                onChange={e => setCustomEnd(e.target.value)}
-                className="min-h-10 rounded-control border border-line bg-surface px-3 py-1.5 text-sm font-normal text-ink focus:border-brand-500 focus:outline-none"
-              />
-            </label>
-            <p className="text-xs text-ink-muted md:pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    aria-label="Select custom date range"
+                    leadingIcon={<CalendarRange className="h-4 w-4" aria-hidden="true" />}
+                    trailingIcon={<ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />}
+                    className="tabular-nums"
+                  >
+                    {customStart} – {customEnd}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-auto max-w-[calc(100vw-2rem)] p-0">
+                  <Calendar
+                    mode="range"
+                    selected={{
+                      from: parseIsoDateLocal(customStart),
+                      to: parseIsoDateLocal(customEnd),
+                    }}
+                    onSelect={range => {
+                      if (!range?.from) return;
+                      const fromStr = formatIsoDateLocal(range.from);
+                      const toStr = range.to ? formatIsoDateLocal(range.to) : fromStr;
+                      setCustomStart(fromStr);
+                      setCustomEnd(toStr > todayStr ? todayStr : toStr);
+                    }}
+                    disabled={{ after: parseIsoDateLocal(todayStr) ?? new Date() }}
+                    defaultMonth={parseIsoDateLocal(customEnd || todayStr)}
+                    numberOfMonths={1}
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-border p-2.5">
+                    {[
+                      { label: 'Last 7d', days: -6 },
+                      { label: 'Last 14d', days: -13 },
+                      { label: 'Last 30d', days: -29 },
+                    ].map(preset => (
+                      <Button
+                        key={preset.label}
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setCustomStart(shiftDateStr(todayStr, preset.days));
+                          setCustomEnd(todayStr);
+                        }}
+                      >
+                        {preset.label}
+                      </Button>
+                    ))}
+                  </div>
+                </PopoverContent>
+              </Popover>
+            </div>
+            <p className="text-xs text-ink-muted">
               Timezone: <span className="font-medium text-ink">{appTimezone}</span>
             </p>
           </div>

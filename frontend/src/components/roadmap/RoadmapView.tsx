@@ -26,6 +26,7 @@ import {
   cn,
   useConfirm,
 } from '../ui/index.js';
+import { Combobox, type ComboboxOption } from '@/src/components/shadcn/combobox';
 
 type TopicFilter = 'all' | 'incomplete' | 'completed';
 
@@ -163,6 +164,17 @@ export const RoadmapView: React.FC = () => {
   }, [loadData]);
 
   const areaLookup = useMemo(() => buildLearningAreaLookup(learningAreas), [learningAreas]);
+
+  const learningAreaOptions = useMemo<ComboboxOption[]>(
+    () =>
+      learningAreas.map(area => ({
+        value: area.id,
+        label: area.title,
+        description: area.type,
+        keywords: [area.status],
+      })),
+    [learningAreas]
+  );
 
   const highlightedTopicId = useMemo(() => {
     if (focusedEntity?.tab !== 'roadmap') return null;
@@ -595,22 +607,15 @@ export const RoadmapView: React.FC = () => {
 
   return (
     <div className="space-y-6 pb-16">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Roadmap</h1>
-          <p className="mt-1 text-sm text-ink-muted">Plan what to study each month and track your progress.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center rounded-xl border border-line bg-surface p-0.5 shadow-card">
-            <IconButton label="Previous month" size="sm" icon={<ChevronLeft className="h-4 w-4" />} onClick={() => setSelectedMonth(getPrevMonthStr(selectedMonth))} />
-            <span className="px-2 text-xs font-bold text-ink whitespace-nowrap">{formatMonthTitle(selectedMonth)}</span>
-            <IconButton label="Next month" size="sm" icon={<ChevronRight className="h-4 w-4" />} onClick={() => setSelectedMonth(getNextMonthStr(selectedMonth))} />
-          </div>
-          <span className="inline-flex items-center rounded-full bg-brand-50 px-2.5 py-1 text-xs font-bold text-brand-700 ring-1 ring-inset ring-brand-200">
-            {progressPercent}%
-          </span>
-        </div>
-      </div>
+      <PageHeader
+        title="Roadmap"
+        description="Plan what to study each month and track your progress."
+        actions={
+          <Badge tone="brand" pill className="px-3 py-1 text-xs font-bold tabular-nums">
+            {progressPercent}% this month
+          </Badge>
+        }
+      />
 
 
       {/* Monthly progress card matching reference */}
@@ -755,14 +760,19 @@ export const RoadmapView: React.FC = () => {
             </div>
             {learningAreas.length > 0 && (
               <Field label="Learning Area" optional>
-                <Select value={newRoadmapLearningAreaId} onChange={e => setNewRoadmapLearningAreaId(e.target.value)}>
-                  <option value="">None (unlinked roadmap)</option>
-                  {learningAreas.map(area => (
-                    <option key={area.id} value={area.id}>
-                      {area.title}
-                    </option>
-                  ))}
-                </Select>
+                {control => (
+                  <Combobox
+                    id={control.id}
+                    ariaDescribedBy={control['aria-describedby']}
+                    options={learningAreaOptions}
+                    value={newRoadmapLearningAreaId}
+                    onValueChange={setNewRoadmapLearningAreaId}
+                    placeholder="None (unlinked roadmap)"
+                    searchPlaceholder="Search learning areas..."
+                    emptyMessage="No matching learning areas."
+                    clearable
+                  />
+                )}
               </Field>
             )}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -910,14 +920,24 @@ export const RoadmapView: React.FC = () => {
             </Field>
             {activeRoadmap.topics.length > 0 && (
               <Field label="Prerequisite topic" hideLabel className="sm:w-56">
-                <Select value={newTopicPrerequisiteId} onChange={e => setNewTopicPrerequisiteId(e.target.value)}>
-                  <option value="">No prerequisite</option>
-                  {getAvailablePrerequisites(activeRoadmap.topics).map(t => (
-                    <option key={t.id} value={t.id}>
-                      Prereq: {t.title} ({t.month})
-                    </option>
-                  ))}
-                </Select>
+                {control => (
+                  <Combobox
+                    id={control.id}
+                    ariaDescribedBy={control['aria-describedby']}
+                    ariaLabel="Prerequisite topic"
+                    options={getAvailablePrerequisites(activeRoadmap.topics).map(t => ({
+                      value: t.id,
+                      label: `Prereq: ${t.title} (${t.month})`,
+                      keywords: [t.title, t.month],
+                    }))}
+                    value={newTopicPrerequisiteId}
+                    onValueChange={setNewTopicPrerequisiteId}
+                    placeholder="No prerequisite"
+                    searchPlaceholder="Search prerequisite topics..."
+                    emptyMessage="No matching topics."
+                    clearable
+                  />
+                )}
               </Field>
             )}
             <Button type="submit" className="min-h-11 shrink-0 sm:min-h-0" leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}>
@@ -1010,18 +1030,24 @@ export const RoadmapView: React.FC = () => {
                           </div>
                           {activeRoadmap && activeRoadmap.topics.length > 1 && (
                             <Field label="Prerequisite topic" hideLabel>
-                              <Select
-                                size="sm"
-                                value={editingTopicPrerequisiteId}
-                                onChange={e => setEditingTopicPrerequisiteId(e.target.value)}
-                              >
-                                <option value="">No prerequisite</option>
-                                {getAvailablePrerequisites(activeRoadmap.topics, topic.id).map(candidate => (
-                                  <option key={candidate.id} value={candidate.id}>
-                                    Prereq: {candidate.title} ({candidate.month})
-                                  </option>
-                                ))}
-                              </Select>
+                              {control => (
+                                <Combobox
+                                  id={control.id}
+                                  ariaDescribedBy={control['aria-describedby']}
+                                  ariaLabel="Prerequisite topic"
+                                  options={getAvailablePrerequisites(activeRoadmap.topics, topic.id).map(candidate => ({
+                                    value: candidate.id,
+                                    label: `Prereq: ${candidate.title} (${candidate.month})`,
+                                    keywords: [candidate.title, candidate.month],
+                                  }))}
+                                  value={editingTopicPrerequisiteId}
+                                  onValueChange={setEditingTopicPrerequisiteId}
+                                  placeholder="No prerequisite"
+                                  searchPlaceholder="Search prerequisite topics..."
+                                  emptyMessage="No matching topics."
+                                  clearable
+                                />
+                              )}
                             </Field>
                           )}
                         </div>
@@ -1312,18 +1338,20 @@ export const RoadmapView: React.FC = () => {
             </Field>
             {learningAreas.length > 0 && (
               <Field label="Learning Area" optional>
-                <Select
-                  value={editRoadmapLearningAreaId}
-                  onChange={e => setEditRoadmapLearningAreaId(e.target.value)}
-                  disabled={savingRoadmap}
-                >
-                  <option value="">None (unlinked roadmap)</option>
-                  {learningAreas.map(area => (
-                    <option key={area.id} value={area.id}>
-                      {area.title}
-                    </option>
-                  ))}
-                </Select>
+                {control => (
+                  <Combobox
+                    id={control.id}
+                    ariaDescribedBy={control['aria-describedby']}
+                    options={learningAreaOptions}
+                    value={editRoadmapLearningAreaId}
+                    onValueChange={setEditRoadmapLearningAreaId}
+                    placeholder="None (unlinked roadmap)"
+                    searchPlaceholder="Search learning areas..."
+                    emptyMessage="No matching learning areas."
+                    clearable
+                    disabled={savingRoadmap}
+                  />
+                )}
               </Field>
             )}
           </form>

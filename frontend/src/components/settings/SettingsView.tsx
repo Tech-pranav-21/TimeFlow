@@ -274,6 +274,11 @@ export const SettingsView: React.FC = () => {
                 onChange={newTheme => {
                   setTheme(newTheme);
                   applyTheme(newTheme, window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false);
+                  try {
+                    localStorage.setItem(THEME_STORAGE_KEY, newTheme);
+                  } catch {
+                    // ignore storage errors
+                  }
                 }}
                 options={[
                   { value: 'light', label: 'Light' },
@@ -429,6 +434,21 @@ export const SettingsView: React.FC = () => {
             )}
           </Card>
         </div>
+      </div>
+
+      {/* Bottom Save Action (keeps Save reachable after scrolling on mobile/desktop) */}
+      <div className="flex flex-col justify-between gap-3 rounded-card border border-line bg-surface p-4 shadow-card sm:flex-row sm:items-center">
+        <p className="text-xs text-ink-muted">
+          Save your schedule, appearance, and holiday preferences to sync across sessions.
+        </p>
+        <Button
+          loading={loading}
+          leadingIcon={<Save aria-hidden="true" className="h-4 w-4" />}
+          onClick={handleSaveSettings}
+          className="w-full shrink-0 sm:w-auto"
+        >
+          {loading ? 'Saving…' : 'Save settings'}
+        </Button>
       </div>
 
       {/* Danger Zone: Full Width */}

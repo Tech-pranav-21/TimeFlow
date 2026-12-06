@@ -22,6 +22,8 @@ import {
   cn,
   useConfirm,
 } from '../ui/index.js';
+import { Combobox, type ComboboxOption } from '@/src/components/shadcn/combobox';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/src/components/shadcn/tooltip';
 
 export const TrackingView: React.FC = () => {
   const {
@@ -61,6 +63,7 @@ export const TrackingView: React.FC = () => {
 
   // Manual past entry form toggle
   const [showManualEntry, setShowManualEntry] = useState(false);
+  const [showAllRecords, setShowAllRecords] = useState(false);
   const [manualDate, setManualDate] = useState(todayDateStr);
   const [manualMinutes, setManualMinutes] = useState(60);
   const [manualPlanned, setManualPlanned] = useState(60);
@@ -228,6 +231,32 @@ export const TrackingView: React.FC = () => {
     </option>
   ));
 
+  const learningAreaOptions = useMemo<ComboboxOption[]>(
+    () =>
+      learningAreas.map(a => ({
+        value: a.id,
+        label: a.title,
+        description: a.type,
+        keywords: [a.status],
+      })),
+    [learningAreas]
+  );
+
+  const roadmapTopicOptions = useMemo<ComboboxOption[]>(
+    () =>
+      roadmaps
+        .filter(r => !learningAreaId || !r.learningAreaId || r.learningAreaId === learningAreaId)
+        .flatMap(r =>
+          r.topics.map(t => ({
+            value: t.id,
+            label: `${r.title}: ${t.title}`,
+            description: t.month,
+            keywords: [r.title, t.title, t.month],
+          }))
+        ),
+    [roadmaps, learningAreaId]
+  );
+
   if (loading && records.length === 0) {
     return (
       <div className="space-y-6 pb-12">
@@ -258,28 +287,22 @@ export const TrackingView: React.FC = () => {
 
   return (
     <div className="space-y-6 pb-12">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
-            Actual time tracking
-          </h1>
-          <p className="mt-1 text-sm text-ink-muted">
-            Track real elapsed time with the stopwatch, or record past sessions manually.
-          </p>
-        </div>
-
-        <Button
-          variant="secondary"
-          size="md"
-          aria-expanded={showManualEntry}
-          aria-controls="manual-entry-panel"
-          leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}
-          onClick={() => setShowManualEntry(!showManualEntry)}
-          className="rounded-xl shadow-sm bg-surface font-semibold"
-        >
-          {showManualEntry ? 'Cancel manual log' : '+ Log manually'}
-        </Button>
-      </div>
+      <PageHeader
+        title="Actual time tracking"
+        description="Track real elapsed time with the stopwatch, or record past sessions manually."
+        actions={
+          <Button
+            variant="secondary"
+            size="md"
+            aria-expanded={showManualEntry}
+            aria-controls="manual-entry-panel"
+            leadingIcon={<Plus aria-hidden="true" className="h-4 w-4" />}
+            onClick={() => setShowManualEntry(!showManualEntry)}
+          >
+            {showManualEntry ? 'Cancel manual log' : 'Log manually'}
+          </Button>
+        }
+      />
 
       {/* Manual Entry Collapsible Card */}
       {showManualEntry && (
@@ -465,10 +488,10 @@ export const TrackingView: React.FC = () => {
                 placeholder="Planned min"
                 aria-label="Planned minutes"
               />
-              <Select
+              <Combobox
+                options={learningAreaOptions}
                 value={learningAreaId}
-                onChange={e => {
-                  const nextArea = e.target.value;
+                onValueChange={nextArea => {
                   setLearningAreaId(nextArea);
                   if (nextArea && roadmapTopicId) {
                     const rm = roadmaps.find(r => r.topics.some(t => t.id === roadmapTopicId));
@@ -477,17 +500,16 @@ export const TrackingView: React.FC = () => {
                     }
                   }
                 }}
-                aria-label="Linked learning goal"
-              >
-                <option value="">No learning link</option>
-                {learningAreas.map(a => (
-                  <option key={a.id} value={a.id}>{a.title}</option>
-                ))}
-              </Select>
-              <Select
+                placeholder="No learning link"
+                searchPlaceholder="Search learning goals..."
+                emptyMessage="No matching learning goals."
+                clearable
+                ariaLabel="Linked learning goal"
+              />
+              <Combobox
+                options={roadmapTopicOptions}
                 value={roadmapTopicId}
-                onChange={e => {
-                  const nextTopic = e.target.value;
+                onValueChange={nextTopic => {
                   setRoadmapTopicId(nextTopic);
                   if (nextTopic) {
                     const rm = roadmaps.find(r => r.topics.some(t => t.id === nextTopic));
@@ -496,17 +518,12 @@ export const TrackingView: React.FC = () => {
                     }
                   }
                 }}
-                aria-label="Linked roadmap topic"
-              >
-                <option value="">No topic link</option>
-                {roadmaps
-                  .filter(r => !learningAreaId || !r.learningAreaId || r.learningAreaId === learningAreaId)
-                  .flatMap(r =>
-                    r.topics.map(t => (
-                      <option key={t.id} value={t.id}>{r.title}: {t.title}</option>
-                    ))
-                  )}
-              </Select>
+                placeholder="No topic link"
+                searchPlaceholder="Search roadmap topics..."
+                emptyMessage="No matching roadmap topics."
+                clearable
+                ariaLabel="Linked roadmap topic"
+              />
             </div>
           </form>
         )}
@@ -563,15 +580,15 @@ export const TrackingView: React.FC = () => {
         </div>
       </div>
 
-      {/* Recent Sessions List Card matching reference */}
-      <Card className="p-6 rounded-2xl">
+      {/* Recent Sessions List Card */}
+      <Card>
         <div className="flex items-center justify-between pb-3 border-b border-line">
           <div className="flex items-center gap-2">
-            <Clock className="h-4 w-4 text-blue-600" />
+            <Clock className="h-4 w-4 text-brand-600" />
             <h2 className="text-base font-bold text-ink">Recent sessions</h2>
           </div>
-          <span className="text-xs font-medium text-ink-muted">
-            {records.length} logged records
+          <span className="text-xs font-medium text-ink-muted tabular-nums">
+            {records.length} logged {records.length === 1 ? 'record' : 'records'}
           </span>
         </div>
 
@@ -583,63 +600,85 @@ export const TrackingView: React.FC = () => {
               description="Start the stopwatch above or track a task directly from your dashboard."
             />
           ) : (
-            <ul className="divide-y divide-line/60">
-              {records.slice(0, 10).map((r, i) => {
-                const dotColors = ['#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6'];
-                const dotColor = dotColors[i % dotColors.length];
+            <>
+              <ul className="divide-y divide-line/60">
+                {(showAllRecords ? records : records.slice(0, 10)).map((r, i) => {
+                  const dotColors = ['#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6'];
+                  const categoryColor = r.categoryId ? catMap.get(r.categoryId)?.color : undefined;
+                  const dotColor = categoryColor || dotColors[i % dotColors.length];
 
-                return (
-                  <li key={r.id} className="flex items-center justify-between py-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span
-                        aria-hidden="true"
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: dotColor }}
-                      />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="truncate font-semibold text-sm text-ink">{r.title}</span>
-                          {r.learningAreaTitle && (
-                            <button
-                              type="button"
-                              onClick={() => r.learningAreaId && navigateToItem('learning', r.learningAreaId)}
-                              className="inline-flex items-center rounded bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300"
-                              title="Open learning goal"
-                            >
-                              {r.learningAreaTitle}
-                            </button>
+                  return (
+                    <li key={r.id} className="flex items-center justify-between gap-3 py-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span
+                          aria-hidden="true"
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: dotColor }}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate font-semibold text-sm text-ink">{r.title}</span>
+                            {r.learningAreaTitle && (
+                              <button
+                                type="button"
+                                onClick={() => r.learningAreaId && navigateToItem('learning', r.learningAreaId)}
+                                className="inline-flex items-center rounded bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300"
+                                title="Open learning goal"
+                              >
+                                {r.learningAreaTitle}
+                              </button>
+                            )}
+                            {r.roadmapTopicTitle && (
+                              <span className="inline-flex items-center rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800 dark:bg-purple-950/50 dark:text-purple-300">
+                                {r.roadmapTopicTitle}
+                              </span>
+                            )}
+                          </div>
+                          {r.notes && (
+                            <p className="truncate text-xs text-ink-muted italic">&ldquo;{r.notes}&rdquo;</p>
                           )}
-                          {r.roadmapTopicTitle && (
-                            <span className="inline-flex items-center rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800 dark:bg-purple-950/50 dark:text-purple-300">
-                              {r.roadmapTopicTitle}
-                            </span>
-                          )}
+                          <p className="mt-0.5 text-[11px] font-medium text-ink-subtle tabular-nums sm:hidden">
+                            {r.date}
+                          </p>
                         </div>
-                        {r.notes && (
-                          <p className="truncate text-xs text-ink-muted italic">&ldquo;{r.notes}&rdquo;</p>
-                        )}
                       </div>
-                    </div>
 
-                    <div className="flex shrink-0 items-center gap-4">
-                      <span className="text-xs font-semibold tabular-nums text-ink-soft">
-                        {Math.floor(r.actualMinutes / 60)}h {r.actualMinutes % 60}m
-                      </span>
-                      <span className="hidden sm:inline text-xs font-medium text-ink-muted tabular-nums">
-                        {r.date}
-                      </span>
-                      <IconButton
-                        label={`Delete record ${r.title}`}
-                        size="sm"
-                        variant="ghost-danger"
-                        icon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
-                        onClick={() => handleDeleteRecord(r.id)}
-                      />
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+                      <div className="flex shrink-0 items-center gap-2 sm:gap-4">
+                        <span className="text-xs font-semibold tabular-nums text-ink-soft">
+                          {Math.floor(r.actualMinutes / 60)}h {r.actualMinutes % 60}m
+                        </span>
+                        <span className="hidden sm:inline text-xs font-medium text-ink-muted tabular-nums">
+                          {r.date}
+                        </span>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <IconButton
+                              label={`Delete record ${r.title}`}
+                              size="sm"
+                              variant="ghost-danger"
+                              icon={<Trash2 aria-hidden="true" className="h-4 w-4" />}
+                              onClick={() => handleDeleteRecord(r.id)}
+                            />
+                          </TooltipTrigger>
+                          <TooltipContent>Delete record</TooltipContent>
+                        </Tooltip>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              {records.length > 10 && (
+                <div className="mt-3 flex justify-center border-t border-line pt-3">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setShowAllRecords(prev => !prev)}
+                  >
+                    {showAllRecords ? 'Show recent 10' : `Show all ${records.length} records`}
+                  </Button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </Card>
