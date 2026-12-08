@@ -9,6 +9,15 @@ spring:
     url: ${DATABASE_URL}
     username: ${DATABASE_USERNAME}
     password: ${DATABASE_PASSWORD}
+    hikari:
+      minimum-idle: ${HIKARI_MINIMUM_IDLE:2}
+      maximum-pool-size: ${HIKARI_MAXIMUM_POOL_SIZE:6}
+      connection-timeout: ${HIKARI_CONNECTION_TIMEOUT_MS:15000}
+      idle-timeout: ${HIKARI_IDLE_TIMEOUT_MS:300000}
+      max-lifetime: ${HIKARI_MAX_LIFETIME_MS:600000}
+      validation-timeout: ${HIKARI_VALIDATION_TIMEOUT_MS:5000}
+      leak-detection-threshold: ${HIKARI_LEAK_DETECTION_THRESHOLD_MS:10000}
+      keepalive-time: ${HIKARI_KEEPALIVE_TIME_MS:0}
   jpa:
     open-in-view: false
     hibernate:
@@ -18,6 +27,10 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  task:
+    scheduling:
+      pool:
+        size: ${SPRING_TASK_SCHEDULING_POOL_SIZE:2}
 app:
   # Timezone used to determine "today" for date-based rules (e.g. the timetable
   # today-is-locked rule). Using a fixed zone instead of the server's default
@@ -42,6 +55,19 @@ app:
   scheduler:
     # Required for the externally-invoked internal scheduler endpoint; blank fails closed.
     secret-key: ${SCHEDULER_SECRET_KEY:}
+    # Defer ApplicationReadyEvent catch-up scans so startup readiness and initial HTTP requests are not blocked.
+    startup-catchup-delay-ms: ${SCHEDULER_STARTUP_CATCHUP_DELAY_MS:5000}
+  notifications:
+    scheduler:
+      initial-delay-ms: ${NOTIFICATION_SCHEDULER_INITIAL_DELAY_MS:60000}
+      rate-ms: ${NOTIFICATION_SCHEDULER_RATE_MS:60000}
+  schedule:
+    reconcile:
+      initial-delay-ms: ${SCHEDULE_RECONCILE_INITIAL_DELAY_MS:60000}
+      rate-ms: ${SCHEDULE_RECONCILE_RATE_MS:60000}
+  demo:
+    cleanup:
+      initial-delay-ms: ${DEMO_CLEANUP_INITIAL_DELAY_MS:60000}
   demo-login:
     # Disabled everywhere by default, including local development. The old
     # shared demo pair (alex@example.com / password123) is rejected by

@@ -7,6 +7,7 @@ import com.timeflow.audit.AuditLogService;
 import com.timeflow.demo.DemoSessionCleanupService;
 import com.timeflow.entity.AppUser;
 import com.timeflow.repository.UserRepository;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -88,6 +89,7 @@ public class AdminDemoController extends ApiSupport {
    * (it must outlive this request's rolled-back transaction).
    */
   @PostMapping("/{id}/terminate")
+  @Transactional
   Map<String, Object> terminate(@PathVariable UUID id) {
     Optional<AppUser> found = users.findById(id);
     if (found.isEmpty()) {
@@ -122,6 +124,7 @@ public class AdminDemoController extends ApiSupport {
    * work unaudited every five minutes, so an audit problem must not block it.
    */
   @PostMapping("/cleanup")
+  @Transactional
   Map<String, Object> cleanup() {
     int removed;
     try {

@@ -24,7 +24,10 @@ public class DemoSessionCleanupScheduler {
         this.cleanup = cleanup;
     }
 
-    @Scheduled(fixedRate = FIXED_RATE_MILLIS)
+    @Scheduled(
+            initialDelayString = "${app.demo.cleanup.initial-delay-ms:60000}",
+            fixedRate = FIXED_RATE_MILLIS
+    )
     public void sweep() {
         cleanup.cleanupExpiredDemoSessions(Instant.now());
     }

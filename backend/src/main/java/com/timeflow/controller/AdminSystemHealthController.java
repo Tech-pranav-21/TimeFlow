@@ -1,6 +1,7 @@
 package com.timeflow.controller;
 
 import com.timeflow.admin.AdminSystemHealth;
+import com.timeflow.admin.HikariPoolMetricsService;
 import com.timeflow.admin.SystemHealthService;
 import com.timeflow.audit.AuditLogEntry;
 import com.timeflow.audit.AuditLogPage;
@@ -52,12 +53,19 @@ public class AdminSystemHealthController {
   @Autowired(required = false)
   private AuditLogService audit;
 
+  @Autowired(required = false)
+  private HikariPoolMetricsService poolMetrics;
+
   public AdminSystemHealthController(SystemHealthService health) {
     this.health = health;
   }
 
   public void setAuditLogService(AuditLogService audit) {
     this.audit = audit;
+  }
+
+  public void setPoolMetricsService(HikariPoolMetricsService poolMetrics) {
+    this.poolMetrics = poolMetrics;
   }
 
   @GetMapping
@@ -95,5 +103,18 @@ public class AdminSystemHealthController {
             "failedActions", failedActions,
             "recentErrors", recentErrors
         ));
+  }
+
+  /**
+   * Read-only HikariCP connection pool metrics (admin-only, no DB queries executed).
+   */
+  @GetMapping("/pool")
+  public ResponseEntity<Map<String, Object>> poolMetrics() {
+    Map<String, Object> body = poolMetrics != null
+        ? poolMetrics.snapshot()
+        : Map.of("available", false);
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(body);
   }
 }

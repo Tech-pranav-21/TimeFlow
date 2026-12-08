@@ -10,6 +10,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.BindingResult;
 import org.springframework.web.bind.annotation.*;
 
@@ -231,6 +232,7 @@ public class AdminUserController extends ApiSupport {
   }
 
   @DeleteMapping("/{id}")
+  @Transactional
   ResponseEntity<Void> delete(@PathVariable UUID id) {
     AppUser target = find(AuditAction.USER_DELETED, id);
     guard(AuditAction.USER_DELETED, target, () -> rejectIfAdminAccount(target));

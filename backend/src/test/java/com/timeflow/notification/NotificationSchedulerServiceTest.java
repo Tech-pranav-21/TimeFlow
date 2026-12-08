@@ -4,9 +4,12 @@ import com.timeflow.entity.*;
 import com.timeflow.repository.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -285,5 +288,85 @@ class NotificationSchedulerServiceTest {
         assertEquals(Instant.parse("2026-11-21T14:00:00Z"), reminder.remindAt);
         verify(notificationService).createNotification(eq(user), eq("Daily"), anyString(), eq("CUSTOM"), any(), any(), any(),
                 contains("CUSTOM_REMINDER:" + reminder.id + ":" + Instant.parse("2026-11-20T14:00:00Z").toEpochMilli()));
+    }
+
+    @Test
+    void onApplicationWakeup_schedulesCatchupOffMainThreadAndExecutesOnce() throws Exception {
+        ThreadPoolTaskScheduler taskScheduler = new ThreadPoolTaskScheduler();
+        taskScheduler.setPoolSize(1);
+        taskScheduler.setThreadNamePrefix("timeflow-catchup-");
+        taskScheduler.initialize();
+
+        try {
+            SchedulerLeaseService.Lease activeLease = new SchedulerLeaseService.Lease("notification-reminder-evaluation", UUID.randomUUID());
+            CountDownLatch executed = new CountDownLatch(1);
+            AtomicReference<String> executionThread = new AtomicReference<>();
+
+            when(leaseService.claim("notification-reminder-evaluation")).thenReturn(Optional.of(activeLease));
+            when(leaseService.renew(activeLease)).thenReturn(true);
+            when(leaseService.complete(activeLease)).thenReturn(true);
+            when(userRepo.findByDisabledFalse()).thenAnswer(inv -> {
+                executionThread.set(Thread.currentThread().getName());
+                executed.countDown();
+                return List.of();
+            });
+            when(reminderRepo.findTop50ByActiveTrueAndRemindAtLessThanEqualOrderByRemindAtAsc(any())).thenReturn(List.of());
+
+            NotificationSchedulerService asyncScheduler = new NotificationSchedulerService(
+                    userRepo, taskRepo, timetableRepo, roadmapRepo,
+                    notificationRepo, preferenceRepo, reminderRepo,
+                    notificationService, deliveryService, pushService, leaseService,
+                    "Asia/Kolkata", taskScheduler, 20L
+            );
+
+            String callerThread = Thread.currentThread().getName();
+            asyncScheduler.onApplicationWakeup();
+            // Duplicate wakeup event must not schedule a second catch-up run
+            asyncScheduler.onApplicationWakeup();
+
+            assertTrue(executed.await(5, TimeUnit.SECONDS));
+            assertNotNull(executionThread.get());
+            assertNotEquals(callerThread, executionThread.get());
+            assertTrue(executionThread.get().startsWith("timeflow-catchup-"));
+            verify(userRepo, times(1)).findByDisabledFalse();
+            verify(leaseService, timeout(2000).times(1)).complete(activeLease);
+        } finally {
+            taskScheduler.shutdown();
+        }
+    }
+
+    @Test
+    void evaluateReminders_rejectsOverlappingInProcessExecution() throws Exception {
+        SchedulerLeaseService.Lease activeLease = new SchedulerLeaseService.Lease("notification-reminder-evaluation", UUID.randomUUID());
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+
+        when(leaseService.claim("notification-reminder-evaluation")).thenReturn(Optional.of(activeLease));
+        when(leaseService.renew(activeLease)).thenReturn(true);
+        when(leaseService.complete(activeLease)).thenReturn(true);
+        when(userRepo.findByDisabledFalse()).thenAnswer(inv -> {
+            entered.countDown();
+            release.await(5, TimeUnit.SECONDS);
+            return List.of();
+        });
+        when(reminderRepo.findTop50ByActiveTrueAndRemindAtLessThanEqualOrderByRemindAtAsc(any())).thenReturn(List.of());
+
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<NotificationSchedulerService.EvaluationSummary> first =
+                    pool.submit(() -> scheduler.evaluateReminders(Instant.now()));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+
+            // Overlapping call in the same JVM must return immediately without claiming a lease
+            var overlapped = scheduler.evaluateReminders(Instant.now());
+            assertEquals(0, overlapped.usersEvaluated());
+            verify(leaseService, times(1)).claim("notification-reminder-evaluation");
+
+            release.countDown();
+            first.get(5, TimeUnit.SECONDS);
+            verify(leaseService, times(1)).complete(activeLease);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

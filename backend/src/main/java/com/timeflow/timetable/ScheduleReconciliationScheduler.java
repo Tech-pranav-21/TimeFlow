@@ -1,13 +1,17 @@
 package com.timeflow.timetable;
 
+import com.timeflow.config.SchedulerConfig;
 import com.timeflow.entity.AppUser;
 import com.timeflow.notification.SchedulerLeaseService;
 import com.timeflow.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -29,7 +33,10 @@ public class ScheduleReconciliationScheduler {
     private final UserRepository userRepo;
     private final ScheduleExecutionService scheduleExecutionService;
     private final SchedulerLeaseService leaseService;
+    private final TaskScheduler startupCatchupScheduler;
+    private final long startupCatchupDelayMs;
     private final AtomicBoolean inProgress = new AtomicBoolean(false);
+    private final AtomicBoolean startupCatchupScheduled = new AtomicBoolean(false);
 
     public record ReconciliationSummary(
             int usersProcessed,
@@ -37,23 +44,47 @@ public class ScheduleReconciliationScheduler {
             int entriesUpdated
     ) {}
 
-    @Autowired
     public ScheduleReconciliationScheduler(
             UserRepository userRepo,
             ScheduleExecutionService scheduleExecutionService,
             SchedulerLeaseService leaseService) {
+        this(userRepo, scheduleExecutionService, leaseService, null, 0L);
+    }
+
+    @Autowired
+    public ScheduleReconciliationScheduler(
+            UserRepository userRepo,
+            ScheduleExecutionService scheduleExecutionService,
+            SchedulerLeaseService leaseService,
+            @Qualifier(SchedulerConfig.STARTUP_CATCHUP_SCHEDULER) TaskScheduler startupCatchupScheduler,
+            @Value("${app.scheduler.startup-catchup-delay-ms:5000}") long startupCatchupDelayMs) {
         this.userRepo = userRepo;
         this.scheduleExecutionService = scheduleExecutionService;
         this.leaseService = leaseService;
+        this.startupCatchupScheduler = startupCatchupScheduler;
+        this.startupCatchupDelayMs = Math.max(0L, startupCatchupDelayMs);
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationWakeup() {
-        log.info("Backend wake-up detected: initiating schedule execution catch-up reconciliation.");
-        reconcileAllUsers(Instant.now());
+        if (!startupCatchupScheduled.compareAndSet(false, true)) {
+            log.debug("Startup schedule catch-up reconciliation already scheduled; skipping duplicate event.");
+            return;
+        }
+        if (startupCatchupScheduler != null) {
+            Instant runAt = Instant.now().plusMillis(startupCatchupDelayMs);
+            log.info("Backend wake-up detected: scheduling background schedule catch-up reconciliation in {} ms.", startupCatchupDelayMs);
+            startupCatchupScheduler.schedule(() -> reconcileAllUsers(Instant.now()), runAt);
+        } else {
+            log.info("Backend wake-up detected: initiating schedule execution catch-up reconciliation.");
+            reconcileAllUsers(Instant.now());
+        }
     }
 
-    @Scheduled(fixedDelayString = "${app.schedule.reconcile.rate-ms:60000}")
+    @Scheduled(
+            initialDelayString = "${app.schedule.reconcile.initial-delay-ms:60000}",
+            fixedDelayString = "${app.schedule.reconcile.rate-ms:60000}"
+    )
     public void scheduledReconciliation() {
         reconcileAllUsers(Instant.now());
     }

@@ -265,7 +265,7 @@ class OtpAuthenticationHttpTest {
         doThrow(new DataIntegrityViolationException(
                 "could not execute statement [ERROR: duplicate key value violates unique constraint \"users_username_key\"\n"
                         + "  Detail: Key (username)=(Pranav) already exists.]"))
-                .when(users).flush();
+                .when(users).save(any(AppUser.class));
 
         mvc.perform(post("/api/auth/register/verify-otp")
                         .contentType(MediaType.APPLICATION_JSON)

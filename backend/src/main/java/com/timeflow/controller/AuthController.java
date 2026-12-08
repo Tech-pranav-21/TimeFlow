@@ -171,7 +171,9 @@ public class AuthController extends ApiSupport {
         AppUser u = new AppUser(email, username, passwords.encode(rawPassword), false);
         try {
             users.save(u);
-            users.flush();
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+                users.flush();
+            }
         } catch (DataIntegrityViolationException e) {
             log.warn("Database constraint violation during direct registration for username '{}': {}", username, e.getMessage());
             String msg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
@@ -329,7 +331,9 @@ public class AuthController extends ApiSupport {
         AppUser u = new AppUser(email, pending.username(), pending.passwordHash(), true);
         try {
             users.save(u);
-            users.flush();
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+                users.flush();
+            }
         } catch (DataIntegrityViolationException e) {
             log.warn("Database constraint violation during user creation for '{}': {}", pending.username(), e.getMessage());
             String msg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";

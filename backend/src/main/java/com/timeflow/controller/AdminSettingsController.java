@@ -15,6 +15,7 @@ import com.timeflow.settings.AdminSettingsSnapshot;
 import com.timeflow.settings.SettingsValidationException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -73,6 +74,7 @@ public class AdminSettingsController {
    * unacceptable body, 401 for no/invalid admin token.
    */
   @PatchMapping
+  @Transactional
   ResponseEntity<AdminSettingsResponse> update(@RequestBody Map<String, Object> patch) {
     AdminSettingsService.UpdateResult result;
     try {

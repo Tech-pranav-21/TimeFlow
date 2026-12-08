@@ -15,10 +15,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -26,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.sql.PreparedStatement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
@@ -56,6 +60,8 @@ public class OtpService {
     private final String testCode;
     private final SecureRandom secureRandom = new SecureRandom();
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final TransactionTemplate transactionTemplate;
+    private final NamedParameterJdbcTemplate jdbc;
 
     private final ConcurrentHashMap<String, Deque<Instant>> ipRequestLog = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Deque<Instant>> emailRequestLog = new ConcurrentHashMap<>();
@@ -67,7 +73,7 @@ public class OtpService {
             PasswordResetTokenRepository tokenRepository,
             PasswordEncoder passwordEncoder,
             EmailService emailService) {
-        this(userRepository, otpRepository, tokenRepository, passwordEncoder, emailService, "test-otp-secret-key-at-least-32-bytes", null);
+        this(userRepository, otpRepository, tokenRepository, passwordEncoder, emailService, "test-otp-secret-key-at-least-32-bytes", null, null, null);
     }
 
     public OtpService(
@@ -77,7 +83,30 @@ public class OtpService {
             PasswordEncoder passwordEncoder,
             EmailService emailService,
             String otpSecretKey) {
-        this(userRepository, otpRepository, tokenRepository, passwordEncoder, emailService, otpSecretKey, null);
+        this(userRepository, otpRepository, tokenRepository, passwordEncoder, emailService, otpSecretKey, null, null, null);
+    }
+
+    public OtpService(
+            UserRepository userRepository,
+            OtpVerificationRepository otpRepository,
+            PasswordResetTokenRepository tokenRepository,
+            PasswordEncoder passwordEncoder,
+            EmailService emailService,
+            String otpSecretKey,
+            String testCode) {
+        this(userRepository, otpRepository, tokenRepository, passwordEncoder, emailService, otpSecretKey, testCode, null, null);
+    }
+
+    public OtpService(
+            UserRepository userRepository,
+            OtpVerificationRepository otpRepository,
+            PasswordResetTokenRepository tokenRepository,
+            PasswordEncoder passwordEncoder,
+            EmailService emailService,
+            String otpSecretKey,
+            String testCode,
+            PlatformTransactionManager transactionManager) {
+        this(userRepository, otpRepository, tokenRepository, passwordEncoder, emailService, otpSecretKey, testCode, transactionManager, null);
     }
 
     @Autowired
@@ -88,7 +117,9 @@ public class OtpService {
             PasswordEncoder passwordEncoder,
             @Autowired(required = false) EmailService emailService,
             @Value("${app.otp.secret:${app.jwt.secret:}}") String otpSecretKey,
-            @Value("${app.otp.test-code:}") String testCode) {
+            @Value("${app.otp.test-code:}") String testCode,
+            @Autowired(required = false) PlatformTransactionManager transactionManager,
+            @Autowired(required = false) NamedParameterJdbcTemplate jdbc) {
         this.userRepository = userRepository;
         this.otpRepository = otpRepository;
         this.tokenRepository = tokenRepository;
@@ -96,6 +127,8 @@ public class OtpService {
         this.emailService = emailService;
         this.otpSecretKey = requireSecureSecret(otpSecretKey);
         this.testCode = (testCode != null && !testCode.isBlank()) ? testCode.trim() : null;
+        this.transactionTemplate = transactionManager != null ? new TransactionTemplate(transactionManager) : null;
+        this.jdbc = jdbc;
     }
 
     private static String requireSecureSecret(String secret) {
@@ -110,12 +143,23 @@ public class OtpService {
     // Registration OTP
     // -------------------------------------------------------------------------
 
-    @Transactional
+    private record RegistrationOtpPrepared(OtpVerification verification, String otpCode) {}
+
+    private record ResendOtpPrepared(
+            String email,
+            String username,
+            String otpCode,
+            String newOtpHash,
+            String previousOtpHash,
+            Instant previousExpiresAt,
+            Instant previousResendAvailableAt,
+            int previousAttempts
+    ) {}
+
     public void requestRegistrationOtp(String email, String username, String clientIp) {
         requestRegistrationOtp(email, username, null, clientIp);
     }
 
-    @Transactional
     public void requestRegistrationOtp(String email, String username, String passwordHash, String clientIp) {
         if (email == null || email.isBlank()) {
             throw new IllegalArgumentException("Email is required");
@@ -126,49 +170,59 @@ public class OtpService {
         verifyEmailDeliveryCapability();
         checkRateLimit(safeIp, normalizedEmail);
 
-        Instant now = Instant.now();
-        Optional<OtpVerification> existingOtp = otpRepository
-                .findTopByEmailIgnoreCaseAndPurposeOrderByCreatedAtDesc(normalizedEmail, OtpVerification.Purpose.REGISTRATION);
+        RegistrationOtpPrepared prepared = inTransaction(() -> {
+            acquireRegistrationLock(normalizedEmail);
+            Instant now = Instant.now();
+            Optional<OtpVerification> existingOtp = otpRepository
+                    .findTopByEmailIgnoreCaseAndPurposeOrderByCreatedAtDesc(normalizedEmail, OtpVerification.Purpose.REGISTRATION);
 
-        if (existingOtp.isPresent() && !existingOtp.get().isResendAllowed(now) && !existingOtp.get().isExpired(now) && !existingOtp.get().isVerified()) {
-            long remainingSecs = Duration.between(now, existingOtp.get().resendAvailableAt).toSeconds();
-            long wait = Math.max(1, remainingSecs);
-            throw new IllegalArgumentException("Please wait " + wait + " second" + (wait == 1 ? "" : "s") + " before requesting a new code.");
-        }
-
-        // Invalidate previous OTPs for this email and purpose
-        otpRepository.deleteByEmailIgnoreCaseAndPurpose(normalizedEmail, OtpVerification.Purpose.REGISTRATION);
-
-        String otpCode = generateOtpCode();
-        String hashedOtp = hashOtp(otpCode, normalizedEmail);
-
-        Instant expiresAt = now.plus(OTP_EXPIRY);
-        Instant resendAvailableAt = now.plus(RESEND_COOLDOWN);
-
-        String metadata = null;
-        if (username != null) {
-            try {
-                metadata = objectMapper.writeValueAsString(new PendingRegistration(username, passwordHash));
-            } catch (Exception e) {
-                log.error("Failed to serialize pending registration metadata", e);
+            if (existingOtp.isPresent() && !existingOtp.get().isResendAllowed(now) && !existingOtp.get().isExpired(now) && !existingOtp.get().isVerified()) {
+                long remainingSecs = Duration.between(now, existingOtp.get().resendAvailableAt).toSeconds();
+                long wait = Math.max(1, remainingSecs);
+                throw new IllegalArgumentException("Please wait " + wait + " second" + (wait == 1 ? "" : "s") + " before requesting a new code.");
             }
-        }
 
-        OtpVerification verification = new OtpVerification(
-                normalizedEmail,
-                OtpVerification.Purpose.REGISTRATION,
-                hashedOtp,
-                metadata,
-                expiresAt,
-                resendAvailableAt,
-                MAX_ATTEMPTS
-        );
-        otpRepository.save(verification);
+            // Invalidate previous OTPs for this email and purpose
+            otpRepository.deleteByEmailIgnoreCaseAndPurpose(normalizedEmail, OtpVerification.Purpose.REGISTRATION);
+
+            String otpCode = generateOtpCode();
+            String hashedOtp = hashOtp(otpCode, normalizedEmail);
+
+            Instant expiresAt = now.plus(OTP_EXPIRY);
+            Instant resendAvailableAt = now.plus(RESEND_COOLDOWN);
+
+            String metadata = null;
+            if (username != null) {
+                try {
+                    metadata = objectMapper.writeValueAsString(new PendingRegistration(username, passwordHash));
+                } catch (Exception e) {
+                    log.error("Failed to serialize pending registration metadata", e);
+                }
+            }
+
+            OtpVerification verification = new OtpVerification(
+                    normalizedEmail,
+                    OtpVerification.Purpose.REGISTRATION,
+                    hashedOtp,
+                    metadata,
+                    expiresAt,
+                    resendAvailableAt,
+                    MAX_ATTEMPTS
+            );
+            OtpVerification saved = otpRepository.save(verification);
+            return new RegistrationOtpPrepared(saved != null ? saved : verification, otpCode);
+        });
 
         if (emailService != null) {
-            EmailSendResult sendResult = emailService.sendRegistrationOtpEmail(normalizedEmail, username != null ? username : "User", otpCode);
+            EmailSendResult sendResult;
+            try {
+                sendResult = emailService.sendRegistrationOtpEmail(normalizedEmail, username != null ? username : "User", prepared.otpCode());
+            } catch (RuntimeException e) {
+                cleanupFailedRegistrationOtp(prepared.verification());
+                throw e;
+            }
             if (sendResult != null && !sendResult.success()) {
-                otpRepository.delete(verification);
+                cleanupFailedRegistrationOtp(prepared.verification());
                 log.warn("Registration OTP email delivery rejected by provider for {}: status={}, error={}",
                         normalizedEmail, sendResult.statusCode(), sendResult.errorMessage());
                 throw new EmailDeliveryException(sendResult.statusCode(), sendResult.errorMessage());
@@ -176,7 +230,21 @@ public class OtpService {
         }
     }
 
-    @Transactional
+    private void cleanupFailedRegistrationOtp(OtpVerification verification) {
+        inTransactionWithoutResult(() -> {
+            if (verification.id != null) {
+                acquireRegistrationLock(verification.email);
+                otpRepository.findById(verification.id).ifPresent(v -> {
+                    if (!v.isVerified() && Objects.equals(verification.otpHash, v.otpHash)) {
+                        otpRepository.delete(v);
+                    }
+                });
+            } else {
+                otpRepository.delete(verification);
+            }
+        });
+    }
+
     public void resendRegistrationOtp(String email, String clientIp) {
         if (email == null || email.isBlank()) {
             throw new IllegalArgumentException("Email is required");
@@ -187,41 +255,110 @@ public class OtpService {
         verifyEmailDeliveryCapability();
         checkRateLimit(safeIp, normalizedEmail);
 
-        Instant now = Instant.now();
-        List<OtpVerification> list = otpRepository.findTopForUpdate(normalizedEmail, OtpVerification.Purpose.REGISTRATION);
-        if (list == null || list.isEmpty()) {
-            throw new IllegalArgumentException("No registration found for this email.");
-        }
-        OtpVerification otp = list.get(0);
+        ResendOtpPrepared prepared = inTransaction(() -> {
+            acquireRegistrationLock(normalizedEmail);
+            Instant now = Instant.now();
+            List<OtpVerification> list = otpRepository.findTopForUpdate(normalizedEmail, OtpVerification.Purpose.REGISTRATION);
+            if (list == null || list.isEmpty()) {
+                throw new IllegalArgumentException("No registration found for this email.");
+            }
+            OtpVerification otp = list.get(0);
 
-        if (otp.isVerified()) {
-            throw new IllegalArgumentException("This email is already verified. Please sign in.");
-        }
+            if (otp.isVerified()) {
+                throw new IllegalArgumentException("This email is already verified. Please sign in.");
+            }
 
-        if (!otp.isResendAllowed(now)) {
-            long remainingSecs = Duration.between(now, otp.resendAvailableAt).toSeconds();
-            long wait = Math.max(1, remainingSecs);
-            throw new IllegalArgumentException("Please wait " + wait + " second" + (wait == 1 ? "" : "s") + " before requesting a new code.");
-        }
+            if (!otp.isResendAllowed(now)) {
+                long remainingSecs = Duration.between(now, otp.resendAvailableAt).toSeconds();
+                long wait = Math.max(1, remainingSecs);
+                throw new IllegalArgumentException("Please wait " + wait + " second" + (wait == 1 ? "" : "s") + " before requesting a new code.");
+            }
 
-        PendingRegistration pending = parsePendingRegistration(otp.metadata);
-        String username = pending != null && pending.username() != null ? pending.username() : "User";
+            PendingRegistration pending = parsePendingRegistration(otp.metadata);
+            String username = pending != null && pending.username() != null ? pending.username() : "User";
 
-        String otpCode = generateOtpCode();
-        otp.otpHash = hashOtp(otpCode, normalizedEmail);
-        otp.attempts = 0;
-        otp.expiresAt = now.plus(OTP_EXPIRY);
-        otp.resendAvailableAt = now.plus(RESEND_COOLDOWN);
-        otpRepository.save(otp);
+            String previousOtpHash = otp.otpHash;
+            Instant previousExpiresAt = otp.expiresAt;
+            Instant previousResendAvailableAt = otp.resendAvailableAt;
+            int previousAttempts = otp.attempts;
+
+            String otpCode = generateOtpCode();
+            String newOtpHash = hashOtp(otpCode, normalizedEmail);
+            otp.otpHash = newOtpHash;
+            otp.attempts = 0;
+            otp.expiresAt = now.plus(OTP_EXPIRY);
+            otp.resendAvailableAt = now.plus(RESEND_COOLDOWN);
+            otpRepository.save(otp);
+
+            return new ResendOtpPrepared(
+                    normalizedEmail,
+                    username,
+                    otpCode,
+                    newOtpHash,
+                    previousOtpHash,
+                    previousExpiresAt,
+                    previousResendAvailableAt,
+                    previousAttempts
+            );
+        });
 
         if (emailService != null) {
-            EmailSendResult sendResult = emailService.sendRegistrationOtpEmail(normalizedEmail, username, otpCode);
+            EmailSendResult sendResult;
+            try {
+                sendResult = emailService.sendRegistrationOtpEmail(normalizedEmail, prepared.username(), prepared.otpCode());
+            } catch (RuntimeException e) {
+                restoreFailedResendOtp(prepared);
+                throw e;
+            }
             if (sendResult != null && !sendResult.success()) {
+                restoreFailedResendOtp(prepared);
                 log.warn("Registration OTP resend rejected by provider for {}: status={}, error={}",
                         normalizedEmail, sendResult.statusCode(), sendResult.errorMessage());
                 throw new EmailDeliveryException(sendResult.statusCode(), sendResult.errorMessage());
             }
         }
+    }
+
+    private void restoreFailedResendOtp(ResendOtpPrepared prepared) {
+        inTransactionWithoutResult(() -> {
+            List<OtpVerification> list = otpRepository.findTopForUpdate(prepared.email(), OtpVerification.Purpose.REGISTRATION);
+            if (list == null || list.isEmpty()) {
+                return;
+            }
+            OtpVerification current = list.get(0);
+            if (!current.isVerified() && prepared.newOtpHash().equals(current.otpHash)) {
+                current.otpHash = prepared.previousOtpHash();
+                current.expiresAt = prepared.previousExpiresAt();
+                current.resendAvailableAt = prepared.previousResendAvailableAt();
+                current.attempts = prepared.previousAttempts();
+                otpRepository.save(current);
+            }
+        });
+    }
+
+    private void acquireRegistrationLock(String normalizedEmail) {
+        if (jdbc != null && transactionTemplate != null) {
+            jdbc.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(:lockKey, 0))",
+                    Map.of("lockKey", "REG_OTP:" + normalizedEmail),
+                    PreparedStatement::execute
+            );
+        }
+    }
+
+    private <T> T inTransaction(java.util.function.Supplier<T> work) {
+        if (transactionTemplate == null) {
+            return work.get();
+        }
+        return transactionTemplate.execute(status -> work.get());
+    }
+
+    private void inTransactionWithoutResult(Runnable work) {
+        if (transactionTemplate == null) {
+            work.run();
+            return;
+        }
+        transactionTemplate.executeWithoutResult(status -> work.run());
     }
 
     @Transactional

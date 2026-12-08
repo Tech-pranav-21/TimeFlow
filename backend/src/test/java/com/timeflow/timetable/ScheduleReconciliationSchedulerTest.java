@@ -11,8 +11,10 @@ import com.timeflow.repository.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 class ScheduleReconciliationSchedulerTest {
 
@@ -272,6 +274,43 @@ class ScheduleReconciliationSchedulerTest {
             verify(slowExecution, times(1)).reconcileUserSchedule(eq(userA), any());
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void onApplicationWakeup_schedulesCatchupOffMainThreadAndExecutesOnce() throws Exception {
+        ThreadPoolTaskScheduler taskScheduler = new ThreadPoolTaskScheduler();
+        taskScheduler.setPoolSize(1);
+        taskScheduler.setThreadNamePrefix("timeflow-catchup-");
+        taskScheduler.initialize();
+
+        try {
+            CountDownLatch executed = new CountDownLatch(1);
+            AtomicReference<String> executionThread = new AtomicReference<>();
+
+            when(userRepo.findByDisabledFalse()).thenAnswer(inv -> {
+                executionThread.set(Thread.currentThread().getName());
+                executed.countDown();
+                return List.of();
+            });
+
+            ScheduleReconciliationScheduler asyncScheduler = new ScheduleReconciliationScheduler(
+                    userRepo, executionService, leaseService, taskScheduler, 20L
+            );
+
+            String callerThread = Thread.currentThread().getName();
+            asyncScheduler.onApplicationWakeup();
+            // Duplicate wakeup event must not schedule a second catch-up run
+            asyncScheduler.onApplicationWakeup();
+
+            assertTrue(executed.await(5, TimeUnit.SECONDS));
+            assertNotNull(executionThread.get());
+            assertNotEquals(callerThread, executionThread.get());
+            assertTrue(executionThread.get().startsWith("timeflow-catchup-"));
+            verify(userRepo, times(1)).findByDisabledFalse();
+            verify(leaseService, timeout(2000).times(1)).complete(activeLease);
+        } finally {
+            taskScheduler.shutdown();
         }
     }
 }

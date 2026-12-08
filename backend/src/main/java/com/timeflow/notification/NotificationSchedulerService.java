@@ -1,13 +1,16 @@
 package com.timeflow.notification;
 
+import com.timeflow.config.SchedulerConfig;
 import com.timeflow.entity.*;
 import com.timeflow.repository.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,6 +19,7 @@ import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 @Service
@@ -36,6 +40,10 @@ public class NotificationSchedulerService {
     private final PushNotificationService pushService;
     private final SchedulerLeaseService leaseService;
     private final String defaultTimezone;
+    private final TaskScheduler startupCatchupScheduler;
+    private final long startupCatchupDelayMs;
+    private final AtomicBoolean inProgress = new AtomicBoolean(false);
+    private final AtomicBoolean startupCatchupScheduled = new AtomicBoolean(false);
 
     public record EvaluationSummary(
             int usersEvaluated,
@@ -43,6 +51,37 @@ public class NotificationSchedulerService {
             int emailsDispatched,
             int customRemindersProcessed
     ) {}
+
+    public NotificationSchedulerService(
+            UserRepository userRepo,
+            TaskRepository taskRepo,
+            TimetableEntryRepository timetableRepo,
+            RoadmapTopicRepository roadmapRepo,
+            NotificationRepository notificationRepo,
+            NotificationPreferenceRepository preferenceRepo,
+            CustomReminderRepository reminderRepo,
+            NotificationService notificationService,
+            NotificationDeliveryService deliveryService,
+            PushNotificationService pushService,
+            SchedulerLeaseService leaseService,
+            String defaultTimezone) {
+        this(
+                userRepo,
+                taskRepo,
+                timetableRepo,
+                roadmapRepo,
+                notificationRepo,
+                preferenceRepo,
+                reminderRepo,
+                notificationService,
+                deliveryService,
+                pushService,
+                leaseService,
+                defaultTimezone,
+                null,
+                0L
+        );
+    }
 
     @Autowired
     public NotificationSchedulerService(
@@ -57,7 +96,9 @@ public class NotificationSchedulerService {
             NotificationDeliveryService deliveryService,
             PushNotificationService pushService,
             SchedulerLeaseService leaseService,
-            @Value("${app.timezone:Asia/Kolkata}") String defaultTimezone) {
+            @Value("${app.timezone:Asia/Kolkata}") String defaultTimezone,
+            @Qualifier(SchedulerConfig.STARTUP_CATCHUP_SCHEDULER) TaskScheduler startupCatchupScheduler,
+            @Value("${app.scheduler.startup-catchup-delay-ms:5000}") long startupCatchupDelayMs) {
         this.userRepo = userRepo;
         this.taskRepo = taskRepo;
         this.timetableRepo = timetableRepo;
@@ -70,22 +111,38 @@ public class NotificationSchedulerService {
         this.pushService = pushService;
         this.leaseService = leaseService;
         this.defaultTimezone = defaultTimezone;
+        this.startupCatchupScheduler = startupCatchupScheduler;
+        this.startupCatchupDelayMs = Math.max(0L, startupCatchupDelayMs);
     }
 
     /**
      * Recovery Hook: Triggered upon application boot or wake-up from sleep (Render free tier).
-     * Sweeps through missed reminders within grace window immediately.
+     * Schedules the catch-up sweep asynchronously on a bounded background scheduler so
+     * ApplicationReadyEvent returns immediately and initial HTTP requests are not blocked.
      */
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationWakeup() {
-        log.info("Backend wake-up detected: initiating immediate notification catch-up scan.");
-        evaluateReminders(Instant.now());
+        if (!startupCatchupScheduled.compareAndSet(false, true)) {
+            log.debug("Startup notification catch-up already scheduled; skipping duplicate event.");
+            return;
+        }
+        if (startupCatchupScheduler != null) {
+            Instant runAt = Instant.now().plusMillis(startupCatchupDelayMs);
+            log.info("Backend wake-up detected: scheduling background notification catch-up scan in {} ms.", startupCatchupDelayMs);
+            startupCatchupScheduler.schedule(() -> evaluateReminders(Instant.now()), runAt);
+        } else {
+            log.info("Backend wake-up detected: initiating immediate notification catch-up scan.");
+            evaluateReminders(Instant.now());
+        }
     }
 
     /**
-     * Periodic evaluation: Runs every 60 seconds while the application is awake.
+     * Periodic evaluation: Runs every 60 seconds after an initial delay while the application is awake.
      */
-    @Scheduled(fixedDelayString = "${app.notifications.scheduler.rate-ms:60000}")
+    @Scheduled(
+            initialDelayString = "${app.notifications.scheduler.initial-delay-ms:60000}",
+            fixedDelayString = "${app.notifications.scheduler.rate-ms:60000}"
+    )
     public void scheduledEvaluation() {
         evaluateReminders(Instant.now());
     }
@@ -95,21 +152,27 @@ public class NotificationSchedulerService {
      * Thread-safe, non-blocking, and idempotent.
      */
     public EvaluationSummary evaluateReminders(Instant now) {
-        Optional<SchedulerLeaseService.Lease> lease = leaseService.claim(REMINDER_EVALUATION_JOB);
-        if (lease.isEmpty()) {
-            log.debug("Reminder evaluation is leased by another application instance.");
+        if (!inProgress.compareAndSet(false, true)) {
+            log.debug("Notification reminder evaluation already running in this instance; skipping overlapping run.");
             return new EvaluationSummary(0, 0, 0, 0);
         }
 
+        Optional<SchedulerLeaseService.Lease> lease = Optional.empty();
         int usersEvaluated = 0;
         int notificationsCreated = 0;
         int emailsDispatched = 0;
         int customProcessed = 0;
 
         try {
+            lease = leaseService.claim(REMINDER_EVALUATION_JOB);
+            if (lease.isEmpty()) {
+                log.debug("Reminder evaluation is leased by another application instance.");
+                return new EvaluationSummary(0, 0, 0, 0);
+            }
+            final SchedulerLeaseService.Lease activeLease = lease.get();
             List<AppUser> activeUsers = userRepo.findByDisabledFalse();
             for (AppUser user : activeUsers) {
-                if (!leaseService.renew(lease.get())) {
+                if (!leaseService.renew(activeLease)) {
                     log.warn("Reminder evaluation lease was reclaimed; stopping stale worker.");
                     break;
                 }
@@ -137,19 +200,26 @@ public class NotificationSchedulerService {
             }
 
             // 5. Custom Reminders
-            if (leaseService.renew(lease.get())) {
-                customProcessed = evaluateCustomReminders(now, () -> leaseService.renew(lease.get()));
+            if (leaseService.renew(activeLease)) {
+                customProcessed = evaluateCustomReminders(now, () -> leaseService.renew(activeLease));
             }
 
             // 6. Retry Failed Deliveries and recover stuck mid-flight crashes
-            if (leaseService.renew(lease.get())) {
+            if (leaseService.renew(activeLease)) {
                 emailsDispatched += retryFailedDeliveries(now);
             }
 
         } catch (Exception e) {
             log.error("Error during reminder evaluation: {}", e.getMessage(), e);
         } finally {
-            leaseService.complete(lease.get());
+            lease.ifPresent(l -> {
+                try {
+                    leaseService.complete(l);
+                } catch (Exception ex) {
+                    log.warn("Failed to release reminder evaluation lease: {}", ex.getMessage());
+                }
+            });
+            inProgress.set(false);
         }
 
         return new EvaluationSummary(usersEvaluated, notificationsCreated, emailsDispatched, customProcessed);
