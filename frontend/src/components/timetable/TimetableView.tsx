@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Lock, Unlock, Plus, Palmtree, ChevronLeft, ChevronRight, Copy, Trash2, Check, Sparkles, CalendarDays, Play, Edit3, CheckSquare, GraduationCap, Milestone, MoreHorizontal } from 'lucide-react';
 import { api } from '../../api.js';
 import { useTimeFlow } from '../../context/TimeFlowContext.js';
@@ -328,38 +328,44 @@ export const TimetableView: React.FC = () => {
     }
   };
 
+  const appTimezoneRef = useRef(appTimezone);
+  appTimezoneRef.current = appTimezone;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const selectedMonthRef = useRef(selectedMonth);
+  selectedMonthRef.current = selectedMonth;
+  const loadNormalTimetableRef = useRef(loadNormalTimetable);
+  loadNormalTimetableRef.current = loadNormalTimetable;
+  const loadHolidayStatusesRef = useRef(loadHolidayStatuses);
+  loadHolidayStatusesRef.current = loadHolidayStatuses;
+  const loadHolidayScheduleRef = useRef(loadHolidaySchedule);
+  loadHolidayScheduleRef.current = loadHolidaySchedule;
+
   useEffect(() => {
     setNowHhMm(appCurrentHhMm(appTimezone));
-    api.reconcileSchedule()
-      .then(res => {
-        if (res.updatedCount > 0) {
-          if (mode === 'normal') {
-            loadNormalTimetable(selectedMonth);
-            loadHolidayStatuses(selectedMonth);
-          } else {
-            loadHolidaySchedule();
-          }
-        }
-      })
-      .catch(() => {});
+  }, [appTimezone]);
 
-    const interval = window.setInterval(() => {
-      setNowHhMm(appCurrentHhMm(appTimezone));
+  useEffect(() => {
+    const runReconcile = () => {
+      setNowHhMm(appCurrentHhMm(appTimezoneRef.current));
       api.reconcileSchedule()
         .then(res => {
           if (res.updatedCount > 0) {
-            if (mode === 'normal') {
-              loadNormalTimetable(selectedMonth);
-              loadHolidayStatuses(selectedMonth);
+            if (modeRef.current === 'normal') {
+              loadNormalTimetableRef.current(selectedMonthRef.current);
+              loadHolidayStatusesRef.current(selectedMonthRef.current);
             } else {
-              loadHolidaySchedule();
+              loadHolidayScheduleRef.current();
             }
           }
         })
         .catch(() => {});
-    }, 30000);
+    };
+
+    runReconcile();
+    const interval = window.setInterval(runReconcile, 30000);
     return () => window.clearInterval(interval);
-  }, [appTimezone, mode, selectedMonth, loadNormalTimetable, loadHolidayStatuses, loadHolidaySchedule]);
+  }, []);
 
   const handleStartEntry = async (entry: TimetableEntry, dateStr?: string) => {
     if (!canUpdateActivityStatus(entry.scheduleType)) {

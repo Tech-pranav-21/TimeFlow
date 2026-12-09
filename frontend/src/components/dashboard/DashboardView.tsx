@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   CheckCircle2,
   Circle,
@@ -283,7 +283,6 @@ export const DashboardView: React.FC = () => {
         'success'
       );
       window.dispatchEvent(new CustomEvent('timeflow_task_updated'));
-      loadDashboard();
     } catch (e: any) {
       showToast(e.message || 'Failed to update task', 'error');
     }
@@ -298,28 +297,31 @@ export const DashboardView: React.FC = () => {
     });
   };
 
+  const appTimezoneRef = useRef(appTimezone);
+  appTimezoneRef.current = appTimezone;
+  const loadDashboardRef = useRef(loadDashboard);
+  loadDashboardRef.current = loadDashboard;
+
   useEffect(() => {
     setNowHhMm(appCurrentHhMm(appTimezone));
-    api.reconcileSchedule()
-      .then(res => {
-        if (res.updatedCount > 0) {
-          loadDashboard();
-        }
-      })
-      .catch(() => {});
+  }, [appTimezone]);
 
-    const interval = window.setInterval(() => {
-      setNowHhMm(appCurrentHhMm(appTimezone));
+  useEffect(() => {
+    const runReconcile = () => {
+      setNowHhMm(appCurrentHhMm(appTimezoneRef.current));
       api.reconcileSchedule()
         .then(res => {
           if (res.updatedCount > 0) {
-            loadDashboard();
+            loadDashboardRef.current();
           }
         })
         .catch(() => {});
-    }, 30000);
+    };
+
+    runReconcile();
+    const interval = window.setInterval(runReconcile, 30000);
     return () => window.clearInterval(interval);
-  }, [appTimezone, loadDashboard]);
+  }, []);
 
   const handleStartTodaySchedule = async (item: TimetableEntry) => {
     if (!data || !canUpdateActivityStatus(item.scheduleType)) {

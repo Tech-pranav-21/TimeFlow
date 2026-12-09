@@ -211,18 +211,24 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
     plannedMinutes?: number;
   } | null>(null);
 
+  const userId = user?.id ?? null;
+  const userIdRef = useRef<string | null>(userId);
+  userIdRef.current = userId;
+
   const refreshUnreadNotificationCount = useCallback(async () => {
-    if (!user) {
+    const activeUserId = userId;
+    if (!activeUserId) {
       setUnreadNotificationCount(0);
       return;
     }
     try {
       const res = await api.getUnreadNotificationCount();
+      if (userIdRef.current !== activeUserId) return;
       setUnreadNotificationCount(res.unreadCount || 0);
     } catch (e) {
       // Fail silently for background unread count fetch
     }
-  }, [user]);
+  }, [userId]);
 
   const openAddTaskModal = useCallback((dateOrDraft?: string | TaskModalDraft, initialTime?: string) => {
     if (typeof dateOrDraft === 'object' && dateOrDraft !== null) {
@@ -315,34 +321,41 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshCategories = useCallback(async () => {
-    if (!user) return;
+    const activeUserId = userId;
+    if (!activeUserId) return;
     try {
       const cats = await api.getCategories();
+      if (userIdRef.current !== activeUserId) return;
       setCategories(cats);
     } catch (e: any) {
       console.error('Failed to load categories:', e);
     }
-  }, [user]);
+  }, [userId]);
 
   const refreshProfile = useCallback(async () => {
-    if (!user) return;
+    const activeUserId = userId;
+    if (!activeUserId) return;
     try {
       const p = await api.getProfile();
+      if (userIdRef.current !== activeUserId) return;
       setProfile(p);
     } catch (e: any) {
       console.error('Failed to load profile:', e);
     }
-  }, [user]);
+  }, [userId]);
 
   const refreshSettings = useCallback(async () => {
-    if (!user) return;
+    const activeUserId = userId;
+    if (!activeUserId) return;
     setSettingsStatus('loading');
     setSettingsError(null);
     try {
       const s = await api.getSettings();
+      if (userIdRef.current !== activeUserId) return;
       setSettings(s);
       setSettingsStatus('loaded');
     } catch (e: any) {
+      if (userIdRef.current !== activeUserId) return;
       console.error('Failed to load settings:', e);
       // Intentionally do NOT clear `settings` here: if we previously loaded
       // real settings, a later failed refresh should not wipe them out from
@@ -351,16 +364,18 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       setSettingsStatus('error');
       setSettingsError(e?.message || 'Failed to load settings');
     }
-  }, [user]);
+  }, [userId]);
 
   const refreshTimer = useCallback(async () => {
-    if (!user) {
+    const activeUserId = userId;
+    if (!activeUserId) {
       setActiveTimer(null);
       setPauseState(null);
       return;
     }
     try {
       const { active } = await api.getActiveTimer();
+      if (userIdRef.current !== activeUserId) return;
       setActiveTimer(active);
       if (active) {
         const serverPause = pauseStateFromActiveTimer(active);
@@ -374,10 +389,10 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
     } catch (e: any) {
       console.error('Failed to load active timer:', e);
     }
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
-    if (user) {
+    if (userId) {
       refreshCategories();
       refreshProfile();
       refreshSettings();
@@ -397,7 +412,7 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       setElapsedSeconds(0);
       setUnreadNotificationCount(0);
     }
-  }, [user, refreshCategories, refreshProfile, refreshSettings, refreshTimer, refreshUnreadNotificationCount]);
+  }, [userId, refreshCategories, refreshProfile, refreshSettings, refreshTimer, refreshUnreadNotificationCount]);
 
   // Live timer tick & background/foreground reconciliation
   useEffect(() => {
@@ -439,7 +454,7 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
   // Multi-tab and app-return synchronization: re-fetch server timer when tab
   // regains focus/visibility or another tab updates TIMER_SYNC_KEY.
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     let lastSyncAt = 0;
     const syncFromServer = () => {
       const now = Date.now();
@@ -463,7 +478,7 @@ export function TimeFlowProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('focus', syncFromServer);
       window.removeEventListener('storage', onStorage);
     };
-  }, [user, refreshTimer]);
+  }, [userId, refreshTimer]);
 
   const startTimer = async (payload: {
     title: string;

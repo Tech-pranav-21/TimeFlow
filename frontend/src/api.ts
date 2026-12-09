@@ -91,11 +91,14 @@ const getStorage = (): Storage | null => {
   return null;
 };
 
+const inFlightGetRequests = new Map<string, Promise<unknown>>();
+
 export const authStorage = {
   getToken(): string | null {
     return getStorage()?.getItem(TOKEN_KEY) ?? null;
   },
   setToken(token: string) {
+    inFlightGetRequests.clear();
     try {
       getStorage()?.setItem(TOKEN_KEY, token);
     } catch {
@@ -103,6 +106,7 @@ export const authStorage = {
     }
   },
   clearToken() {
+    inFlightGetRequests.clear();
     try {
       getStorage()?.removeItem(TOKEN_KEY);
     } catch {
@@ -142,8 +146,12 @@ export const authStorage = {
   }
 };
 
-async function fetchApi<T>(endpoint: string, options: RequestInit = {}, rateLimitMessage?: string): Promise<T> {
-  const token = authStorage.getToken();
+async function executeFetchApi<T>(
+  url: string,
+  token: string | null,
+  options: RequestInit,
+  rateLimitMessage?: string
+): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string>),
@@ -156,24 +164,23 @@ async function fetchApi<T>(endpoint: string, options: RequestInit = {}, rateLimi
   // TIMEFLOW-FIX-30 Stage 4: safeFetch/errorForResponse/parseJsonBody (lib/apiErrors.ts) make sure
   // a dropped connection, a rate-limit response, a server fault or a non-JSON proxy error page is
   // always shown as a short human-readable message - never a TypeError/SyntaxError or backend text.
-  const res = await safeFetch((input, init) => fetch(input, init), apiUrl(`/api${endpoint}`), {
+  const res = await safeFetch((input, init) => fetch(input, init), url, {
     ...options,
     headers,
   });
 
   if (res.status === 401) {
-    authStorage.clear();
-    // TIMEFLOW-FIX-30 Stage 3: read the body here so a demo session's specific expiry message
-    // (from JwtAuthenticationFilter) reaches AuthContext's timeflow_unauthorized listener instead
-    // of being replaced by a generic one. Stage 4: a 401 on a request that carried a token is
-    // otherwise an expired/invalid session - say so in plain words.
     const serverMessage = await readServerMessage(res);
     const message = isDemoExpiredMessage(serverMessage)
       ? USER_MESSAGES.demoExpired
       : token
         ? USER_MESSAGES.sessionExpired
         : 'Unauthorized';
-    window.dispatchEvent(new CustomEvent('timeflow_unauthorized', { detail: { message } }));
+    // Only clear session & notify if the active token has not already changed (e.g. account switch).
+    if (!token || authStorage.getToken() === token) {
+      authStorage.clear();
+      window.dispatchEvent(new CustomEvent('timeflow_unauthorized', { detail: { message } }));
+    }
     throw new Error(message);
   }
 
@@ -182,6 +189,31 @@ async function fetchApi<T>(endpoint: string, options: RequestInit = {}, rateLimi
   }
 
   return parseJsonBody<T>(res);
+}
+
+async function fetchApi<T>(endpoint: string, options: RequestInit = {}, rateLimitMessage?: string): Promise<T> {
+  const token = authStorage.getToken();
+  const url = apiUrl(`/api${endpoint}`);
+  const method = (options.method ?? 'GET').toUpperCase();
+
+  // Deduplicate identical concurrent GET requests unless the caller attached an AbortSignal
+  // (so one caller's abort/timeout cannot cancel another caller's request).
+  if (method === 'GET' && !options.signal) {
+    const dedupKey = `${token ?? ''}\0${url}\0${rateLimitMessage ?? ''}`;
+    const existing = inFlightGetRequests.get(dedupKey);
+    if (existing) {
+      return existing as Promise<T>;
+    }
+    const promise = executeFetchApi<T>(url, token, options, rateLimitMessage).finally(() => {
+      if (inFlightGetRequests.get(dedupKey) === promise) {
+        inFlightGetRequests.delete(dedupKey);
+      }
+    });
+    inFlightGetRequests.set(dedupKey, promise);
+    return promise;
+  }
+
+  return executeFetchApi<T>(url, token, options, rateLimitMessage);
 }
 
 /** Same-origin `/api` by default (dev proxy or production reverse proxy). Set VITE_API_BASE_URL or VITE_API_URL when the API is on another origin. */
