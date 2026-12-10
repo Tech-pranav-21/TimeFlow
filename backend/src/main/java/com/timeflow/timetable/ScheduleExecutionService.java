@@ -5,7 +5,11 @@ import com.timeflow.repository.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.*;
 import java.time.temporal.ChronoUnit;
@@ -19,6 +23,18 @@ public class ScheduleExecutionService {
     private final HolidayEntryStatusRepository holidayEntryStatuses;
     private final HolidayOverrideRepository overrides;
     private final ZoneId zone;
+    private final TransactionTemplate readOnlyTx;
+    private final TransactionTemplate writeTx;
+
+    public ScheduleExecutionService(
+            TimetableEntryRepository entryRepo,
+            HolidayScheduleRepository holidays,
+            HolidayScheduleEntryRepository holidayEntries,
+            HolidayEntryStatusRepository holidayEntryStatuses,
+            HolidayOverrideRepository overrides,
+            String timezone) {
+        this(entryRepo, holidays, holidayEntries, holidayEntryStatuses, overrides, timezone, null);
+    }
 
     @Autowired
     public ScheduleExecutionService(
@@ -27,13 +43,28 @@ public class ScheduleExecutionService {
             HolidayScheduleEntryRepository holidayEntries,
             HolidayEntryStatusRepository holidayEntryStatuses,
             HolidayOverrideRepository overrides,
-            @Value("${app.timezone:Asia/Kolkata}") String timezone) {
+            @Value("${app.timezone:Asia/Kolkata}") String timezone,
+            PlatformTransactionManager transactionManager) {
         this.entryRepo = entryRepo;
         this.holidays = holidays;
         this.holidayEntries = holidayEntries;
         this.holidayEntryStatuses = holidayEntryStatuses;
         this.overrides = overrides;
         this.zone = ZoneId.of(timezone);
+        if (transactionManager != null) {
+            TransactionTemplate ro = new TransactionTemplate(transactionManager);
+            ro.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+            ro.setReadOnly(true);
+            this.readOnlyTx = ro;
+
+            TransactionTemplate rw = new TransactionTemplate(transactionManager);
+            rw.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+            rw.setReadOnly(false);
+            this.writeTx = rw;
+        } else {
+            this.readOnlyTx = null;
+            this.writeTx = null;
+        }
     }
 
     @Transactional
@@ -121,21 +152,84 @@ public class ScheduleExecutionService {
         return holidayEntryStatuses.saveAndFlush(hes);
     }
 
-    @Transactional
     public int reconcileUserSchedule(AppUser user, Instant now) {
         LocalDate today = now.atZone(zone).toLocalDate();
         LocalTime nowTime = now.atZone(zone).toLocalTime();
+
+        if (readOnlyTx != null && writeTx != null && !TransactionSynchronizationManager.isActualTransactionActive()) {
+            Boolean hasDueWork = readOnlyTx.execute(status -> hasDueReconciliationWork(user.id, today, nowTime));
+            if (!Boolean.TRUE.equals(hasDueWork)) {
+                return 0;
+            }
+            Integer result = writeTx.execute(status -> reconcileUserScheduleInternal(user, today, nowTime, now));
+            return result != null ? result : 0;
+        }
+
+        return reconcileUserScheduleInternal(user, today, nowTime, now);
+    }
+
+    private boolean hasDueReconciliationWork(UUID userId, LocalDate today, LocalTime nowTime) {
+        List<TimetableEntry> candidates = entryRepo.findReconcilablePersonalEntriesByUserIdUpTo(userId, today);
+        for (TimetableEntry e : candidates) {
+            if (!"personal".equalsIgnoreCase(e.scheduleType)) continue;
+            if ("done".equals(e.status) || "not_done".equals(e.status)) continue;
+            if (hasEnded(e.date, LocalTime.parse(e.endTime), today, nowTime)) {
+                return true;
+            }
+        }
+
+        Set<LocalDate> activeDates = collectActiveHolidayDates(userId, today);
+        if (activeDates.isEmpty()) {
+            return false;
+        }
+
+        List<HolidayScheduleEntry> personalHolidayEntries = holidayEntries.findPersonalEntriesByUserId(userId);
+        if (personalHolidayEntries.isEmpty()) {
+            return false;
+        }
+
+        Set<LocalDate> endedDates = new LinkedHashSet<>();
+        for (LocalDate hoDate : activeDates) {
+            for (HolidayScheduleEntry hse : personalHolidayEntries) {
+                if (!"personal".equalsIgnoreCase(hse.scheduleType)) continue;
+                if (hasEnded(hoDate, LocalTime.parse(hse.endTime), today, nowTime)) {
+                    endedDates.add(hoDate);
+                    break;
+                }
+            }
+        }
+        if (endedDates.isEmpty()) {
+            return false;
+        }
+
+        Map<LocalDate, Map<UUID, HolidayEntryStatus>> statusesByDate = indexHolidayStatuses(
+                holidayEntryStatuses.findByUserIdAndDateIn(userId, endedDates)
+        );
+        for (LocalDate hoDate : endedDates) {
+            Map<UUID, HolidayEntryStatus> statusMap = statusesByDate.getOrDefault(hoDate, Map.of());
+            for (HolidayScheduleEntry hse : personalHolidayEntries) {
+                if (!"personal".equalsIgnoreCase(hse.scheduleType)) continue;
+                if (!hasEnded(hoDate, LocalTime.parse(hse.endTime), today, nowTime)) continue;
+                HolidayEntryStatus existing = statusMap.get(hse.id);
+                if (existing == null || (!"done".equals(existing.status) && !"not_done".equals(existing.status))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private int reconcileUserScheduleInternal(AppUser user, LocalDate today, LocalTime nowTime, Instant now) {
         int updated = 0;
 
-        List<TimetableEntry> allEntries = entryRepo.findByTimetableMonthUserId(user.id);
+        List<TimetableEntry> candidates = entryRepo.findReconcilablePersonalEntriesByUserIdUpTo(user.id, today);
         List<TimetableEntry> modifiedEntries = new ArrayList<>();
-        for (TimetableEntry e : allEntries) {
+        for (TimetableEntry e : candidates) {
             if (!"personal".equalsIgnoreCase(e.scheduleType)) continue;
             if ("done".equals(e.status) || "not_done".equals(e.status)) continue;
 
             LocalTime end = LocalTime.parse(e.endTime);
-            boolean ended = e.date.isBefore(today) || (e.date.equals(today) && !nowTime.isBefore(end));
-            if (!ended) continue;
+            if (!hasEnded(e.date, end, today, nowTime)) continue;
 
             if (e.startedAt != null) {
                 e.status = "done";
@@ -150,30 +244,22 @@ public class ScheduleExecutionService {
             entryRepo.saveAll(modifiedEntries);
         }
 
-        HolidaySchedule hs = holidays.findByUserId(user.id).orElse(null);
-        if (hs != null && !hs.entries.isEmpty()) {
-            List<HolidayOverride> activeOverrides = overrides.findByUserId(user.id).stream()
-                    .filter(ho -> ho.useHolidaySchedule && ho.date != null && !ho.date.isAfter(today))
-                    .toList();
-            if (!activeOverrides.isEmpty()) {
-                Map<LocalDate, Map<UUID, HolidayEntryStatus>> statusesByDate = new HashMap<>();
-                for (HolidayEntryStatus s : holidayEntryStatuses.findByUserId(user.id)) {
-                    if (s.date != null && s.holidayEntry != null && s.holidayEntry.id != null) {
-                        statusesByDate
-                                .computeIfAbsent(s.date, k -> new HashMap<>())
-                                .put(s.holidayEntry.id, s);
-                    }
-                }
+        Set<LocalDate> activeDates = collectActiveHolidayDates(user.id, today);
+        if (!activeDates.isEmpty()) {
+            List<HolidayScheduleEntry> personalHolidayEntries = holidayEntries.findPersonalEntriesByUserId(user.id);
+            if (!personalHolidayEntries.isEmpty()) {
+                Map<LocalDate, Map<UUID, HolidayEntryStatus>> statusesByDate = indexHolidayStatuses(
+                        holidayEntryStatuses.findByUserIdAndDateIn(user.id, activeDates)
+                );
 
                 List<HolidayEntryStatus> modifiedHoliday = new ArrayList<>();
-                for (HolidayOverride ho : activeOverrides) {
-                    Map<UUID, HolidayEntryStatus> statusMap = statusesByDate.getOrDefault(ho.date, Map.of());
+                for (LocalDate hoDate : activeDates) {
+                    Map<UUID, HolidayEntryStatus> statusMap = statusesByDate.getOrDefault(hoDate, Map.of());
 
-                    for (HolidayScheduleEntry hse : hs.entries) {
+                    for (HolidayScheduleEntry hse : personalHolidayEntries) {
                         if (!"personal".equalsIgnoreCase(hse.scheduleType)) continue;
                         LocalTime end = LocalTime.parse(hse.endTime);
-                        boolean ended = ho.date.isBefore(today) || (ho.date.equals(today) && !nowTime.isBefore(end));
-                        if (!ended) continue;
+                        if (!hasEnded(hoDate, end, today, nowTime)) continue;
 
                         HolidayEntryStatus existing = statusMap.get(hse.id);
                         if (existing != null && ("done".equals(existing.status) || "not_done".equals(existing.status))) {
@@ -181,10 +267,10 @@ public class ScheduleExecutionService {
                         }
                         HolidayEntryStatus target = existing != null
                                 ? existing
-                                : new HolidayEntryStatus(user, hse, ho.date, "pending");
+                                : new HolidayEntryStatus(user, hse, hoDate, "pending");
                         if (target.startedAt != null) {
                             target.status = "done";
-                            target.completedAt = ZonedDateTime.of(ho.date, end, zone).toInstant();
+                            target.completedAt = ZonedDateTime.of(hoDate, end, zone).toInstant();
                         } else {
                             target.status = "not_done";
                         }
@@ -200,5 +286,35 @@ public class ScheduleExecutionService {
         }
 
         return updated;
+    }
+
+    private static boolean hasEnded(LocalDate date, LocalTime end, LocalDate today, LocalTime nowTime) {
+        return date.isBefore(today) || (date.equals(today) && !nowTime.isBefore(end));
+    }
+
+    private Set<LocalDate> collectActiveHolidayDates(UUID userId, LocalDate today) {
+        List<LocalDate> rawDates = overrides.findHolidayDatesByUserIdUpTo(userId, today);
+        if (rawDates == null || rawDates.isEmpty()) {
+            return Set.of();
+        }
+        Set<LocalDate> activeDates = new LinkedHashSet<>();
+        for (LocalDate d : rawDates) {
+            if (d != null && !d.isAfter(today)) {
+                activeDates.add(d);
+            }
+        }
+        return activeDates;
+    }
+
+    private static Map<LocalDate, Map<UUID, HolidayEntryStatus>> indexHolidayStatuses(List<HolidayEntryStatus> statuses) {
+        Map<LocalDate, Map<UUID, HolidayEntryStatus>> statusesByDate = new HashMap<>();
+        for (HolidayEntryStatus s : statuses) {
+            if (s.date != null && s.holidayEntry != null && s.holidayEntry.id != null) {
+                statusesByDate
+                        .computeIfAbsent(s.date, k -> new HashMap<>())
+                        .put(s.holidayEntry.id, s);
+            }
+        }
+        return statusesByDate;
     }
 }

@@ -39,4 +39,13 @@ public interface TimetableEntryRepository extends JpaRepository<TimetableEntry, 
     List<Object[]> findStreakEntryDataByUserIdAndDateUpTo(
             @Param("userId") UUID userId,
             @Param("today") LocalDate today);
+
+    @Query("select e from TimetableEntry e " +
+           "where e.timetableMonth.user.id = :userId " +
+           "and lower(e.scheduleType) = 'personal' " +
+           "and (e.status is null or e.status not in ('done', 'not_done')) " +
+           "and e.date <= :today")
+    List<TimetableEntry> findReconcilablePersonalEntriesByUserIdUpTo(
+            @Param("userId") UUID userId,
+            @Param("today") LocalDate today);
 }

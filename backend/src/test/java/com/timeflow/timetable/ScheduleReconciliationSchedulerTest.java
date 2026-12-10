@@ -62,8 +62,8 @@ class ScheduleReconciliationSchedulerTest {
 
         when(entryRepo.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
         when(holidayEntryStatuses.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(holidays.findByUserId(any())).thenReturn(Optional.empty());
-        when(overrides.findByUserId(any())).thenReturn(List.of());
+        when(overrides.findHolidayDatesByUserIdUpTo(any(), any())).thenReturn(List.of());
+        when(holidayEntries.findPersonalEntriesByUserId(any())).thenReturn(List.of());
     }
 
     private Instant ist(LocalDate date, String hhmm) {
@@ -92,8 +92,8 @@ class ScheduleReconciliationSchedulerTest {
         eB.scheduleType = "personal";
 
         when(userRepo.findByDisabledFalse()).thenReturn(List.of(userA, blocked, userB));
-        when(entryRepo.findByTimetableMonthUserId(userA.id)).thenReturn(List.of(eA));
-        when(entryRepo.findByTimetableMonthUserId(userB.id)).thenReturn(List.of(eB));
+        when(entryRepo.findReconcilablePersonalEntriesByUserIdUpTo(userA.id, d)).thenReturn(List.of(eA));
+        when(entryRepo.findReconcilablePersonalEntriesByUserIdUpTo(userB.id, d)).thenReturn(List.of(eB));
 
         var summary = scheduler.reconcileAllUsers(now);
 
@@ -103,7 +103,7 @@ class ScheduleReconciliationSchedulerTest {
         assertEquals("done", eA.status);
         assertEquals("on_time", eA.executionTiming);
         assertEquals("not_done", eB.status);
-        verify(entryRepo, never()).findByTimetableMonthUserId(blocked.id);
+        verify(entryRepo, never()).findReconcilablePersonalEntriesByUserIdUpTo(eq(blocked.id), any());
         verify(leaseService).complete(activeLease);
     }
 
@@ -118,8 +118,8 @@ class ScheduleReconciliationSchedulerTest {
         eB.scheduleType = "personal";
 
         when(userRepo.findByDisabledFalse()).thenReturn(List.of(userA, userB));
-        when(entryRepo.findByTimetableMonthUserId(userA.id)).thenThrow(new RuntimeException("Simulated DB error"));
-        when(entryRepo.findByTimetableMonthUserId(userB.id)).thenReturn(List.of(eB));
+        when(entryRepo.findReconcilablePersonalEntriesByUserIdUpTo(userA.id, d)).thenThrow(new RuntimeException("Simulated DB error"));
+        when(entryRepo.findReconcilablePersonalEntriesByUserIdUpTo(userB.id, d)).thenReturn(List.of(eB));
 
         var summary = scheduler.reconcileAllUsers(now);
 
@@ -168,7 +168,7 @@ class ScheduleReconciliationSchedulerTest {
         TimetableEntry tomorrow = new TimetableEntry(tm, d.plusDays(1), "Tomorrow", "09:00", "10:00", null, null, false);
 
         when(userRepo.findByDisabledFalse()).thenReturn(List.of(userA));
-        when(entryRepo.findByTimetableMonthUserId(userA.id))
+        when(entryRepo.findReconcilablePersonalEntriesByUserIdUpTo(userA.id, d))
                 .thenReturn(List.of(alreadyDone, pastEnded, futureToday, tomorrow));
 
         var first = scheduler.reconcileAllUsers(now);
@@ -206,10 +206,10 @@ class ScheduleReconciliationSchedulerTest {
         hes.status = "delayed";
 
         when(userRepo.findByDisabledFalse()).thenReturn(List.of(userA));
-        when(entryRepo.findByTimetableMonthUserId(userA.id)).thenReturn(List.of());
-        when(holidays.findByUserId(userA.id)).thenReturn(Optional.of(hs));
-        when(overrides.findByUserId(userA.id)).thenReturn(List.of(ho));
-        when(holidayEntryStatuses.findByUserId(userA.id)).thenReturn(List.of(hes));
+        when(entryRepo.findReconcilablePersonalEntriesByUserIdUpTo(userA.id, d)).thenReturn(List.of());
+        when(overrides.findHolidayDatesByUserIdUpTo(userA.id, d)).thenReturn(List.of(d));
+        when(holidayEntries.findPersonalEntriesByUserId(userA.id)).thenReturn(List.of(hse));
+        when(holidayEntryStatuses.findByUserIdAndDateIn(eq(userA.id), any())).thenReturn(List.of(hes));
 
         var summary = scheduler.reconcileAllUsers(now);
 
