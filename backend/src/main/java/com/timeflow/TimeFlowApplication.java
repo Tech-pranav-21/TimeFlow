@@ -1,5 +1,6 @@
 package com.timeflow;
 
+import com.timeflow.config.StartupTimingTracker;
 import io.github.cdimascio.dotenv.Dotenv;
 import io.github.cdimascio.dotenv.DotenvEntry;
 import org.slf4j.Logger;
@@ -7,6 +8,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
+
+import java.lang.management.ManagementFactory;
 
 // @EnableScheduling: TIMEFLOW-FIX-30 Stage 3 needs a periodic sweep
 // (com.timeflow.demo.DemoSessionCleanupScheduler) to delete expired demo sessions' data even
@@ -19,8 +22,17 @@ public class TimeFlowApplication {
   private static final Logger log = LoggerFactory.getLogger(TimeFlowApplication.class);
 
   public static void main(String[] args) {
+    long mainStartNanos = System.nanoTime();
+    long jvmUptimeAtMainMs = ManagementFactory.getRuntimeMXBean().getUptime();
+    StartupTimingTracker startupTimingTracker = new StartupTimingTracker(mainStartNanos, jvmUptimeAtMainMs);
     loadLocalDotenv();
-    SpringApplication.run(TimeFlowApplication.class, args);
+    startupTimingTracker.markDotenvCompleted();
+
+    SpringApplication app = new SpringApplication(TimeFlowApplication.class);
+    app.addListeners(startupTimingTracker);
+    app.addInitializers(context ->
+        context.getBeanFactory().registerSingleton("startupTimingTracker", startupTimingTracker));
+    app.run(args);
   }
 
   /**
