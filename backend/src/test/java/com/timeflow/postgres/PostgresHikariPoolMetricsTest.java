@@ -70,6 +70,9 @@ class PostgresHikariPoolMetricsTest {
         assertEquals(true, snap.get("available"));
         assertEquals(6, snap.get("maximumPoolSize"));
         assertEquals(2, snap.get("minimumIdle"));
+        assertNotNull(snap.get("utilizationPercent"));
+        assertNotNull(snap.get("slowAcquisitionCount"));
+        assertEquals(1000L, snap.get("slowAcquisitionThresholdMs"));
         assertTrue(((Integer) snap.get("totalConnections")) >= 1);
         assertTrue(((Integer) snap.get("idleConnections")) >= 1);
 
@@ -95,6 +98,10 @@ class PostgresHikariPoolMetricsTest {
                 .andExpect(jsonPath("$.available").value(true))
                 .andExpect(jsonPath("$.maximumPoolSize").value(6))
                 .andExpect(jsonPath("$.minimumIdle").value(2))
+                .andExpect(jsonPath("$.utilizationPercent").isNumber())
+                .andExpect(jsonPath("$.slowAcquisitionCount").isNumber())
+                .andExpect(jsonPath("$.config.keepaliveTimeMs").value(0))
+                .andExpect(jsonPath("$.config.maxLifetimeMs").value(600000))
                 .andExpect(jsonPath("$.acquisitionTimeMs.count").isNumber())
                 .andExpect(jsonPath("$.jdbcUrl").doesNotExist())
                 .andExpect(jsonPath("$.password").doesNotExist());

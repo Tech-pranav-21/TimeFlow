@@ -18,6 +18,10 @@ spring:
       validation-timeout: ${HIKARI_VALIDATION_TIMEOUT_MS:5000}
       leak-detection-threshold: ${HIKARI_LEAK_DETECTION_THRESHOLD_MS:10000}
       keepalive-time: ${HIKARI_KEEPALIVE_TIME_MS:0}
+      data-source-properties:
+        connectTimeout: ${DB_CONNECT_TIMEOUT_SECONDS:10}
+        socketTimeout: ${DB_SOCKET_TIMEOUT_SECONDS:30}
+        options: "-c statement_timeout=${DB_STATEMENT_TIMEOUT_MS:15000}"
   jpa:
     open-in-view: false
     hibernate:
@@ -137,3 +141,5 @@ app:
     # Both must be at least 1.
     database-timeout-ms: ${HEALTH_DB_TIMEOUT_MS:3000}
     database-slow-ms: ${HEALTH_DB_SLOW_MS:1000}
+  hikari:
+    slow-acquisition-threshold-ms: ${HIKARI_SLOW_ACQUISITION_THRESHOLD_MS:1000}

@@ -198,6 +198,36 @@ export interface AdminSystemHealthMetrics {
   recentErrors: { timestamp: string; action: string; details: string }[];
 }
 
+export interface AdminPoolTimingSummary {
+  count: number;
+  avgMs: number;
+  maxMs: number;
+  totalMs: number;
+}
+
+export interface AdminPoolMetrics {
+  available: boolean;
+  activeConnections?: number;
+  idleConnections?: number;
+  pendingThreads?: number;
+  totalConnections?: number;
+  maximumPoolSize?: number;
+  minimumIdle?: number;
+  utilizationPercent?: number;
+  connectionTimeoutCount?: number;
+  slowAcquisitionCount?: number;
+  slowAcquisitionThresholdMs?: number;
+  acquisitionTimeMs?: AdminPoolTimingSummary;
+  usageTimeMs?: AdminPoolTimingSummary;
+  creationTimeMs?: AdminPoolTimingSummary;
+  config?: {
+    keepaliveTimeMs?: number;
+    maxLifetimeMs?: number;
+    connectionTimeoutMs?: number;
+    leakDetectionThresholdMs?: number;
+  };
+}
+
 // TIMEFLOW-FIX-30 Stage 5: Admin Dashboard statistics - exactly the ten counts the backend's
 // GET /api/admin/dashboard/stats returns (AdminDashboardStatsCalculator.AdminDashboardStats), nothing
 // more. Every figure is computed by the backend from the real database on each request.
@@ -486,6 +516,25 @@ async function fetchAdminApi<T>(
   return parseJsonBody<T>(res);
 }
 
+export const ADMIN_HEALTH_TIMEOUT_MS = 15000;
+
+async function fetchAdminWithTimeout<T>(
+  endpoint: string,
+  options: { signal?: AbortSignal; timeoutMs?: number } = {}
+): Promise<T> {
+  if (options.signal) {
+    return fetchAdminApi<T>(endpoint, { signal: options.signal });
+  }
+  const timeoutMs = options.timeoutMs ?? ADMIN_HEALTH_TIMEOUT_MS;
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchAdminApi<T>(endpoint, { signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
 export const adminApi = {
   async login(email: string, password: string): Promise<{ token: string }> {
     const data = await fetchAdminApi<{ token: string }>('/auth/login', {
@@ -670,8 +719,15 @@ export const adminApi = {
    * means the check ran, whatever it found: an unhealthy database is a normal answer, not an error. A 401 (expired or
    * missing admin session) clears the token and signs the admin out, like every other admin call.
    */
-  async getSystemHealth(): Promise<AdminSystemHealth> {
-    return fetchAdminApi<AdminSystemHealth>('/system-health');
+  async getSystemHealth(options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<AdminSystemHealth> {
+    return fetchAdminWithTimeout<AdminSystemHealth>('/system-health', options);
+  },
+
+  /**
+   * Read-only HikariCP connection pool metrics (admin-only, never cached).
+   */
+  async getPoolMetrics(options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<AdminPoolMetrics> {
+    return fetchAdminWithTimeout<AdminPoolMetrics>('/system-health/pool', options);
   },
 
   // ---- Stage 10: Admin Settings ----

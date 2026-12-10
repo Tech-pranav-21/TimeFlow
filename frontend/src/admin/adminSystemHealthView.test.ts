@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
-import type { AdminSystemHealth } from './adminApi.js';
+import { adminApi, type AdminPoolMetrics, type AdminSystemHealth } from './adminApi.js';
 import { AdminAuthProvider } from './AdminAuthContext.js';
 import { AdminHeader } from './AdminHeader.js';
 import { AdminSystemHealthPage, AdminSystemHealthView, type AdminSystemHealthViewProps } from './AdminSystemHealthPage.js';
@@ -328,4 +328,77 @@ test('the page renders inside the admin shell: titled header, System Health curr
   assert.match(html, /href="\/admin\/system-health"[^>]*aria-current="page"/);
   assert.match(html, /Checking system health\.\.\./);
   assert.match(html, /Sign out/, 'the shared header (sign out) is there');
+});
+
+// ---- connection pool card & targeted timeouts ---------------------------------------------------
+
+test('connection pool card renders all pool metrics and utilization when available', () => {
+  const pool: AdminPoolMetrics = {
+    available: true,
+    activeConnections: 2,
+    idleConnections: 3,
+    pendingThreads: 1,
+    totalConnections: 5,
+    maximumPoolSize: 6,
+    minimumIdle: 2,
+    utilizationPercent: 33.33,
+    connectionTimeoutCount: 0,
+    acquisitionTimeMs: { count: 10, avgMs: 1.5, maxMs: 4.2, totalMs: 15 },
+    usageTimeMs: { count: 10, avgMs: 6.25, maxMs: 18.0, totalMs: 62.5 },
+  };
+
+  const html = render(ready(healthy()), { pool });
+
+  assert.match(html, /Connection Pool/);
+  assert.match(html, /Utilization: 33\.33%/);
+  assert.match(html, /Active connections.*2/);
+  assert.match(html, /Idle connections.*3/);
+  assert.match(html, /Total connections.*5/);
+  assert.match(html, /Maximum pool size.*6/);
+  assert.match(html, /Pending threads.*1/);
+  assert.match(html, /Connection timeouts.*0/);
+  assert.match(html, /1\.5 ms avg \/ 4\.2 ms max/);
+  assert.match(html, /6\.25 ms avg \/ 18 ms max/);
+});
+
+test('connection pool card handles unavailable metrics and error states gracefully', () => {
+  const unavailableHtml = render(ready(healthy()), { pool: { available: false } });
+  assert.match(unavailableHtml, /Connection pool metrics are currently unavailable\./);
+
+  const errorHtml = render(ready(healthy()), { poolError: 'Request timed out' });
+  assert.match(errorHtml, /Connection pool metrics unavailable: Request timed out/);
+});
+
+test('adminApi.getPoolMetrics applies targeted timeout and preserves caller AbortSignal', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    let seenSignal: AbortSignal | undefined;
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      seenSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    }) as typeof fetch;
+
+    await assert.rejects(() => adminApi.getPoolMetrics({ timeoutMs: 25 }));
+    assert.ok(seenSignal?.aborted, 'Default AbortController should abort on timeout');
+
+    const callerController = new AbortController();
+    let passedSignal: AbortSignal | undefined;
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      passedSignal = init?.signal ?? undefined;
+      return new Response(JSON.stringify({ available: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const result = await adminApi.getPoolMetrics({ signal: callerController.signal });
+    assert.equal(result.available, true);
+    assert.equal(passedSignal, callerController.signal);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

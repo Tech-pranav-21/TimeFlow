@@ -34,6 +34,9 @@ class HikariConfigTest {
             assertEquals(5_000L, ds.getValidationTimeout());
             assertEquals(10_000L, ds.getLeakDetectionThreshold());
             assertEquals(0L, ds.getKeepaliveTime());
+            assertEquals("10", String.valueOf(ds.getDataSourceProperties().get("connectTimeout")));
+            assertEquals("30", String.valueOf(ds.getDataSourceProperties().get("socketTimeout")));
+            assertEquals("-c statement_timeout=15000", String.valueOf(ds.getDataSourceProperties().get("options")));
         });
     }
 
@@ -48,7 +51,10 @@ class HikariConfigTest {
                         "HIKARI_MAX_LIFETIME_MS=900000",
                         "HIKARI_VALIDATION_TIMEOUT_MS=3000",
                         "HIKARI_LEAK_DETECTION_THRESHOLD_MS=0",
-                        "HIKARI_KEEPALIVE_TIME_MS=120000"
+                        "HIKARI_KEEPALIVE_TIME_MS=120000",
+                        "DB_CONNECT_TIMEOUT_SECONDS=5",
+                        "DB_SOCKET_TIMEOUT_SECONDS=20",
+                        "DB_STATEMENT_TIMEOUT_MS=8000"
                 )
                 .run(context -> {
                     assertNull(context.getStartupFailure());
@@ -61,6 +67,9 @@ class HikariConfigTest {
                     assertEquals(3_000L, ds.getValidationTimeout());
                     assertEquals(0L, ds.getLeakDetectionThreshold());
                     assertEquals(120_000L, ds.getKeepaliveTime());
+                    assertEquals("5", String.valueOf(ds.getDataSourceProperties().get("connectTimeout")));
+                    assertEquals("20", String.valueOf(ds.getDataSourceProperties().get("socketTimeout")));
+                    assertEquals("-c statement_timeout=8000", String.valueOf(ds.getDataSourceProperties().get("options")));
                 });
     }
 

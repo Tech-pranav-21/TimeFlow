@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, Ban, CheckCircle2, Circle, Layers, RefreshCw } from 'lucide-react';
-import { adminApi } from './adminApi.js';
+import { adminApi, type AdminPoolMetrics } from './adminApi.js';
 import { AdminPage } from './AdminPage.js';
 import {
   INITIAL_SYSTEM_HEALTH_VIEW,
@@ -77,10 +77,19 @@ const StatusBadge: React.FC<{ status: DisplayStatus }> = ({ status }) => {
 export interface AdminSystemHealthViewProps {
   view: SystemHealthView;
   onRefresh: () => void;
+  pool?: AdminPoolMetrics | null;
+  poolError?: string | null;
+  poolLoading?: boolean;
 }
 
 /** Everything below the page header. Pure props in, markup out - the container owns the request. */
-export const AdminSystemHealthView: React.FC<AdminSystemHealthViewProps> = ({ view, onRefresh }) => {
+export const AdminSystemHealthView: React.FC<AdminSystemHealthViewProps> = ({
+  view,
+  onRefresh,
+  pool,
+  poolError,
+  poolLoading,
+}) => {
   const loading = view.status === 'loading';
   const summary = view.status === 'ready' ? summarizeSystemHealth(view.data) : null;
 
@@ -181,9 +190,67 @@ export const AdminSystemHealthView: React.FC<AdminSystemHealthViewProps> = ({ vi
           ))}
         </ul>
       )}
+
+      {(poolLoading || poolError || pool) && (
+        <ConnectionPoolCard pool={pool ?? null} error={poolError ?? null} loading={Boolean(poolLoading)} />
+      )}
     </div>
   );
 };
+
+const formatTimingPair = (summary?: { avgMs: number; maxMs: number }): string =>
+  summary ? `${summary.avgMs} ms avg / ${summary.maxMs} ms max` : 'Not available';
+
+const ConnectionPoolCard: React.FC<{
+  pool: AdminPoolMetrics | null;
+  error: string | null;
+  loading: boolean;
+}> = ({ pool, error, loading }) => (
+  <section aria-labelledby="health-pool-heading" className={`mt-4 ${ADMIN_CARD} p-4 sm:p-5`}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 id="health-pool-heading" className={ADMIN_SECTION_LABEL}>
+        Connection Pool
+      </h2>
+      {pool?.available && (
+        <span className="text-xs font-medium text-slate-300">
+          Utilization: {pool.utilizationPercent ?? 0}%
+        </span>
+      )}
+    </div>
+
+    {loading && !pool && !error && (
+      <p className="mt-3 inline-flex items-center gap-1.5 text-sm text-slate-300">
+        <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+        Loading connection pool metrics...
+      </p>
+    )}
+
+    {error && (
+      <p role="alert" className="mt-3 text-sm text-rose-200">
+        Connection pool metrics unavailable: {error}
+      </p>
+    )}
+
+    {!loading && !error && pool && !pool.available && (
+      <p className="mt-3 text-sm text-slate-400">
+        Connection pool metrics are currently unavailable.
+      </p>
+    )}
+
+    {pool?.available && (
+      <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+        <InfoItem label="Active connections" value={String(pool.activeConnections ?? 0)} />
+        <InfoItem label="Idle connections" value={String(pool.idleConnections ?? 0)} />
+        <InfoItem label="Total connections" value={String(pool.totalConnections ?? 0)} />
+        <InfoItem label="Maximum pool size" value={String(pool.maximumPoolSize ?? 0)} />
+        <InfoItem label="Pending threads" value={String(pool.pendingThreads ?? 0)} />
+        <InfoItem label="Connection timeouts" value={String(pool.connectionTimeoutCount ?? 0)} />
+        <InfoItem label="Acquisition time" value={formatTimingPair(pool.acquisitionTimeMs)} />
+        <InfoItem label="Connection usage time" value={formatTimingPair(pool.usageTimeMs)} />
+      </dl>
+    )}
+  </section>
+);
 
 const ComponentCard: React.FC<{ component: ComponentSummary }> = ({ component }) => {
   const Icon = component.key === 'database' ? Layers : Activity;
@@ -223,11 +290,34 @@ export interface AdminSystemHealthPageProps {
 
 export const AdminSystemHealthPage: React.FC<AdminSystemHealthPageProps> = ({ onNavigate }) => {
   const [view, setView] = useState<SystemHealthView>(INITIAL_SYSTEM_HEALTH_VIEW);
+  const [pool, setPool] = useState<AdminPoolMetrics | null>(null);
+  const [poolError, setPoolError] = useState<string | null>(null);
+  const [poolLoading, setPoolLoading] = useState<boolean>(false);
   const controller = useRef<SystemHealthController | null>(null);
+  const disposedRef = useRef<boolean>(false);
+
+  const loadPoolMetrics = useCallback(() => {
+    setPoolLoading(true);
+    setPoolError(null);
+    adminApi
+      .getPoolMetrics()
+      .then(data => {
+        if (disposedRef.current) return;
+        setPool(data);
+        setPoolLoading(false);
+      })
+      .catch((e: unknown) => {
+        if (disposedRef.current) return;
+        setPool(null);
+        setPoolError(e instanceof Error && e.message ? e.message : 'Unable to load pool metrics');
+        setPoolLoading(false);
+      });
+  }, []);
 
   // One check when the page opens - and then only when the administrator asks. The controller allows a single request
   // at a time and ignores a response that arrives after the page was left (no state update on an unmounted page).
   useEffect(() => {
+    disposedRef.current = false;
     const created = createSystemHealthController({
       load: () => adminApi.getSystemHealth(),
       now: () => Date.now(),
@@ -235,19 +325,29 @@ export const AdminSystemHealthPage: React.FC<AdminSystemHealthPageProps> = ({ on
     });
     controller.current = created;
     created.refresh();
+    loadPoolMetrics();
     return () => {
+      disposedRef.current = true;
       created.dispose();
       controller.current = null;
     };
-  }, []);
+  }, [loadPoolMetrics]);
 
   const refresh = useCallback(() => {
-    controller.current?.refresh();
-  }, []);
+    if (controller.current?.refresh()) {
+      loadPoolMetrics();
+    }
+  }, [loadPoolMetrics]);
 
   return (
     <AdminPage title="System Health" section="system-health" onNavigate={onNavigate}>
-      <AdminSystemHealthView view={view} onRefresh={refresh} />
+      <AdminSystemHealthView
+        view={view}
+        onRefresh={refresh}
+        pool={pool}
+        poolError={poolError}
+        poolLoading={poolLoading}
+      />
     </AdminPage>
   );
 };

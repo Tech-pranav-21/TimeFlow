@@ -8,7 +8,9 @@ import com.zaxxer.hikari.metrics.PoolStats;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
 import java.util.LinkedHashMap;
@@ -29,6 +31,7 @@ import java.util.concurrent.atomic.LongAdder;
 public class HikariPoolMetricsService implements MetricsTrackerFactory, BeanPostProcessor {
 
     private static final Logger log = LoggerFactory.getLogger(HikariPoolMetricsService.class);
+    private static final long DEFAULT_SLOW_ACQUISITION_THRESHOLD_MS = 1000L;
 
     private final AtomicReference<HikariDataSource> dataSourceRef = new AtomicReference<>();
     private final AtomicReference<PoolStats> poolStatsRef = new AtomicReference<>();
@@ -37,6 +40,25 @@ public class HikariPoolMetricsService implements MetricsTrackerFactory, BeanPost
     private final TimingAccumulator usageMillis = new TimingAccumulator();
     private final TimingAccumulator creationMillis = new TimingAccumulator();
     private final LongAdder timeoutCount = new LongAdder();
+    private final LongAdder slowAcquisitionCount = new LongAdder();
+    private final long slowAcquisitionThresholdMs;
+    private final long slowAcquisitionThresholdNanos;
+
+    public HikariPoolMetricsService() {
+        this(DEFAULT_SLOW_ACQUISITION_THRESHOLD_MS);
+    }
+
+    @Autowired
+    public HikariPoolMetricsService(Environment env) {
+        this(env != null
+                ? env.getProperty("app.hikari.slow-acquisition-threshold-ms", Long.class, DEFAULT_SLOW_ACQUISITION_THRESHOLD_MS)
+                : DEFAULT_SLOW_ACQUISITION_THRESHOLD_MS);
+    }
+
+    public HikariPoolMetricsService(long slowAcquisitionThresholdMs) {
+        this.slowAcquisitionThresholdMs = Math.max(1L, slowAcquisitionThresholdMs);
+        this.slowAcquisitionThresholdNanos = this.slowAcquisitionThresholdMs * 1_000_000L;
+    }
 
     @Override
     public Object postProcessBeforeInitialization(Object bean, String beanName) throws BeansException {
@@ -61,6 +83,9 @@ public class HikariPoolMetricsService implements MetricsTrackerFactory, BeanPost
             @Override
             public void recordConnectionAcquiredNanos(long elapsedAcquiredNanos) {
                 acquisitionNanos.record(elapsedAcquiredNanos);
+                if (elapsedAcquiredNanos >= slowAcquisitionThresholdNanos) {
+                    slowAcquisitionCount.increment();
+                }
             }
 
             @Override
@@ -95,6 +120,16 @@ public class HikariPoolMetricsService implements MetricsTrackerFactory, BeanPost
         int minIdle = ds != null ? ds.getMinimumIdle()
                 : (stats != null ? stats.getMinConnections() : 0);
 
+        double utilizationPercent = maxPoolSize > 0
+                ? TimingAccumulator.round2((active * 100.0) / maxPoolSize)
+                : 0.0;
+
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("keepaliveTimeMs", ds != null ? ds.getKeepaliveTime() : 0L);
+        config.put("maxLifetimeMs", ds != null ? ds.getMaxLifetime() : 0L);
+        config.put("connectionTimeoutMs", ds != null ? ds.getConnectionTimeout() : 0L);
+        config.put("leakDetectionThresholdMs", ds != null ? ds.getLeakDetectionThreshold() : 0L);
+
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("available", ds != null || stats != null);
         out.put("activeConnections", active);
@@ -103,10 +138,14 @@ public class HikariPoolMetricsService implements MetricsTrackerFactory, BeanPost
         out.put("totalConnections", total);
         out.put("maximumPoolSize", maxPoolSize);
         out.put("minimumIdle", minIdle);
+        out.put("utilizationPercent", utilizationPercent);
         out.put("connectionTimeoutCount", timeoutCount.sum());
+        out.put("slowAcquisitionCount", slowAcquisitionCount.sum());
+        out.put("slowAcquisitionThresholdMs", slowAcquisitionThresholdMs);
         out.put("acquisitionTimeMs", acquisitionNanos.toMillisSummary(1_000_000.0));
         out.put("usageTimeMs", usageMillis.toMillisSummary(1.0));
         out.put("creationTimeMs", creationMillis.toMillisSummary(1.0));
+        out.put("config", config);
         return out;
     }
 

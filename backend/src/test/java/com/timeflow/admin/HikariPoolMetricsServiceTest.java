@@ -43,12 +43,16 @@ class HikariPoolMetricsServiceTest {
 
     @Test
     void reportsPoolMxBeanCountsAndRecordedTimingMetricsWithoutSensitiveFields() {
-        HikariPoolMetricsService service = new HikariPoolMetricsService();
+        HikariPoolMetricsService service = new HikariPoolMetricsService(2L);
         HikariDataSource ds = mock(HikariDataSource.class);
         HikariPoolMXBean mxBean = mock(HikariPoolMXBean.class);
         when(ds.isRunning()).thenReturn(true);
         when(ds.getMaximumPoolSize()).thenReturn(6);
         when(ds.getMinimumIdle()).thenReturn(2);
+        when(ds.getKeepaliveTime()).thenReturn(0L);
+        when(ds.getMaxLifetime()).thenReturn(600_000L);
+        when(ds.getConnectionTimeout()).thenReturn(15_000L);
+        when(ds.getLeakDetectionThreshold()).thenReturn(10_000L);
         when(ds.getHikariPoolMXBean()).thenReturn(mxBean);
         when(mxBean.getActiveConnections()).thenReturn(3);
         when(mxBean.getIdleConnections()).thenReturn(2);
@@ -72,7 +76,17 @@ class HikariPoolMetricsServiceTest {
         assertEquals(5, snap.get("totalConnections"));
         assertEquals(6, snap.get("maximumPoolSize"));
         assertEquals(2, snap.get("minimumIdle"));
+        assertEquals(50.0, (Double) snap.get("utilizationPercent"), 0.01);
         assertEquals(1L, snap.get("connectionTimeoutCount"));
+        assertEquals(1L, snap.get("slowAcquisitionCount"));
+        assertEquals(2L, snap.get("slowAcquisitionThresholdMs"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> cfg = (Map<String, Object>) snap.get("config");
+        assertEquals(0L, cfg.get("keepaliveTimeMs"));
+        assertEquals(600_000L, cfg.get("maxLifetimeMs"));
+        assertEquals(15_000L, cfg.get("connectionTimeoutMs"));
+        assertEquals(10_000L, cfg.get("leakDetectionThresholdMs"));
 
         @SuppressWarnings("unchecked")
         Map<String, Object> acq = (Map<String, Object>) snap.get("acquisitionTimeMs");
