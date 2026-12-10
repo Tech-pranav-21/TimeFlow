@@ -1003,6 +1003,107 @@ class InsightsAnalyticsTest {
         assertEquals(false, dayToday.get("isFuture"));
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void dashboardConsolidatesQueriesAvoidsFullHistoryLoadsAndPreservesMetrics() {
+        AppUser u = user(userB);
+        LocalDate today = LocalDate.of(2026, 9, 15);
+        TimetableEntryRepository timetableEntriesMock = mock(TimetableEntryRepository.class);
+        InsightsController consolidated = new InsightsController(
+                tasks, records, months, categories, roadmaps, holidays,
+                holidayEntryStatuses, overrides, holidayDates, learningAreas, "Asia/Kolkata"
+        );
+        consolidated.timetableEntries = timetableEntriesMock;
+
+        Task todayTask = new Task();
+        todayTask.id = UUID.randomUUID();
+        todayTask.title = "Today task";
+        todayTask.date = today;
+        todayTask.status = "pending";
+
+        Task completedFromYesterday = new Task();
+        completedFromYesterday.id = UUID.randomUUID();
+        completedFromYesterday.title = "Yesterday done today";
+        completedFromYesterday.date = today.minusDays(1);
+        completedFromYesterday.status = "completed";
+        completedFromYesterday.completedAt = Instant.parse("2026-09-15T06:00:00Z");
+
+        TimeRecord todayRec = rec(60);
+        todayRec.id = UUID.randomUUID();
+        todayRec.title = "Deep work";
+        todayRec.date = today;
+        todayRec.startTime = Instant.parse("2026-09-15T04:00:00Z");
+        todayRec.endTime = Instant.parse("2026-09-15T05:00:00Z");
+
+        TimetableMonth tm = new TimetableMonth(u, "2026-09");
+        TimetableEntry entry = new TimetableEntry(tm, today, "Focus", "09:00", "11:00", null, null, false);
+        entry.id = UUID.randomUUID();
+        entry.scheduleType = "personal";
+        entry.status = "done";
+
+        when(tasks.findByUserIdAndDateBetween(userB, today, today)).thenReturn(List.of(todayTask));
+        when(tasks.findCompletedOutsideDateRangeByUserIdAndCompletedAtBetween(eq(userB), any(), any(), eq(today), eq(today)))
+                .thenReturn(List.of(completedFromYesterday));
+        when(tasks.countOverdueByUserIdAndDateBefore(userB, today)).thenReturn(2L);
+        when(tasks.countDailyTaskStatsByUserIdAndDateBetween(eq(userB), any(), any()))
+                .thenReturn(List.<Object[]>of(
+                        new Object[]{today.minusDays(1), 3L, 2L},
+                        new Object[]{today, 1L, 0L}
+                ));
+
+        when(records.findByUserIdAndDateBetween(userB, today, today)).thenReturn(List.of(todayRec));
+        when(records.sumActualMinutesByUserIdAndDateBetween(eq(userB), any(), any())).thenReturn(240L);
+        when(records.sumActualMinutesByDateForUser(userB))
+                .thenReturn(List.<Object[]>of(
+                        new Object[]{today.minusDays(2), 45L},
+                        new Object[]{today.minusDays(1), 60L},
+                        new Object[]{today, 60L}
+                ));
+
+        when(timetableEntriesMock.findNormalEntriesWithCategoryByUserIdAndDate(userB, today))
+                .thenReturn(List.of(entry));
+        when(timetableEntriesMock.findStreakEntryDataByUserIdAndDateUpTo(userB, today))
+                .thenReturn(List.<Object[]>of(
+                        new Object[]{today.minusDays(1), "personal", "done", null},
+                        new Object[]{today, "personal", "done", null}
+                ));
+        when(overrides.findHolidayDatesByUserIdUpTo(userB, today)).thenReturn(List.of());
+
+        Map<String, Object> dash = consolidated.dashboard(u, "2026-09-15");
+
+        assertEquals(1, dash.get("completedTasksCount"));
+        assertEquals(2, dash.get("totalTasksCount"));
+        assertEquals(1, dash.get("tasksDueTodayCount"));
+        assertEquals(2, dash.get("overdueTasksCount"));
+        assertEquals(50, dash.get("completionPercentage"));
+        assertEquals(120, dash.get("plannedTimeMinutes"));
+        assertEquals(60, dash.get("actualTimeMinutes"));
+
+        Map<String, Object> monthly = (Map<String, Object>) dash.get("monthlyProductivity");
+        assertEquals(4.0, monthly.get("totalHours"));
+        assertEquals(2, monthly.get("completedTasks"));
+        assertEquals(50, monthly.get("completionPercentage"));
+
+        Map<String, Object> consistency = (Map<String, Object>) dash.get("consistency");
+        assertEquals(3L, consistency.get("totalDaysTracked"));
+        assertEquals(3, consistency.get("currentStreak"));
+
+        Map<String, Object> scheduleStreak = (Map<String, Object>) dash.get("scheduleStreak");
+        assertEquals(2, scheduleStreak.get("currentStreak"));
+        assertEquals(2, scheduleStreak.get("longestStreak"));
+        assertEquals(2, scheduleStreak.get("totalSuccessfulDays"));
+
+        // Verify no full-history entity-loading queries or duplicate lookups occurred
+        verify(tasks, never()).findByUserIdOrderByDateAscTimeAsc(any());
+        verify(records, never()).findByUserIdOrderByDateDescStartTimeDesc(any());
+        verify(months, never()).findByUserId(any());
+        verify(overrides, never()).findByUserId(any());
+        verify(holidayEntryStatuses, never()).findByUserId(any());
+        verify(overrides, times(1)).findByUserIdAndDate(userB, today);
+        verify(roadmaps, times(1)).findByUserIdOrderByCreatedAtDesc(userB);
+        verify(holidays, never()).findByUserId(any());
+    }
+
     static TimeRecord rec(int minutes) {
         TimeRecord r = new TimeRecord();
         r.actualMinutes = minutes;

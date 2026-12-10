@@ -34,6 +34,9 @@ public class InsightsController extends ApiSupport {
     final LearningAreaRepository learningAreas;
     final ZoneId zone;
 
+    @Autowired(required = false)
+    TimetableEntryRepository timetableEntries;
+
     @Autowired
     public InsightsController(
             TaskRepository t,
@@ -99,9 +102,21 @@ public class InsightsController extends ApiSupport {
                 .map(h -> h.useHolidaySchedule)
                 .orElse(false);
 
-        List<Map<String, Object>> todaySchedule = getScheduleForDate(user, d);
-        TaskSummary todayTaskStats = computeTaskSummary(user, d, d, d);
-        int planned = getEffectivePlannedMinutes(user, d);
+        HolidaySchedule holidaySchedule = isHolidayToday ? holidays.findByUserId(user.id).orElse(null) : null;
+        List<TimetableEntry> todayNormalEntries = List.of();
+        List<Map<String, Object>> todaySchedule;
+        int planned;
+        if (isHolidayToday && holidaySchedule != null && !holidaySchedule.entries.isEmpty()) {
+            Map<UUID, HolidayEntryStatus> statusMap = loadHolidayStatusMap(user.id, d);
+            todaySchedule = mapHolidayScheduleEntries(d, holidaySchedule.entries, statusMap);
+            planned = sumPlannedMinutesForHoliday(holidaySchedule.entries);
+        } else {
+            todayNormalEntries = loadNormalEntriesForDate(user, d);
+            todaySchedule = todayNormalEntries.stream().map(this::entry).toList();
+            planned = sumPlannedMinutesForTimetable(todayNormalEntries);
+        }
+
+        TaskSummary todayTaskStats = computeTodayTaskSummary(user, d, today);
         int actual = rec.stream().mapToInt(x -> x.actualMinutes).sum();
 
         // Calculate active activity based on current time
@@ -130,12 +145,31 @@ public class InsightsController extends ApiSupport {
             }
         }
 
-        // Monthly statistics for the current month
+        // Monthly & weekly task statistics via one grouped aggregate query
         YearMonth ym = YearMonth.from(d);
-        List<Task> monthTasks = tasks.findByUserIdAndDateBetween(user.id, ym.atDay(1), ym.atEndOfMonth());
-        List<TimeRecord> monthRecs = records.findByUserIdAndDateBetween(user.id, ym.atDay(1), ym.atEndOfMonth());
-        int mDone = (int) monthTasks.stream().filter(t -> "completed".equals(t.status)).count();
-        int mActual = monthRecs.stream().mapToInt(x -> x.actualMinutes).sum();
+        LocalDate monthStart = ym.atDay(1);
+        LocalDate monthEnd = ym.atEndOfMonth();
+        LocalDate weekStart = d.minusDays(6);
+        LocalDate taskStatsStart = monthStart.isBefore(weekStart) ? monthStart : weekStart;
+
+        int mTotal = 0;
+        int mDone = 0;
+        Map<LocalDate, Long> weekDoneTasksByDay = new HashMap<>();
+        for (Object[] row : tasks.countDailyTaskStatsByUserIdAndDateBetween(user.id, taskStatsStart, monthEnd)) {
+            LocalDate rowDate = (LocalDate) row[0];
+            int dayTotal = ((Number) row[1]).intValue();
+            long dayDone = ((Number) row[2]).longValue();
+            if (!rowDate.isBefore(monthStart) && !rowDate.isAfter(monthEnd)) {
+                mTotal += dayTotal;
+                mDone += (int) dayDone;
+            }
+            if (!rowDate.isBefore(weekStart) && !rowDate.isAfter(d)) {
+                weekDoneTasksByDay.put(rowDate, dayDone);
+            }
+        }
+
+        Long mActualRaw = records.sumActualMinutesByUserIdAndDateBetween(user.id, monthStart, monthEnd);
+        int mActual = mActualRaw == null ? 0 : mActualRaw.intValue();
 
         // Check if tomorrow needs a holiday prompt - only if tomorrow is one of the
         // user's designated holiday dates (Settings), not merely because it's tomorrow.
@@ -153,25 +187,24 @@ public class InsightsController extends ApiSupport {
         // decision is still needed. This only reads existing timetable data; the
         // actual rollover is still performed exclusively by POST /api/timetable/rollover.
         Map<String, Object> monthRolloverPrompt = null;
-        boolean currentMonthHasTimetable = months.findByUserIdAndMonthAndType(user.id, ym.toString(), "normal").isPresent();
+        boolean currentMonthHasTimetable = !todayNormalEntries.isEmpty()
+                || months.existsByUserIdAndMonthAndType(user.id, ym.toString(), "normal");
         if (!currentMonthHasTimetable) {
             YearMonth previousYm = ym.minusMonths(1);
-            boolean previousMonthHasPattern = months.findByUserIdAndMonthAndType(user.id, previousYm.toString(), "normal")
-                    .map(pm -> pm.patterns.stream().anyMatch(p -> !p.items.isEmpty()))
-                    .orElse(false);
+            boolean previousMonthHasPattern = months.existsPatternItemByUserIdAndMonthAndType(
+                    user.id, previousYm.toString(), "normal"
+            );
             if (previousMonthHasPattern) {
                 monthRolloverPrompt = m("currentMonth", previousYm.toString(), "nextMonth", ym.toString());
             }
         }
 
-        List<TimeRecord> allUserRecs = records.findByUserIdOrderByDateDescStartTimeDesc(user.id);
-        Map<LocalDate, Integer> minutesByDate = new HashMap<>();
-        for (TimeRecord r : allUserRecs) {
-            minutesByDate.merge(r.date, r.actualMinutes, Integer::sum);
-        }
-        List<Map<String, Object>> weeklyProd = weekDays(user, d, minutesByDate);
+        Map<LocalDate, Integer> minutesByDate = loadMinutesByDate(user.id);
+        List<Map<String, Object>> weeklyProd = buildWeekDays(d, minutesByDate, weekDoneTasksByDay);
         long prodDaysThisWeek = weeklyProd.stream().filter(x -> Boolean.TRUE.equals(x.get("isProductive"))).count();
         long totalDaysTracked = minutesByDate.keySet().size();
+
+        List<Roadmap> userRoadmaps = roadmaps.findByUserIdOrderByCreatedAtDesc(user.id);
 
         return m(
                 "currentDate", d.toString(),
@@ -191,15 +224,15 @@ public class InsightsController extends ApiSupport {
                 "actualTimeMinutes", actual,
                 "plannedVsActualRatio", AnalyticsCalculator.plannedVsActualRatio(actual, planned),
                 "todayRecords", rec.stream().map(this::timeRecordSummary).toList(),
-                "timeSpentByCategory", byCategory(user, rec),
+                "timeSpentByCategory", byCategory(user, rec, userRoadmaps, today),
                 "weeklyProductivity", weeklyProd,
                 "monthlyProductivity", m(
                         "month", ym.toString(),
                         "totalHours", AnalyticsCalculator.hours(mActual),
                         "completedTasks", mDone,
-                        "completionPercentage", AnalyticsCalculator.completionPercentage(mDone, monthTasks.size())
+                        "completionPercentage", AnalyticsCalculator.completionPercentage(mDone, mTotal)
                 ),
-                "roadmapProgress", roadmaps.findByUserIdOrderByCreatedAtDesc(user.id).stream().map(r -> m(
+                "roadmapProgress", userRoadmaps.stream().map(r -> m(
                         "roadmapTitle", r.title,
                         "totalTopics", r.topics.size(),
                         "completedTopics", r.topics.stream().filter(t -> "completed".equals(t.status)).count(),
@@ -211,7 +244,7 @@ public class InsightsController extends ApiSupport {
                         "currentStreak", calculateStreak(d, minutesByDate),
                         "days", weeklyProd
                 ),
-                "scheduleStreak", computeUserScheduleStreak(user, d)
+                "scheduleStreak", computeUserScheduleStreak(user, d, holidaySchedule)
         );
     }
 
@@ -628,47 +661,87 @@ public class InsightsController extends ApiSupport {
         );
     }
 
+    private Map<UUID, HolidayEntryStatus> loadHolidayStatusMap(UUID userId, LocalDate d) {
+        Map<UUID, HolidayEntryStatus> statusMap = new HashMap<>();
+        if (holidayEntryStatuses != null) {
+            for (HolidayEntryStatus s : holidayEntryStatuses.findByUserIdAndDate(userId, d)) {
+                if (s.holidayEntry != null && s.holidayEntry.id != null) {
+                    statusMap.put(s.holidayEntry.id, s);
+                }
+            }
+        }
+        return statusMap;
+    }
+
+    private List<Map<String, Object>> mapHolidayScheduleEntries(
+            LocalDate d,
+            List<HolidayScheduleEntry> entries,
+            Map<UUID, HolidayEntryStatus> statusMap) {
+        return entries.stream().map(e -> {
+            HolidayEntryStatus hes = statusMap.get(e.id);
+            return m(
+                    "id", id(e.id),
+                    "dayOfWeek", d.getDayOfWeek().getValue() % 7,
+                    "date", d.toString(),
+                    "title", e.title,
+                    "startTime", e.startTime,
+                    "endTime", e.endTime,
+                    "categoryId", e.category == null ? null : id(e.category.id),
+                    "category", e.category == null ? null : m(
+                            "id", id(e.category.id),
+                            "name", e.category.name,
+                            "color", e.category.color,
+                            "icon", e.category.icon
+                    ),
+                    "description", e.description,
+                    "isOverride", true,
+                    "isHolidayEntry", true,
+                    "scheduleType", e.scheduleType,
+                    "status", hes == null ? "pending" : hes.status,
+                    "startedAt", hes == null ? null : iso(hes.startedAt),
+                    "completedAt", hes == null ? null : iso(hes.completedAt),
+                    "executionTiming", hes == null ? null : hes.executionTiming,
+                    "commitmentGroupId", id(e.commitmentGroupId)
+            );
+        }).toList();
+    }
+
+    private List<TimetableEntry> loadNormalEntriesForDate(AppUser u, LocalDate d) {
+        if (timetableEntries != null) {
+            return timetableEntries.findNormalEntriesWithCategoryByUserIdAndDate(u.id, d);
+        }
+        return monthEntries(u, d);
+    }
+
+    private int sumPlannedMinutesForHoliday(List<HolidayScheduleEntry> entries) {
+        int planned = 0;
+        for (HolidayScheduleEntry e : entries) {
+            if (!"break".equals(normalizeScheduleType(e.scheduleType))) {
+                planned += durationMinutes(e.startTime, e.endTime);
+            }
+        }
+        return planned;
+    }
+
+    private int sumPlannedMinutesForTimetable(List<TimetableEntry> entries) {
+        int planned = 0;
+        for (TimetableEntry e : entries) {
+            if (!"break".equals(normalizeScheduleType(e.scheduleType))) {
+                planned += durationMinutes(e.startTime, e.endTime);
+            }
+        }
+        return planned;
+    }
+
     private List<Map<String, Object>> getScheduleForDate(AppUser u, LocalDate d) {
         Optional<HolidayOverride> ho = holidayOverrides.findByUserIdAndDate(u.id, d);
         if (ho.isPresent() && ho.get().useHolidaySchedule) {
             HolidaySchedule hs = holidays.findByUserId(u.id).orElse(null);
             if (hs != null && !hs.entries.isEmpty()) {
-                Map<UUID, HolidayEntryStatus> statusMap = new HashMap<>();
-                if (holidayEntryStatuses != null) {
-                    for (HolidayEntryStatus s : holidayEntryStatuses.findByUserIdAndDate(u.id, d)) {
-                        statusMap.put(s.holidayEntry.id, s);
-                    }
-                }
-                return hs.entries.stream().map(e -> {
-                    HolidayEntryStatus hes = statusMap.get(e.id);
-                    return m(
-                        "id", id(e.id),
-                        "dayOfWeek", d.getDayOfWeek().getValue() % 7,
-                        "date", d.toString(),
-                        "title", e.title,
-                        "startTime", e.startTime,
-                        "endTime", e.endTime,
-                        "categoryId", e.category == null ? null : id(e.category.id),
-                        "category", e.category == null ? null : m(
-                                "id", id(e.category.id),
-                                "name", e.category.name,
-                                "color", e.category.color,
-                                "icon", e.category.icon
-                        ),
-                        "description", e.description,
-                        "isOverride", true,
-                        "isHolidayEntry", true,
-                        "scheduleType", e.scheduleType,
-                        "status", hes == null ? "pending" : hes.status,
-                        "startedAt", hes == null ? null : iso(hes.startedAt),
-                        "completedAt", hes == null ? null : iso(hes.completedAt),
-                        "executionTiming", hes == null ? null : hes.executionTiming,
-                        "commitmentGroupId", id(e.commitmentGroupId)
-                    );
-                }).toList();
+                return mapHolidayScheduleEntries(d, hs.entries, loadHolidayStatusMap(u.id, d));
             }
         }
-        return monthEntries(u, d).stream().map(this::entry).toList();
+        return loadNormalEntriesForDate(u, d).stream().map(this::entry).toList();
     }
 
     private record DayScheduleStats(
@@ -738,8 +811,49 @@ public class InsightsController extends ApiSupport {
         );
     }
 
+    private TaskSummary computeTodayTaskSummary(AppUser u, LocalDate d, List<Task> todayTasks) {
+        if (timetableEntries == null) {
+            return computeTaskSummary(u, d, d, d, todayTasks);
+        }
+        Instant dayStart = d.atStartOfDay(zone).toInstant();
+        Instant nextDayStart = d.plusDays(1).atStartOfDay(zone).toInstant();
+        List<Task> completedOutside = tasks.findCompletedOutsideDateRangeByUserIdAndCompletedAtBetween(
+                u.id, dayStart, nextDayStart, d, d
+        );
+
+        List<Task> inPeriod = new ArrayList<>(todayTasks);
+        Set<UUID> seenIds = new HashSet<>();
+        Set<Task> seenRefs = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Task t : todayTasks) {
+            if (t.id != null) seenIds.add(t.id);
+            else seenRefs.add(t);
+        }
+        for (Task t : completedOutside) {
+            boolean already = t.id != null ? seenIds.contains(t.id) : seenRefs.contains(t);
+            if (!already && "completed".equals(normalizeTaskStatus(t.status))) {
+                inPeriod.add(t);
+                if (t.id != null) seenIds.add(t.id);
+                else seenRefs.add(t);
+            }
+        }
+
+        int overdue = (int) tasks.countOverdueByUserIdAndDateBefore(u.id, d);
+        return summarizeTasksInPeriod(inPeriod, d, d, overdue);
+    }
+
     private TaskSummary computeTaskSummary(AppUser u, LocalDate start, LocalDate end, LocalDate referenceToday) {
-        List<Task> rangeTasks = tasks.findByUserIdAndDateBetween(u.id, start, end);
+        return computeTaskSummary(u, start, end, referenceToday, null);
+    }
+
+    private TaskSummary computeTaskSummary(
+            AppUser u,
+            LocalDate start,
+            LocalDate end,
+            LocalDate referenceToday,
+            List<Task> preloadedRangeTasks) {
+        List<Task> rangeTasks = preloadedRangeTasks != null
+                ? preloadedRangeTasks
+                : tasks.findByUserIdAndDateBetween(u.id, start, end);
         List<Task> allTasks = tasks.findByUserIdOrderByDateAscTimeAsc(u.id);
 
         List<Task> inPeriod = new ArrayList<>(rangeTasks);
@@ -763,6 +877,20 @@ public class InsightsController extends ApiSupport {
             }
         }
 
+        List<Task> overdueSource = allTasks.isEmpty() ? rangeTasks : allTasks;
+        int overdue = 0;
+        for (Task t : overdueSource) {
+            if (!"completed".equals(normalizeTaskStatus(t.status))
+                    && t.date != null
+                    && t.date.isBefore(referenceToday)) {
+                overdue++;
+            }
+        }
+
+        return summarizeTasksInPeriod(inPeriod, start, end, overdue);
+    }
+
+    private TaskSummary summarizeTasksInPeriod(List<Task> inPeriod, LocalDate start, LocalDate end, int overdue) {
         int completed = 0;
         int inProgress = 0;
         Map<LocalDate, Integer> completedByDay = new HashMap<>();
@@ -792,16 +920,6 @@ public class InsightsController extends ApiSupport {
 
         int total = inPeriod.size();
         int pending = Math.max(0, total - completed);
-        List<Task> overdueSource = allTasks.isEmpty() ? rangeTasks : allTasks;
-        int overdue = 0;
-        for (Task t : overdueSource) {
-            if (!"completed".equals(normalizeTaskStatus(t.status))
-                    && t.date != null
-                    && t.date.isBefore(referenceToday)) {
-                overdue++;
-            }
-        }
-
         return new TaskSummary(
                 total,
                 completed,
@@ -1068,14 +1186,23 @@ public class InsightsController extends ApiSupport {
         );
     }
 
-    private List<Map<String, Object>> weekDays(AppUser u, LocalDate end, Map<LocalDate, Integer> minutesByDate) {
-        LocalDate start = end.minusDays(6);
-        Map<LocalDate, Long> doneTasksByDay = new HashMap<>();
-        for (Task t : tasks.findByUserIdAndDateBetween(u.id, start, end)) {
-            if ("completed".equals(t.status)) {
-                doneTasksByDay.merge(t.date, 1L, Long::sum);
+    private Map<LocalDate, Integer> loadMinutesByDate(UUID userId) {
+        Map<LocalDate, Integer> minutesByDate = new HashMap<>();
+        for (Object[] row : records.sumActualMinutesByDateForUser(userId)) {
+            LocalDate date = (LocalDate) row[0];
+            int mins = ((Number) row[1]).intValue();
+            if (date != null) {
+                minutesByDate.put(date, mins);
             }
         }
+        return minutesByDate;
+    }
+
+    private List<Map<String, Object>> buildWeekDays(
+            LocalDate end,
+            Map<LocalDate, Integer> minutesByDate,
+            Map<LocalDate, Long> doneTasksByDay) {
+        LocalDate start = end.minusDays(6);
         List<Map<String, Object>> x = new ArrayList<>();
         for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
             int a = minutesByDate.getOrDefault(d, 0);
@@ -1105,6 +1232,14 @@ public class InsightsController extends ApiSupport {
     }
 
     private List<Map<String, Object>> byCategory(AppUser u, List<TimeRecord> rs) {
+        return byCategory(u, rs, null, null);
+    }
+
+    private List<Map<String, Object>> byCategory(
+            AppUser u,
+            List<TimeRecord> rs,
+            List<Roadmap> preloadedRoadmaps,
+            List<Task> preloadedTasks) {
         Map<UUID, Task> taskMap = new HashMap<>();
         Map<UUID, TimetableEntry> entryMap = new HashMap<>();
         Map<UUID, UUID> topicToLearningArea = new HashMap<>();
@@ -1115,40 +1250,107 @@ public class InsightsController extends ApiSupport {
                         || r.learningAreaId != null || r.roadmapTopicId != null)
         );
         if (needsFallbackLookups) {
-            for (Task t : tasks.findByUserIdOrderByDateAscTimeAsc(u.id)) {
-                if (t.id != null) taskMap.put(t.id, t);
-            }
-            if (rs.stream().anyMatch(r -> r.category == null && r.timetableEntryId != null)) {
-                List<TimetableMonth> allMonths = months.findByUserId(u.id);
-                if (allMonths.isEmpty()) {
-                    Set<String> ymKeys = new HashSet<>();
-                    for (TimeRecord r : rs) {
-                        if (r.date != null) ymKeys.add(r.date.toString().substring(0, 7));
+            if (preloadedTasks != null) {
+                for (Task t : preloadedTasks) {
+                    if (t.id != null) taskMap.put(t.id, t);
+                }
+                Set<UUID> missingTaskIds = new HashSet<>();
+                for (TimeRecord r : rs) {
+                    if (r.category == null && r.taskId != null && !taskMap.containsKey(r.taskId)) {
+                        missingTaskIds.add(r.taskId);
                     }
-                    for (String ymKey : ymKeys) {
-                        months.findByUserIdAndMonthAndType(u.id, ymKey, "normal")
-                                .ifPresent(tm -> tm.entries.forEach(e -> {
-                                    if (e.id != null) entryMap.put(e.id, e);
-                                }));
+                }
+                if (!missingTaskIds.isEmpty()) {
+                    for (Task t : tasks.findWithCategoryByUserIdAndIdIn(u.id, missingTaskIds)) {
+                        if (t.id != null) taskMap.put(t.id, t);
+                    }
+                }
+            } else {
+                for (Task t : tasks.findByUserIdOrderByDateAscTimeAsc(u.id)) {
+                    if (t.id != null) taskMap.put(t.id, t);
+                }
+            }
+
+            Set<UUID> neededEntryIds = new HashSet<>();
+            for (TimeRecord r : rs) {
+                if (r.category == null && r.timetableEntryId != null) {
+                    neededEntryIds.add(r.timetableEntryId);
+                }
+            }
+            if (!neededEntryIds.isEmpty()) {
+                if (timetableEntries != null) {
+                    for (TimetableEntry e : timetableEntries.findWithCategoryByUserIdAndIdIn(u.id, neededEntryIds)) {
+                        if (e.id != null) entryMap.put(e.id, e);
                     }
                 } else {
-                    for (TimetableMonth tm : allMonths) {
-                        for (TimetableEntry e : tm.entries) {
-                            if (e.id != null) entryMap.put(e.id, e);
+                    List<TimetableMonth> allMonths = months.findByUserId(u.id);
+                    if (allMonths.isEmpty()) {
+                        Set<String> ymKeys = new HashSet<>();
+                        for (TimeRecord r : rs) {
+                            if (r.date != null) ymKeys.add(r.date.toString().substring(0, 7));
+                        }
+                        for (String ymKey : ymKeys) {
+                            months.findByUserIdAndMonthAndType(u.id, ymKey, "normal")
+                                    .ifPresent(tm -> tm.entries.forEach(e -> {
+                                        if (e.id != null) entryMap.put(e.id, e);
+                                    }));
+                        }
+                    } else {
+                        for (TimetableMonth tm : allMonths) {
+                            for (TimetableEntry e : tm.entries) {
+                                if (e.id != null) entryMap.put(e.id, e);
+                            }
                         }
                     }
                 }
             }
-            for (Roadmap rm : roadmaps.findByUserIdOrderByCreatedAtDesc(u.id)) {
-                if (rm.learningAreaId != null) {
-                    for (RoadmapTopic topic : rm.topics) {
-                        topicToLearningArea.put(topic.id, rm.learningAreaId);
+
+            boolean needsRoadmapOrArea = rs.stream().anyMatch(
+                    r -> r.category == null && (r.learningAreaId != null || r.roadmapTopicId != null
+                            || r.taskId != null || r.timetableEntryId != null)
+            );
+            if (needsRoadmapOrArea) {
+                List<Roadmap> roadmapList = preloadedRoadmaps != null
+                        ? preloadedRoadmaps
+                        : roadmaps.findByUserIdOrderByCreatedAtDesc(u.id);
+                for (Roadmap rm : roadmapList) {
+                    if (rm.learningAreaId != null) {
+                        for (RoadmapTopic topic : rm.topics) {
+                            topicToLearningArea.put(topic.id, rm.learningAreaId);
+                        }
                     }
                 }
-            }
-            if (learningAreas != null) {
-                for (LearningArea la : learningAreas.findByUserIdOrderByCreatedAtDesc(u.id)) {
-                    if (la.id != null) learningAreaMap.put(la.id, la);
+                if (learningAreas != null) {
+                    if (timetableEntries != null) {
+                        Set<UUID> neededAreaIds = new HashSet<>();
+                        for (TimeRecord r : rs) {
+                            if (r.learningAreaId != null) neededAreaIds.add(r.learningAreaId);
+                            if (r.roadmapTopicId != null && topicToLearningArea.containsKey(r.roadmapTopicId)) {
+                                neededAreaIds.add(topicToLearningArea.get(r.roadmapTopicId));
+                            }
+                        }
+                        for (Task t : taskMap.values()) {
+                            if (t.learningAreaId != null) neededAreaIds.add(t.learningAreaId);
+                            if (t.roadmapTopicId != null && topicToLearningArea.containsKey(t.roadmapTopicId)) {
+                                neededAreaIds.add(topicToLearningArea.get(t.roadmapTopicId));
+                            }
+                        }
+                        for (TimetableEntry e : entryMap.values()) {
+                            if (e.learningAreaId != null) neededAreaIds.add(e.learningAreaId);
+                            if (e.roadmapTopicId != null && topicToLearningArea.containsKey(e.roadmapTopicId)) {
+                                neededAreaIds.add(topicToLearningArea.get(e.roadmapTopicId));
+                            }
+                        }
+                        if (!neededAreaIds.isEmpty()) {
+                            for (LearningArea la : learningAreas.findWithCategoryByUserIdAndIdIn(u.id, neededAreaIds)) {
+                                if (la.id != null) learningAreaMap.put(la.id, la);
+                            }
+                        }
+                    } else {
+                        for (LearningArea la : learningAreas.findByUserIdOrderByCreatedAtDesc(u.id)) {
+                            if (la.id != null) learningAreaMap.put(la.id, la);
+                        }
+                    }
                 }
             }
         }
@@ -1451,67 +1653,111 @@ public class InsightsController extends ApiSupport {
         );
     }
 
+    private record StreakActivityState(String scheduleType, String status, Instant startedAt) {}
+
     private Map<String, Object> computeUserScheduleStreak(AppUser u, LocalDate today) {
-        Map<LocalDate, List<TimetableEntry>> entriesByDate = new HashMap<>();
-        List<TimetableMonth> allMonths = months.findByUserId(u.id);
-        if (allMonths.isEmpty()) {
-            Set<String> ymKeys = new HashSet<>();
-            for (int i = 0; i < 7; i++) {
-                ymKeys.add(today.minusDays(i).toString().substring(0, 7));
+        return computeUserScheduleStreak(u, today, null);
+    }
+
+    private Map<String, Object> computeUserScheduleStreak(
+            AppUser u,
+            LocalDate today,
+            HolidaySchedule preloadedHolidaySchedule) {
+        Map<LocalDate, List<StreakActivityState>> entriesByDate = new HashMap<>();
+        Set<LocalDate> holidayDatesSet = new HashSet<>();
+        Map<LocalDate, Map<UUID, StreakActivityState>> holidayStatusByDate = new HashMap<>();
+
+        if (timetableEntries != null) {
+            for (Object[] row : timetableEntries.findStreakEntryDataByUserIdAndDateUpTo(u.id, today)) {
+                LocalDate entryDate = (LocalDate) row[0];
+                if (entryDate != null && !entryDate.isAfter(today)) {
+                    entriesByDate.computeIfAbsent(entryDate, k -> new ArrayList<>())
+                            .add(new StreakActivityState((String) row[1], (String) row[2], (Instant) row[3]));
+                }
             }
-            for (String ymKey : ymKeys) {
-                months.findByUserIdAndMonthAndType(u.id, ymKey, "normal")
-                        .ifPresent(tm -> tm.entries.forEach(e -> {
-                            if (e.date != null && !e.date.isAfter(today)) {
-                                entriesByDate.computeIfAbsent(e.date, k -> new ArrayList<>()).add(e);
-                            }
-                        }));
+            for (LocalDate hd : holidayOverrides.findHolidayDatesByUserIdUpTo(u.id, today)) {
+                if (hd != null && !hd.isAfter(today)) {
+                    holidayDatesSet.add(hd);
+                }
             }
         } else {
-            for (TimetableMonth tm : allMonths) {
-                if (!"normal".equalsIgnoreCase(tm.type)) continue;
-                for (TimetableEntry e : tm.entries) {
-                    if (e.date != null && !e.date.isAfter(today)) {
-                        entriesByDate.computeIfAbsent(e.date, k -> new ArrayList<>()).add(e);
-                    }
+            List<TimetableMonth> allMonths = months.findByUserId(u.id);
+            if (allMonths.isEmpty()) {
+                Set<String> ymKeys = new HashSet<>();
+                for (int i = 0; i < 7; i++) {
+                    ymKeys.add(today.minusDays(i).toString().substring(0, 7));
                 }
-            }
-        }
-
-        Set<LocalDate> holidayDatesSet = new HashSet<>();
-        for (HolidayOverride ho : holidayOverrides.findByUserId(u.id)) {
-            if (ho.useHolidaySchedule && ho.date != null && !ho.date.isAfter(today)) {
-                holidayDatesSet.add(ho.date);
-            }
-        }
-        // Fallback for unit tests that stub findByUserIdAndDate rather than findByUserId
-        if (holidayDatesSet.isEmpty()) {
-            for (int i = 0; i < 7; i++) {
-                LocalDate d = today.minusDays(i);
-                if (holidayOverrides.findByUserIdAndDate(u.id, d).map(h -> h.useHolidaySchedule).orElse(false)) {
-                    holidayDatesSet.add(d);
-                }
-            }
-        }
-
-        HolidaySchedule hs = holidays.findByUserId(u.id).orElse(null);
-        Map<LocalDate, Map<UUID, HolidayEntryStatus>> holidayStatusByDate = new HashMap<>();
-        if (holidayEntryStatuses != null && hs != null && !hs.entries.isEmpty() && !holidayDatesSet.isEmpty()) {
-            List<HolidayEntryStatus> allHes = holidayEntryStatuses.findByUserId(u.id);
-            if (allHes.isEmpty()) {
-                for (LocalDate hd : holidayDatesSet) {
-                    Map<UUID, HolidayEntryStatus> byEntry = new HashMap<>();
-                    for (HolidayEntryStatus s : holidayEntryStatuses.findByUserIdAndDate(u.id, hd)) {
-                        byEntry.put(s.holidayEntry.id, s);
-                    }
-                    holidayStatusByDate.put(hd, byEntry);
+                for (String ymKey : ymKeys) {
+                    months.findByUserIdAndMonthAndType(u.id, ymKey, "normal")
+                            .ifPresent(tm -> tm.entries.forEach(e -> {
+                                if (e.date != null && !e.date.isAfter(today)) {
+                                    entriesByDate.computeIfAbsent(e.date, k -> new ArrayList<>())
+                                            .add(new StreakActivityState(e.scheduleType, e.status, e.startedAt));
+                                }
+                            }));
                 }
             } else {
-                for (HolidayEntryStatus s : allHes) {
-                    if (s.date != null && !s.date.isAfter(today)) {
-                        holidayStatusByDate
-                                .computeIfAbsent(s.date, k -> new HashMap<>())
-                                .put(s.holidayEntry.id, s);
+                for (TimetableMonth tm : allMonths) {
+                    if (!"normal".equalsIgnoreCase(tm.type)) continue;
+                    for (TimetableEntry e : tm.entries) {
+                        if (e.date != null && !e.date.isAfter(today)) {
+                            entriesByDate.computeIfAbsent(e.date, k -> new ArrayList<>())
+                                    .add(new StreakActivityState(e.scheduleType, e.status, e.startedAt));
+                        }
+                    }
+                }
+            }
+
+            for (HolidayOverride ho : holidayOverrides.findByUserId(u.id)) {
+                if (ho.useHolidaySchedule && ho.date != null && !ho.date.isAfter(today)) {
+                    holidayDatesSet.add(ho.date);
+                }
+            }
+            // Fallback for unit tests that stub findByUserIdAndDate rather than findByUserId
+            if (holidayDatesSet.isEmpty()) {
+                for (int i = 0; i < 7; i++) {
+                    LocalDate d = today.minusDays(i);
+                    if (holidayOverrides.findByUserIdAndDate(u.id, d).map(h -> h.useHolidaySchedule).orElse(false)) {
+                        holidayDatesSet.add(d);
+                    }
+                }
+            }
+        }
+
+        HolidaySchedule hs = null;
+        if (!holidayDatesSet.isEmpty()) {
+            hs = preloadedHolidaySchedule != null
+                    ? preloadedHolidaySchedule
+                    : holidays.findByUserId(u.id).orElse(null);
+            if (holidayEntryStatuses != null && hs != null && !hs.entries.isEmpty()) {
+                if (timetableEntries != null) {
+                    for (Object[] row : holidayEntryStatuses.findStreakStatusDataByUserIdAndDateUpTo(u.id, today)) {
+                        LocalDate statusDate = (LocalDate) row[0];
+                        UUID entryId = (UUID) row[1];
+                        if (statusDate != null && !statusDate.isAfter(today) && entryId != null) {
+                            holidayStatusByDate
+                                    .computeIfAbsent(statusDate, k -> new HashMap<>())
+                                    .put(entryId, new StreakActivityState(null, (String) row[2], (Instant) row[3]));
+                        }
+                    }
+                } else {
+                    List<HolidayEntryStatus> allHes = holidayEntryStatuses.findByUserId(u.id);
+                    if (allHes.isEmpty()) {
+                        for (LocalDate hd : holidayDatesSet) {
+                            Map<UUID, StreakActivityState> byEntry = new HashMap<>();
+                            for (HolidayEntryStatus s : holidayEntryStatuses.findByUserIdAndDate(u.id, hd)) {
+                                byEntry.put(s.holidayEntry.id, new StreakActivityState(null, s.status, s.startedAt));
+                            }
+                            holidayStatusByDate.put(hd, byEntry);
+                        }
+                    } else {
+                        for (HolidayEntryStatus s : allHes) {
+                            if (s.date != null && !s.date.isAfter(today)) {
+                                holidayStatusByDate
+                                        .computeIfAbsent(s.date, k -> new HashMap<>())
+                                        .put(s.holidayEntry.id, new StreakActivityState(null, s.status, s.startedAt));
+                            }
+                        }
                     }
                 }
             }
@@ -1528,26 +1774,26 @@ public class InsightsController extends ApiSupport {
             boolean hasRemaining = false;
 
             if (holidayDatesSet.contains(d) && hs != null && !hs.entries.isEmpty()) {
-                Map<UUID, HolidayEntryStatus> sMap = holidayStatusByDate.getOrDefault(d, Map.of());
+                Map<UUID, StreakActivityState> sMap = holidayStatusByDate.getOrDefault(d, Map.of());
                 for (HolidayScheduleEntry he : hs.entries) {
                     if (!"personal".equals(normalizeScheduleType(he.scheduleType))) continue;
                     totalPersonal++;
-                    HolidayEntryStatus hes = sMap.get(he.id);
-                    String st = hes == null ? "pending" : normalizeScheduleStatus(hes.status);
+                    StreakActivityState hes = sMap.get(he.id);
+                    String st = hes == null ? "pending" : normalizeScheduleStatus(hes.status());
                     if ("done".equals(st)) {
                         completedPersonal++;
-                    } else if ("pending".equals(st) || ("delayed".equals(st) && hes != null && hes.startedAt != null)) {
+                    } else if ("pending".equals(st) || ("delayed".equals(st) && hes != null && hes.startedAt() != null)) {
                         hasRemaining = true;
                     }
                 }
             } else {
-                for (TimetableEntry te : entriesByDate.getOrDefault(d, List.of())) {
-                    if (!"personal".equals(normalizeScheduleType(te.scheduleType))) continue;
+                for (StreakActivityState te : entriesByDate.getOrDefault(d, List.of())) {
+                    if (!"personal".equals(normalizeScheduleType(te.scheduleType()))) continue;
                     totalPersonal++;
-                    String st = normalizeScheduleStatus(te.status);
+                    String st = normalizeScheduleStatus(te.status());
                     if ("done".equals(st)) {
                         completedPersonal++;
-                    } else if ("pending".equals(st) || ("delayed".equals(st) && te.startedAt != null)) {
+                    } else if ("pending".equals(st) || ("delayed".equals(st) && te.startedAt() != null)) {
                         hasRemaining = true;
                     }
                 }

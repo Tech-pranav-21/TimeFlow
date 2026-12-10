@@ -2,13 +2,41 @@ package com.timeflow.repository;
 
 import com.timeflow.entity.TimetableEntry;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 public interface TimetableEntryRepository extends JpaRepository<TimetableEntry, UUID> {
     Optional<TimetableEntry> findByIdAndTimetableMonthUserId(UUID id, UUID userId);
-    java.util.List<TimetableEntry> findByTimetableMonthUserId(UUID userId);
-    java.util.List<TimetableEntry> findByTimetableMonthUserIdAndDate(UUID userId, java.time.LocalDate date);
-    java.util.List<TimetableEntry> findByTimetableMonthUserIdAndDateBetween(UUID userId, java.time.LocalDate start, java.time.LocalDate end);
+    List<TimetableEntry> findByTimetableMonthUserId(UUID userId);
+    List<TimetableEntry> findByTimetableMonthUserIdAndDate(UUID userId, LocalDate date);
+    List<TimetableEntry> findByTimetableMonthUserIdAndDateBetween(UUID userId, LocalDate start, LocalDate end);
+
+    @Query("select e from TimetableEntry e left join fetch e.category " +
+           "where e.timetableMonth.user.id = :userId " +
+           "and e.date = :date " +
+           "and lower(e.timetableMonth.type) = 'normal' " +
+           "order by e.startTime asc")
+    List<TimetableEntry> findNormalEntriesWithCategoryByUserIdAndDate(
+            @Param("userId") UUID userId,
+            @Param("date") LocalDate date);
+
+    @Query("select e from TimetableEntry e left join fetch e.category " +
+           "where e.timetableMonth.user.id = :userId and e.id in :ids")
+    List<TimetableEntry> findWithCategoryByUserIdAndIdIn(
+            @Param("userId") UUID userId,
+            @Param("ids") Collection<UUID> ids);
+
+    @Query("select e.date, e.scheduleType, e.status, e.startedAt from TimetableEntry e " +
+           "where e.timetableMonth.user.id = :userId " +
+           "and lower(e.timetableMonth.type) = 'normal' " +
+           "and e.date <= :today")
+    List<Object[]> findStreakEntryDataByUserIdAndDateUpTo(
+            @Param("userId") UUID userId,
+            @Param("today") LocalDate today);
 }
