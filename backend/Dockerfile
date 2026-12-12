@@ -21,6 +21,10 @@ COPY src ./src
 # (Unit tests rely on local development test slices; deployment builds package the app)
 RUN mvn clean package -DskipTests -B
 
+# Extract the Spring Boot fat JAR into an un-nested layout (app.jar + lib/)
+# to eliminate nested JAR classloading overhead at startup
+RUN java -Djarmode=tools -jar target/timeflow-api-1.0.0.jar extract --destination /build/extracted --application-filename app.jar
+
 # ------------------------------------------------------------------------------
 # Stage 2: Runtime stage
 # ------------------------------------------------------------------------------
@@ -31,8 +35,8 @@ RUN groupadd -r timeflow && useradd -r -g timeflow -u 10001 timeflow
 
 WORKDIR /app
 
-# Copy the built executable fat JAR from builder stage
-COPY --from=builder /build/target/timeflow-api-1.0.0.jar app.jar
+# Copy the extracted application JAR and un-nested dependency libraries from builder stage
+COPY --from=builder /build/extracted/ ./
 
 # Set file ownership to non-root user
 RUN chown -R timeflow:timeflow /app
